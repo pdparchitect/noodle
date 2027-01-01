@@ -1,15 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-### Fixed
-
-- Scrolling up a line in a chat no longer pulls you back to the latest message.
-
-### What to Test
-
-- Scroll up a line in a long reply and let go. Try larger text, the keyboard open and a reply still arriving. Scroll to the end and check that new messages appear again.
-
 ## [0.77.0] - 2027-01-02
 
 ### Added
@@ -26,6 +16,7 @@
 ### Fixed
 
 - Reactions on older messages now catch up when you reconnect to your Hub.
+- Scrolling up a line in a chat no longer pulls you back to the latest message.
 - Dragging a form dismisses the keyboard, even when changing Hubs leaves only a few rows in New Bot.
 
 ### What to Test
@@ -33,6 +24,7 @@
 - Open a noodlet with a search field or dialog at the top. Check that you can tap it in both orientations, with larger text and on iPad. Try Hide Buttons and swipe down to show them again. Check a full-screen game too.
 - React to two bubbles with the same emoji. Remove one reaction and check that the other stays. Try a table, a picture and a voice message.
 - Create a bot or group and type in the new chat without tapping the message field first. In a short New Bot form, drag to dismiss the keyboard.
+- Scroll up a line in a long reply and let go. Try larger text, the keyboard open and a reply still arriving. Scroll to the end and check that new messages appear again.
 - Open a non-game noodlet with controls. Show them from the menu, then switch between this device and the Hub and check that your choice sticks.
 - While your phone is offline, add or remove a reaction on another device. Reconnect and check the older message without sending a new one.
 - Share a noodlet from Library with people on this Hub or another one. Check who shared it, try an update and make sure access ends when the owner stops sharing.
