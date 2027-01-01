@@ -4,6 +4,7 @@
 
 ### Added
 
+- Share a noodlet from Library or a chat card with everyone or selected people on a Hub. Update it later without replacing their saves.
 - React to individual bubbles, tables and files in a message. The bot can see which part you meant.
 
 ### Changed
@@ -17,6 +18,9 @@
 
 ### What to Test
 
+- React to two bubbles with the same emoji. Remove one reaction and check that the other stays. Try a table, a picture and a voice message.
+- Create a bot or group and type in the new chat without tapping the message field first. In a short New Bot form, drag to dismiss the keyboard.
+- Open a non-game noodlet with controls. Show them from the menu, then switch between this device and the Hub and check that your choice sticks.
 - Share a noodlet from Library with people on this Hub or another one. Check who shared it, try an update and make sure access ends when the owner stops sharing.
 
 ## [0.76.0] - 2027-01-01
