@@ -52,7 +52,7 @@
   <main id="main" class="legal">
     <div class="wrap">
       <h1>Privacy</h1>
-      <p class="updated">Last updated: 30 December 2026</p>
+      <p class="updated">Last updated: 1 January 2027</p>
       <p>Noodle is a free family of apps for running AI agents on your own computers and using them from your iPhone and iPad, made by the Noodle project. Its source code is public, and the <a href="../terms/">terms</a> list its licences: <a href="https://github.com/pdparchitect/noodle">https://github.com/pdparchitect/noodle</a></p>
       <h2>The short version</h2>
       <ul>
@@ -67,7 +67,7 @@
       <p><strong>On your iPhone and iPad.</strong> Noodle Mobile connects to Hubs. It keeps your Hub pairings, widget data and some cached content on your device.</p>
       <p><strong>In your iCloud.</strong> Spaces you create, with their names, members and pins, sync between your Mac and iPhone through your own private iCloud, encrypted. Noodle's developers cannot read them.</p>
       <p><strong>Sign-ins.</strong> Sign-ins for tools you connect, such as Google, are kept on the computer that uses them: in the Keychain on a Mac, and encrypted on Windows and on Noodle Server for Linux. They are not synced to iCloud and are never written to an agent's files. Each restricted agent gets its own copy of your AI provider sign-in in its workspace, so it can work.</p>
-      <p><strong>Voice.</strong> Voice messages are transcribed on your device, on your Mac or iPhone. The agent then receives the audio and the transcript. Voice calls are different: your voice is sent to OpenAI through the agent's sign-in.</p>
+      <p><strong>Voice.</strong> Voice messages are transcribed on your device. On Windows, this happens only if you agree to add the text. The agent then receives the audio and, if there is one, the transcript. Voice calls are different: your voice is sent to OpenAI through the agent's sign-in.</p>
       <h2>What your agents can reach</h2>
       <p>A new agent is restricted. It can use its own workspace, the folders you share with it, its conversations, and the tools, computers and browsers you assign to it. On a Mac and on Linux, it cannot read your other files, other agents' files, Noodle's own storage or your Keychain, though it may see that some files exist. It can reach the internet. These file restrictions apply to the agent itself; assigned tools, computers and browsers can act with their own permissions.</p>
       <p><strong>On Windows the limit is lighter.</strong> A restricted agent can change files only in its own folder, but it can read anything your Windows account can. What it reads can go to its AI provider.</p>
@@ -101,11 +101,13 @@
       <h2>Services the developers use</h2>
       <p>Noodle's developers run no server that receives your conversations or your agents' files. The services below see some technical data:</p>
       <ul>
-        <li><strong>Noodle Push</strong> (push.usenoodle.app) rings your iPhone when an agent calls, even when Noodle Mobile is closed. The developers run it on Cloudflare. Noodle Push itself writes nothing to disk.</li>
+        <li><strong>Noodle Push</strong> (push.usenoodle.app) rings your iPhone when an agent calls, even when Noodle Mobile is closed. It also refreshes Noodle's widgets and helps your devices find your Hub when its internet address changes. The developers run it on Cloudflare. Noodle Push itself writes nothing to disk.</li>
         <li class="sub"><em>Signing up.</em> Your iPhone sends Push its Apple call token, a public key and a signature. Push sends back a sealed copy of the token that only Push can open, and keeps nothing. Your Hub or Mac keeps the sealed token, your iPhone's signed permission to ring it, and a key from your iPhone used to encrypt who is calling.</li>
         <li class="sub"><em>A call.</em> Your Hub sends Push the sealed token, that permission, a call ID and who is calling. Who is calling is encrypted so that only your iPhone can read it. Push and Apple cannot.</li>
-        <li class="sub"><em>To Apple.</em> Push passes Apple's push service the call token, the call ID, when the ringing stops, a code that identifies your Hub and the encrypted caller. Nothing else.</li>
-        <li class="sub"><em>In memory.</em> To limit abuse, Push counts requests by IP address (for IPv6, by network), by Hub and by iPhone. It also remembers call IDs for five minutes. These are held in memory only and are lost when the service restarts.</li>
+        <li class="sub"><em>To Apple.</em> For a call, Push passes Apple's push service the call token, the call ID, when the ringing stops, a code that identifies your Hub and the encrypted caller. Nothing else.</li>
+        <li class="sub"><em>Widgets.</em> Push can also refresh the widgets on your iPhone. They have their own Apple token, and signing up works the same way as for calls. Your Hub keeps the sealed token and your iPhone's signed permission to refresh the widgets. For a refresh, your Hub sends Push the sealed token, that permission and a request ID, and nothing about your agents or chats. Push passes Apple the widget token and a notice that something changed, but not what. Your iPhone then gets the update from your Hub itself.</li>
+        <li class="sub"><em>Finding your Hub.</em> This is on unless you turn it off. Your Hub leaves its internet address with Push, encrypted separately for each paired device, so only that device can read it. Push keeps it in memory for up to ten minutes. Like any online service, Push also sees the internet address each request comes from. To stop this, turn off Find This Hub Through Noodle Push in the Hub's settings.</li>
+        <li class="sub"><em>In memory.</em> To limit abuse, Push counts requests by IP address (for IPv6, by network), by Hub and by iPhone. It also remembers call IDs and widget request IDs for five minutes. These are held in memory only and are lost when the service restarts.</li>
         <li class="sub"><em>Logs.</em> Push's own logs contain no IP addresses, tokens or call contents. Cloudflare keeps request logs for up to seven days. They may include IP addresses and approximate location.</li>
       </ul>
       <ul>
@@ -120,6 +122,7 @@
       <h2>Other connections Noodle makes</h2>
       <p><strong>Links.</strong> To show a preview of a web link in a conversation, Noodle opens that page from your device, so the site sees your IP address. Links to devices on your own network get no preview.</p>
       <p><strong>Publishing noodlets.</strong> If you connect a GitHub account in Noodle Applet, its sign-in stays in your Keychain. What you choose to publish goes to a public GitHub repository. Applet can then open a draft post on X in your browser, and nothing is posted until you send it.</p>
+      <p><strong>Voice messages on Windows.</strong> Noodle can add the text of your voice messages. If you agree to this, it downloads a speech model from Hugging Face once. Hugging Face sees your internet address then, but never your recordings. They are turned into text on your PC.</p>
       <p><strong>Downloads.</strong> When you ask, Noodle downloads agent tools and models from their publishers. It also checks those publishers regularly for new versions of the agent tools it installed, and installs them automatically unless you turn this off in Settings. The publishers see these requests.</p>
       <h2>Changes</h2>
       <p>If this policy changes, we will update this page and the date at the top. Earlier versions stay in the public history of the website's code.</p>
