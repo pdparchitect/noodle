@@ -1143,26 +1143,29 @@ struct LiveSurfaceScreen: View {
             .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, fullScreen ? 44 : 0) }
             .overlay(alignment: .top) {
                 if fullScreen {
-                    HStack {
-                        Button("Done", action: close)
-                        Spacer()
-                        if let partSwitch, still == nil {
-                            partSwitch.background(.regularMaterial, in: .capsule)
+                    if let partSwitch, still == nil {
+                        ComputerBar(selection: partSwitch) { buttons }
+                    } else {
+                        HStack {
+                            Button("Done", action: close)
                             Spacer()
+                            buttons.labelStyle(.iconOnly)
                         }
-                        buttons.labelStyle(.iconOnly)
+                        .buttonStyle(.glass).padding(.horizontal, 12)
                     }
-                    .buttonStyle(.glass).padding(.horizontal, 12)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !fullScreen, let partSwitch, still == nil {
+                    ComputerBar(selection: partSwitch) { buttons }.background(.bar)
                 }
             }
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
+            .toolbar(fullScreen || (partSwitch != nil && still == nil) ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
-                // Nothing but Mark Up while something is being marked.
-                if let partSwitch, still == nil { ToolbarItem(placement: .principal) { partSwitch } }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }

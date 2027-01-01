@@ -5,11 +5,37 @@ import Foundation
 import HubLink
 @testable import NoodleMobile
 import SwiftTerm
+import SwiftUI
 import Testing
 import UIKit
 
 /// A Hub computer's screen on the phone: its desktop, files and terminal.
 @MainActor struct HubComputerScreensTests {
+    @Test func buttonsAndSwitchNeverOverlap() {
+        // Widths inside the safe area, including narrow multitasking and landscape after the camera inset.
+        for width: CGFloat in [280, 319, 320, 350, 360, 374, 375, 376, 390, 440, 507, 568, 599, 600, 667, 748, 836, 1024] {
+            for size in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
+                for parts in [2, 3] {
+                    let desktop = LiveBarLayout(width: width, size: size, parts: parts, actions: 3)
+                    for actions in 0...7 {
+                        let bar = LiveBarLayout(width: width, size: size, parts: parts, actions: actions)
+                        #expect(bar.segments == desktop.segments)
+                        let frames = [bar.done] + bar.segments + bar.buttons
+                        if width >= 320 && actions <= 3 { #expect(!bar.overflow) }
+                        for (index, frame) in frames.enumerated() {
+                            #expect(frame.width >= 44 && frame.height >= 44)
+                            #expect(frame.minX >= 0 && frame.maxX <= width)
+                            #expect(!frames.dropFirst(index + 1).contains { $0.intersects(frame) })
+                        }
+                        // The first action is Keyboard. Paste and Mark Up can move to More.
+                        if actions >= 2 { #expect(bar.buttons.count >= 2) }
+                        #expect(bar.overflow == (actions > bar.buttons.count))
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor private final class Seen {
         var opened: [Int] = []
         var typed = Data()
