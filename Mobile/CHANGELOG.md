@@ -2,14 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- When a game downloads, the TV and phone both show its progress over the saved preview until the game appears.
-
-### What to Test
-
-- Start a game from Play, the Library and a conversation. Connect or disconnect a TV while it downloads. Check both screens through unpacking, startup and a failed download. With Reduce Motion on, the preview should stay still.
-
 ## [0.74.0] - 2027-01-01
 
 ### Added
@@ -31,6 +23,7 @@
 - Offline Hub banners stay the same height while Noodle retries, so the chat list stays in place.
 - Choosing a game in Play’s switcher opens the highlighted game even when the Library changes order.
 - Activity now shows when a bot is using a temporary login and clears the label when it returns.
+- When a game downloads, the TV and phone both show its progress over the saved preview until the game appears.
 
 ### What to Test
 
@@ -45,6 +38,7 @@
 - Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
 - Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
 - Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.
+- Start a game from Play, the Library and a conversation. Connect or disconnect a TV while it downloads. Check both screens through unpacking, startup and a failed download. With Reduce Motion on, the preview should stay still.
 
 ## [0.73.0] - 2026-12-31
 
