@@ -44,7 +44,10 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         try WindowsAtomicFile.write(Data(pem.key.utf8), to: identityFiles.key)
         #else
         try Data(pem.certificate.utf8).write(to: identityFiles.certificate, options: .atomic)
-        FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8), attributes: [.posixPermissions: 0o600])
+        guard FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8),
+                                             attributes: [.posixPermissions: 0o600]) else {
+            throw LinkError("The link private key could not be written.")
+        }
         #endif
         supportsMLDSA = identity.postQuantumPrivateKey != nil
         peerTrust = identity.peerTrust
