@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On-screen controls start hidden outside games. Use Show Controls or Hide Controls in the ••• menu. The choice follows each noodlet between this device and the Hub. A media player with controller support still keeps playing when minimized and clears the floating buttons.
+
 ## [0.76.0] - 2027-01-01
 
 ### Added

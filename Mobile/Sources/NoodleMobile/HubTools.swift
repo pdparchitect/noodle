@@ -1074,7 +1074,8 @@ struct LiveSurfaceScreen: View {
     var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
-    var gameManifest = false
+    var gameManifest: Bool?
+    var showsControls: Binding<Bool> = .constant(true)
     /// In place of the title, the switch to the computer's other parts.
     var partSwitch: ComputerPartSwitch?
     @Environment(\.dismiss) private var dismiss
@@ -1112,7 +1113,6 @@ struct LiveSurfaceScreen: View {
     /// The keys a game declared: shown as a controller in place of the keyboard.
     @State private var controls: Gamepad?
     @State private var notice: SurfaceNotice?
-    @State private var showsControls = true
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
     @State private var onPhone = false
@@ -1141,7 +1141,9 @@ struct LiveSurfaceScreen: View {
     @State private var barHeight: CGFloat = 44
     private var noodletBar: Bool { item.kind == .noodlet && !small && still == nil }
     private var abovePage: Bool { noodletBar && placement.above }
-    private var streamedPage: Bool { item.kind == .noodlet && !gameManifest && controls == nil }
+    /// A Hub without a manifest sends only the controls, like an uncategorised title.
+    private var isGame: Bool { gameManifest ?? Gamepad.isGame(category: nil, hasControls: controls != nil) }
+    private var streamedPage: Bool { item.kind == .noodlet && !isGame }
 
 
     private var playingGame: Bool {
@@ -1152,11 +1154,8 @@ struct LiveSurfaceScreen: View {
     /// A game plays on a connected TV, and the phone is its controller.
     private var onTV: Bool { !small && ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
 
-    /// What goes on the screen: everything, or with a controller in hand only what it has no room for.
     private var screenControls: Gamepad? {
-        guard let controls, showsControls || onTV else { return nil }
-        guard let controller = hardware.controller else { return controls }
-        return controls.onScreen(with: controller)
+        controls?.touchControls(visible: showsControls.wrappedValue, isGame: isGame, onTV: onTV, controller: hardware.controller)
     }
 
     /// Back to where it was opened from: the conversation, or the console's shelves.
@@ -1168,7 +1167,7 @@ struct LiveSurfaceScreen: View {
 
     private func noodletOptions() -> [NoodletOption] {
         var options = NoodletOption.play(hasControls: controls != nil, controller: hardware.hasController,
-                                      controls: $showsControls, onTV: onTV, available: tvAvailable,
+                                      controls: showsControls, onTV: onTV, available: tvAvailable,
                                       onPhone: $onPhone, connecting: $connectingTV)
         if !onTV { options.insert(NoodletOption("Keyboard", "keyboard") { feed.toggleKeyboard() }, at: 0) }
         if let runHere { options.append(NoodletOption("Run on \(UIDevice.current.model)", ThisDevice.symbol(), action: runHere)) }
@@ -1207,7 +1206,7 @@ struct LiveSurfaceScreen: View {
                 .disabled(channel == nil)
             }
             if controls != nil {
-                Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
+                Button("Controls", systemImage: showsControls.wrappedValue ? "gamecontroller.fill" : "gamecontroller") { showsControls.wrappedValue.toggle() }
             }
             Button("Paste", systemImage: "doc.on.clipboard", action: paste)
                 .disabled(!showing || channel == nil || feed.paste.pending)

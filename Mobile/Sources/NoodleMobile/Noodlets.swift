@@ -5,6 +5,7 @@ import AVFAudio
 import HubLink
 import NoodletRuntime
 import ProductIdentity
+import Surface
 import SwiftUI
 import WebKit
 
@@ -58,6 +59,31 @@ struct NoodletPlayer: View {
     static func keepsAwake(onTV: Bool, controllerConnected: Bool, loading: Bool = false) -> Bool { onTV || controllerConnected || loading }
 }
 
+extension Gamepad {
+    /// Games and TV playback still need keys a small controller cannot accommodate.
+    func touchControls(visible: Bool, isGame: Bool, onTV: Bool, controller: GamepadController?) -> Gamepad? {
+        guard visible || onTV else { return nil }
+        guard let controller else { return self }
+        return isGame || onTV ? onScreen(with: controller) : nil
+    }
+}
+
+/// Keep one preference when moving between this device and the Hub. Older Hubs
+/// may supply only a card, with neither a manifest nor a library ID.
+struct NoodletControlChoice<Content: View>: View {
+    @AppStorage private var visible: Bool
+    let content: (Binding<Bool>) -> Content
+
+    init(id: UUID, category: String?, @ViewBuilder content: @escaping (Binding<Bool>) -> Content) {
+        // Only consulted when controls exist. An uncategorised controller title is a game in Play.
+        let game = Gamepad.isGame(category: category, hasControls: true)
+        _visible = AppStorage(wrappedValue: game, "noodletControls." + id.uuidString.lowercased())
+        self.content = content
+    }
+
+    var body: some View { content($visible) }
+}
+
 /// A noodlet a bot shared or one of the person's own: run on this phone, or watched live from the Hub, where the person last
 /// chose or its bot suggested. A Hub from before phones ran noodlets always shows it live.
 struct NoodletScreen: View {
@@ -74,13 +100,30 @@ struct NoodletScreen: View {
 
     private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
 
-    private var gameManifest: Bool {
-        if let readied { return readied.manifest.isGame }
-        guard let id = item.cacheHint, let record = chats.library.noodlets.first(where: { $0.id == id }) else { return false }
-        return (try? JSONDecoder().decode(NoodletManifest.self, from: record.manifest))?.isGame == true
+    private var manifest: NoodletManifest? {
+        if let readied { return readied.manifest }
+        guard let id = item.cacheHint, let record = chats.library.noodlets.first(where: { $0.id == id }) else { return nil }
+        return try? JSONDecoder().decode(NoodletManifest.self, from: record.manifest)
+    }
+
+    private var controlID: UUID? {
+        if let id = readied?.id ?? item.cacheHint { return id }
+        if case .card(_, let attachment) = item.source { return attachment }
+        return nil
     }
 
     var body: some View {
+        if let controlID, streamOnly || place != nil {
+            let manifest = manifest
+            NoodletControlChoice(id: controlID, category: manifest?.category) { controls in
+                screen(controls, gameManifest: manifest?.isGame)
+            }
+        } else {
+            screen(.constant(true), gameManifest: nil)
+        }
+    }
+
+    @ViewBuilder private func screen(_ controls: Binding<Bool>, gameManifest: Bool?) -> some View {
         switch streamOnly ? .hub : place {
         case .hub?:
             if chats.pairing.isUnreachable {
@@ -97,11 +140,11 @@ struct NoodletScreen: View {
             } else {
                 LiveSurfaceScreen(chats: chats, item: item,
                                   runHere: streamOnly ? nil : readied.map { _ in { choose(.device) } },
-                                  gameManifest: gameManifest)
+                                  gameManifest: gameManifest, showsControls: controls)
             }
         case .device?:
             if let readied {
-                NoodletDeviceScreen(chats: chats, item: item, opening: readied,
+                NoodletDeviceScreen(chats: chats, item: item, opening: readied, showsControls: controls,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
                     .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
                         if !available { close() }
@@ -220,6 +263,7 @@ struct NoodletDeviceScreen: View {
     let chats: HubChats
     let item: LiveItem
     let opening: NoodletOpening
+    @Binding var showsControls: Bool
     private var manifest: NoodletManifest { opening.manifest }
     private var title: String { manifest.title }
     /// For a noodlet the Hub may stream, switches to watching it there.
@@ -253,7 +297,6 @@ struct NoodletDeviceScreen: View {
     private var preview: LaunchBackdrop {
         LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
-    @State private var showsControls = true
     @Environment(\.scenePhase) private var scenePhase
     @State private var feedback = PlayerFeedback()
     @State private var hardware = HardwareGamepad()
@@ -350,9 +393,7 @@ struct NoodletDeviceScreen: View {
     private var backdrop: Color { manifest.backgroundColor.flatMap(NoodletPage.colour).map(Color.init) ?? Color(.systemBackground) }
 
     private var screenControls: Gamepad? {
-        guard let controls = manifest.controls, showsControls || onTV else { return nil }
-        guard let controller = hardware.controller else { return controls }
-        return controls.onScreen(with: controller)
+        manifest.controls?.touchControls(visible: showsControls, isGame: manifest.isGame, onTV: onTV, controller: hardware.controller)
     }
 
     private func noodletOptions() -> [NoodletOption] {

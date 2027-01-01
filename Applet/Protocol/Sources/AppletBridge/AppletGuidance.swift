@@ -283,6 +283,12 @@ public enum AppletGuidance {
         groups the noodlet in the library: games, productivity, utilities, developer,
         data, creativity, media, writing, learning or lifestyle. Leave it out when none fits.
 
+        For controller support outside games, set the category. Give a video player
+        "category":"media", for example. With controls and no category, Play treats it
+        as a game. On iPhone and iPad, touch controls start visible for games and hidden
+        for other categories. People can change this per noodlet with Show Controls or
+        Hide Controls. On a TV the phone can control either kind.
+
         People with Noodle Hub open a noodlet from their phone or another Mac, running it on
         that device or watching it live from the Hub. Two optional manifest hints say what
         suits it. "layout" is "desktop" (the default: a window with a pointer, which a phone

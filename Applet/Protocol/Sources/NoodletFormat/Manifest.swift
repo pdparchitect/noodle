@@ -61,6 +61,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var controls: Gamepad?
   public var playCategory: String? { Gamepad.playCategory(category: category, hasControls: controls != nil) }
   public var isGame: Bool { Gamepad.isGame(category: category, hasControls: controls != nil) }
+  public var legacyIsGame: Bool { Gamepad.legacyIsGame(category: category, hasControls: controls != nil) }
   /// Whether the page keeps running as a floating picture. Games pause by default.
   public enum Minimized: String, Codable, Sendable { case pause, play }
   public var minimized: Minimized?

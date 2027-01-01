@@ -10,9 +10,14 @@ final class PlayTests: XCTestCase {
         let json = #"{"title":"Player","runtime":"html","entry":"index.html","controls":{"buttons":[{"key":"space"}]}}"#
         var item = try JSONDecoder().decode(NoodletManifest.self, from: Data(json.utf8))
         XCTAssertEqual(item.playCategory, "games")
+        XCTAssertTrue(item.isGame)
+        XCTAssertTrue(item.pausesWhenSmall)
         for category in NoodletManifest.knownCategories {
             item.category = category
             XCTAssertEqual(item.playCategory, category)
+            XCTAssertEqual(item.isGame, category == "games")
+            XCTAssertEqual(item.pausesWhenSmall, item.isGame)
+            XCTAssertTrue(item.legacyIsGame)
         }
         item.category = "games"
         item.controls = nil

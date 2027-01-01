@@ -5,6 +5,7 @@ import AVFAudio
 import CoreHaptics
 import NoodletRuntime
 import Surface
+import SwiftUI
 import UIKit
 import WebKit
 import XCTest
@@ -12,6 +13,45 @@ import XCTest
 @testable import NoodleMobile
 
 @MainActor final class NoodletScreenTests: XCTestCase {
+    func testTouchControlsFollowTheNoodletAcrossOpenings() {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func open(_ id: UUID, _ category: String?, expected: Bool, toggle: Bool = false) {
+            var selection: Binding<Bool>?
+            let view = NoodletControlChoice(id: id, category: category) { controls in
+                let _ = selection = controls
+                Text("Page")
+            }.defaultAppStorage(defaults)
+            let host = UIHostingController(rootView: view)
+            _ = host.sizeThatFits(in: CGSize(width: 300, height: 300))
+            XCTAssertEqual(selection?.wrappedValue, expected)
+            if toggle { selection?.wrappedValue.toggle() }
+        }
+        let game = UUID(), player = UUID()
+        open(game, "games", expected: true, toggle: true)
+        open(player, "media", expected: false, toggle: true)
+        open(UUID(), "media", expected: false)
+        open(UUID(), nil, expected: true)
+        open(game, "games", expected: false)
+        open(player, "media", expected: true)
+    }
+
+    func testControllerAndTVOverrideThePhoneChoice() {
+        let controls = Gamepad(buttons: [Gamepad.Button(key: "space")])
+        let limited = GamepadController(pads: 1, buttons: [], menu: false)
+        let full = GamepadController(pads: 1, buttons: ["A"], menu: true)
+        for visible in [false, true] {
+            XCTAssertEqual(controls.touchControls(visible: visible, isGame: false, onTV: false, controller: nil), visible ? controls : nil)
+            XCTAssertNil(controls.touchControls(visible: visible, isGame: false, onTV: false, controller: limited))
+            XCTAssertEqual(controls.touchControls(visible: visible, isGame: true, onTV: false, controller: limited), visible ? controls : nil)
+            XCTAssertNil(controls.touchControls(visible: visible, isGame: true, onTV: false, controller: full))
+            XCTAssertEqual(controls.touchControls(visible: visible, isGame: false, onTV: true, controller: nil), controls)
+            XCTAssertEqual(controls.touchControls(visible: visible, isGame: false, onTV: true, controller: limited), controls)
+            XCTAssertNil(controls.touchControls(visible: visible, isGame: false, onTV: true, controller: full))
+        }
+    }
+
     func testFloatingButtonsInsetWebContentAndReleaseItOnAnotherScreen() {
         for scrolling in [true, false] {
             let web = WKWebView()

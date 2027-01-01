@@ -29,8 +29,13 @@ public struct Gamepad: Codable, Equatable, Sendable {
         hasControls ? (category ?? "games") : nil
     }
 
-    /// Older viewers group games and anything with controls together.
+    /// A category takes precedence even if the page accepts a controller.
     public static func isGame(category: String?, hasControls: Bool) -> Bool {
+        category == "games" || (category == nil && hasControls)
+    }
+
+    /// Older viewers group games and anything with controls together.
+    public static func legacyIsGame(category: String?, hasControls: Bool) -> Bool {
         category == "games" || hasControls
     }
 
