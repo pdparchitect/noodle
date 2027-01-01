@@ -55,6 +55,31 @@ import XCTest
         XCTAssertTrue(run(args + ["--user-requested"]).standardError.contains("organisation"))
     }
 
+    func testThreeWaitingPerBotEvenWhenUserRequestedAndExpiryFreesOneSlot() throws {
+        let repo = try TestHub(self).repository
+        let first = try repo.createAgent(named: "Ada").agent.id
+        let second = try repo.createAgent(named: "Bea").agent.id
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func ask(_ name: String, bot: UUID, after seconds: TimeInterval, requested: Bool = false) throws -> ToolRequest {
+            try repo.requestTool(agentID: bot, name: name, reason: "Read", userRequested: requested, now: start.addingTimeInterval(seconds))
+        }
+        let original = try ask("Airtable", bot: first, after: 0)
+        _ = try ask("AgentMail", bot: first, after: 10)
+        _ = try ask("Amplitude", bot: first, after: 20)
+        XCTAssertEqual(try ask("airtable", bot: first, after: 25, requested: true).id, original.id)
+        for requested in [false, true] {
+            XCTAssertThrowsError(try ask("Apify", bot: first, after: 30, requested: requested)) {
+                XCTAssertTrue($0.localizedDescription.contains("three waiting"))
+            }
+        }
+        XCTAssertEqual(try repo.loadMessages(conversationID: original.conversationID).filter { $0.toolRequest != nil }.count, 3)
+        XCTAssertEqual(try ask("Apify", bot: second, after: 30).state, .waiting)
+        XCTAssertEqual(try ask("Apify", bot: first, after: 86400).state, .waiting)
+        let states = try repo.toolRequests(agentID: first, now: original.expiresAt).map(\.state)
+        XCTAssertEqual(states, [.expired, .waiting, .waiting, .waiting])
+        XCTAssertThrowsError(try ask("Airtable", bot: first, after: 86401, requested: true))
+    }
+
     func testSharedCardOnlyOwnerMayChooseCurrentReadyConnection() async throws {
         let hub = try TestHub(self), repo = hub.repository
         let plan = try hub.access.addPlan(named: "Family")
