@@ -1181,6 +1181,8 @@ import ProductIdentity
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).archive(grant, from: offset, for: user.id)
             return .chunk(data: data, total: total)
+        case .noodletIndex, .noodletParts:
+            throw LinkError(LinkProtocol.unknownRequest)
         case .noodletCall(let piece):
             let user = try user(key)
             return try await hubNoodlets(for: user).call(piece, for: user.id).map(LinkResponse.noodletAnswer) ?? .done
