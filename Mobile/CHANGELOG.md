@@ -2,14 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- On iPhone, Done and Keyboard no longer cover the switch between Desktop, Terminal and Files. The switch shows icons when space is tight.
-
-### What to Test
-
-- Open a computer from a card. Tap the display, terminal and folder, then try Keyboard and Mark Up on Desktop. Turn the phone sideways and try again with the largest text size. Check that the switch stays in place and VoiceOver reads each name.
-
 ## [0.75.0] - 2027-01-01
 
 ### Added
@@ -22,10 +14,15 @@
 - If a first download stops, open the noodlet again to continue where it left off.
 - Updating a large noodlet downloads only what changed, and carries on where it stopped if you close it. You can play the previous version meanwhile.
 
+### Fixed
+
+- On iPhone, Done and Keyboard no longer cover the switch between Desktop, Terminal and Files. The switch shows icons when space is tight.
+
 ### What to Test
 
 - Open a noodlet that needs permission through a bot. Answer in the direct chat or on the Mac and check that the question and notification disappear on other devices.
 - Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
+- Open a computer from a card. Tap the display, terminal and folder, then try Keyboard and Mark Up on Desktop. Turn the phone sideways and try again with the largest text size. Check that the switch stays in place and VoiceOver reads each name.
 
 ## [0.74.0] - 2027-01-01
 
