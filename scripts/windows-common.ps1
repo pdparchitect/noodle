@@ -13,6 +13,43 @@ function Get-MachineArchitecture {
     }
 }
 
+# vcvarsall prepends tool directories to PATH. Scope it and any build-specific changes to
+# one invocation, including when a build fails, so each build inherits the caller's PATH.
+function Invoke-WindowsCppBuild {
+    param([Parameter(Mandatory)] [ValidateSet('arm64', 'x86_64')] [string] $Architecture,
+          [Parameter(Mandatory)] [scriptblock] $Action)
+    $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+    $vcvars = & $vswhere -latest -products * -find 'VC/Auxiliary/Build/vcvarsall.bat' | Select-Object -First 1
+    if (-not $vcvars) { throw 'Visual Studio C++ build tools were not found.' }
+    $hostArch = Get-MachineArchitecture
+    $target = if ($hostArch -eq 'arm64') {
+        if ($Architecture -eq 'arm64') { 'arm64' } else { 'arm64_x64' }
+    } else {
+        if ($Architecture -eq 'arm64') { 'x64_arm64' } else { 'x64' }
+    }
+    $environment = & $env:COMSPEC /d /c "call `"$vcvars`" $target >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw 'Visual Studio could not prepare the build environment.' }
+    $before = [Environment]::GetEnvironmentVariables('Process')
+    try {
+        foreach ($line in $environment) {
+            if ($line -match '^([^=]+)=(.*)$') {
+                [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+            }
+        }
+        & $Action
+    } finally {
+        $after = [Environment]::GetEnvironmentVariables('Process')
+        foreach ($name in $after.Keys) {
+            if (-not $before.ContainsKey($name)) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        }
+        foreach ($name in $before.Keys) {
+            if ($before[$name] -cne $after[$name]) {
+                [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process')
+            }
+        }
+    }
+}
+
 # The processor the installed Swift builds for, so what is packed is named after what was built.
 function Get-SwiftTargetArchitecture {
     $triple = (& swift -print-target-info | ConvertFrom-Json).target.triple
