@@ -9,8 +9,10 @@ for file in Noodle-Server{,-Computer}-linux-x86_64.tar.gz; do
 done
 work=$(mktemp -d "$HOME/ubuntu.XXXXXXXX")
 config="$work/settings.yaml"
+listeners=()
 computer() { "$work/ncomputerd/ncomputer" --config "$config" "$@"; }
 cleanup() {
+    kill "${listeners[@]}" 2>/dev/null || true
     if [[ -n ${daemon:-} ]]; then
         if kill -0 "$daemon" 2>/dev/null; then
             computer stop --computer Trial >/dev/null 2>&1 || true
@@ -27,6 +29,19 @@ echo "$(cat "$qemu.noodle-v2.sha256")  $qemu" | sha256sum -c -
 "$work/ncomputerd/ncomputerd" --version
 df -h "$work"
 printf 'data: %s/data\nsocket: %s/test.sock\nclients: []\nopenh264: false\n' "$work" "$work" > "$config"
+# One file on two addresses: a guest may reach the host's network address, never what listens on its loopback alone.
+lan=$(hostname -I | awk '{print $1}')
+[[ -n $lan ]]
+mkdir "$work/served"
+echo noodle-trial > "$work/served/check"
+for address in 127.0.0.1 "$lan"; do
+    python3 -m http.server 18473 --bind "$address" --directory "$work/served" >/dev/null 2>&1 &
+    listeners+=($!)
+done
+sleep 2
+for address in 127.0.0.1 "$lan"; do
+    [[ $(curl --noproxy '*' -fsS --max-time 5 "http://$address:18473/check") == noodle-trial ]]
+done
 "$work/ncomputerd/ncomputerd" --config "$config" &
 daemon=$!
 for _ in {1..30}; do
@@ -60,20 +75,22 @@ check_guest() {
     done
     [[ -n $terminal ]]
     command=$(cat <<'GUEST'
-. /etc/os-release && getent hosts archive.ubuntu.com && python3 -c 'import urllib.request; assert urllib.request.urlopen("https://archive.ubuntu.com/ubuntu/dists/noble/InRelease",timeout=20).read(32)' && printf 'NOODLE-%s-%s-%s\n' "$ID" "$VERSION_ID" "$(uname -m)"
+. /etc/os-release && getent hosts archive.ubuntu.com && python3 -c 'import urllib.request; assert urllib.request.urlopen("https://archive.ubuntu.com/ubuntu/dists/noble/InRelease",timeout=20).read(32)' && fetch() { python3 -c 'import sys, urllib.request; assert urllib.request.urlopen(sys.argv[1],timeout=10).read() == b"noodle-trial\n"' "$1"; } && fetch http://HOST_ADDRESS:18473/check && ! fetch http://10.0.2.2:18473/check 2>/dev/null && printf 'NOODLE-%s-%s-%s\n' "$ID" "$VERSION_ID" "$(uname -m)"
 GUEST
 )
+    command=${command//HOST_ADDRESS/$lan}
     computer write --computer Trial --terminal "$terminal" --text "$command" >/dev/null
     for _ in {1..24}; do
         answer=$(computer read --computer Trial --terminal "$terminal")
         if [[ $answer == *NOODLE-ubuntu-24.04-x86_64* ]]; then
-            echo "Ubuntu 24.04 x86_64 answered and downloaded data over HTTPS."
+            echo "Ubuntu 24.04 x86_64 answered, downloaded data over HTTPS and could not reach the host's loopback."
             computer close --computer Trial --terminal "$terminal"
             return 0
         fi
         sleep 3
     done
-    echo "No expected Ubuntu response." >&2
+    echo "No expected Ubuntu response. It said:" >&2
+    printf "%s\n" "$answer" >&2
     return 1
 }
 ready
