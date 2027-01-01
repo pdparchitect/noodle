@@ -3250,7 +3250,7 @@ struct ConnectionBanner: View {
                 .disabled(isConnecting)
                 .allowsHitTesting(!isConnecting)
                 .accessibilityHidden(isConnecting)
-                .overlay {
+                .overlay(alignment: wraps ? .leading : .trailing) {
                     if isConnecting { ProgressView().accessibilityLabel("Retrying") }
                 }
         }

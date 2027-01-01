@@ -9,6 +9,7 @@
 ### Changed
 
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+- Bots now give new games familiar controller labels by default and explain the actions in the game.
 
 ### Fixed
 

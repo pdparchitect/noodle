@@ -18,6 +18,7 @@
 ### Fixed
 
 - Moving back up to the first row or the tabs in Play brings the whole top row into view.
+- On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
 
 ### What to Test
 
@@ -31,6 +32,7 @@
 - Add Noodlets widgets in all three sizes. Try games, a private pick, changing pins and opening a card with another player running. Check light, dark and tinted appearances. Tap a deleted noodlet before the widget updates and check that the notice appears only once.
 - On iPhone, iPad and TV, switch Play categories with L1 and R1 or LB and RB. Check that each remembers your card and the buttons work in a game. On the grid, hold Up to reach the tabs and check the first row is fully visible.
 - Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
+- Try a game with four buttons upright and sideways. Look for the diamond on the right, shoulder buttons above and rows when a second stick leaves too little room.
 
 ## [0.75.0] - 2027-01-01
 

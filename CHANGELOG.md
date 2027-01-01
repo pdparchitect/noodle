@@ -15,10 +15,12 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+- New games use standard controller labels by default. On iPhone and iPad the buttons follow a controller’s layout where space allows.
 
 ### Fixed
 
 - Moving back up to the first row or the tabs in Play brings the whole top row into view.
+- On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
 
 ## [0.122.0] - 2027-01-01
 

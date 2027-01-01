@@ -304,18 +304,27 @@ public enum AppletGuidance {
         share a rate limit. Never loop them or retry a missed effect. A person can switch
         them off and a page in the background stays silent. No permission is needed.
 
-        Games played with keys declare them in an optional manifest controls object, so
-        people watching on a phone get a controller instead of a keyboard:
-        {"pads":[{"left":"left","right":"right","up":"up","down":"down"}],"buttons":[{"key":"space","label":"Jump"},{"key":"z","label":"Fire"}],"menu":"escape"}
-        pads (at most two) list only the directions the game uses, and show as a d-pad; add
-        "stick":true for a thumbstick instead, for steering or aiming in any direction. buttons
-        (at most eight) go from most to least important, labels up to 12 characters; menu is
-        the pause key. On a controller the first pad is the left stick and d-pad, the second
-        the right stick, and buttons go in order to the bottom, right, left and top face
-        buttons (A, B, X, Y on Xbox), then the left and right shoulders, then the left and
-        right triggers, so a racing game puts gas and brake seventh and eighth for the
-        triggers. Triggers and sticks press keys, all or nothing; read the Gamepad API for
-        analog throttle or steering.
+        In manifest controls, use only the buttons the game needs. List A, B, X, Y,
+        then L1, R1, L2, R2. Two buttons sit diagonally, A higher on the right and B
+        lower on the left. Four form a diamond (bottom, right, left, top).
+        A confirms or performs the main action, B goes back or performs the second,
+        and menu pauses. Use button names on the pad and explain actions in the game.
+
+        {"pads":[{"left":"left","right":"right","up":"up","down":"down"}],"buttons":[{"key":"space","label":"A"},{"key":"z","label":"B"}],"menu":"escape"}
+
+        Say in the game what each button does on the start screen, on the pause screen and
+        the first time it matters, as in "A Jump". A game in the style of an older system
+        uses that system's own names and places: for two buttons list A, then B; for a
+        16-bit pad with A at the right list B, A, Y, X.
+        Use other labels or another arrangement only when a standard controller really
+        doesn't fit, such as a piano, a quiz buzzer or a cockpit, or when the person asks for it.
+
+        pads (at most two) list only the directions the game uses and show as a d-pad.
+        Add "stick":true for a thumbstick for steering or aiming in any direction. buttons
+        (at most eight) take labels up to 12 characters. The first pad maps to the left
+        stick and d-pad, the second to the right stick. A racing game using both triggers
+        puts brake and gas seventh and eighth for L2 and R2. Triggers and sticks press
+        keys, all or nothing. Read the Gamepad API for analog throttle or steering.
         Controls are for one player: two pads mean one player moving and aiming, never a
         second player's keys, so a two-player game declares only the first player's.
         Keys are left, right, up, down, space, enter, tab, escape, backspace, shift, control,

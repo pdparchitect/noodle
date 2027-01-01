@@ -43,9 +43,10 @@ look. Ask for changes the same way, as you play it. Bots
 can open the game, play it, take screenshots and record short videos of it with
 sound, so they can check their own work and show you what changed.
 
-Games made for a controller list the buttons they use. That is what lets you play
-them with a game controller on a Mac, or with on-screen controls on iPhone and
-iPad. If a game has no controls on the phone, ask the bot to add them.
+New games use familiar controller buttons by default. Try **A** to confirm
+or jump, **B** to go back and the menu button to pause. The game shows what
+each button does when you start or pause. You can ask for a different layout
+or the labels of a favourite older controller. Existing games keep their labels.
 
 ## Play on a Mac
 
@@ -80,7 +81,11 @@ controls over the game; the controller button at the top hides and shows them,
 and the keyboard button beside it still types. To feel the buttons as you
 press them, turn on **Haptics for On-Screen Controls** in Settings.
 
-<img width="300" alt="A castle-road game on iPhone with on-screen controls: a d-pad, a second pad and labelled buttons over the game." src="images/games-iphone.png" />
+With four buttons, **A** sits at the bottom, **B** on the right, **X** on the
+left and **Y** at the top. Shoulder buttons and triggers sit just above
+the controls under each thumb. If there’s too little room beside a second stick, buttons fit into rows.
+
+<img width="300" alt="Night Flight with A, B, X and Y in a diamond, a directional pad on the left and shoulder buttons above." src="images/games-iphone.png" />
 
 Pair a game controller with the phone and it plays the game too. Once you press
 something on it, only the buttons it has no room for stay on the screen. While a

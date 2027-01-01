@@ -106,6 +106,40 @@ public struct GamepadLayout: Equatable {
 
         let count = gamepad.buttons.count
         guard count > 0 else { return }
+        // Beside a second stick the diamond moves inward. Keep rows if the only
+        // space left is above that stick, or the buttons would shrink below tap size.
+        if count >= 3, let grid = grids.first {
+            let gap = spacing / 2
+            // Full-screen games have a floating toolbar over the top of the controls.
+            let top = inner.minY + 44
+            let above = count > 4 ? buttonSize + spacing : 0
+            let rows: CGFloat = count == 3 ? 2 : 3
+            let diameter = min(buttonSize, (grid.width - 2 * gap) / 3,
+                               (inner.maxY - top - above - (rows - 1) * gap) / rows)
+            let shouldersFit = inner.width >= 4 * buttonSize + 3 * spacing &&
+                (frames[.menu]?.minY ?? inner.maxY) >= top + buttonSize + spacing
+            if diameter >= 44 && (count <= 4 || shouldersFit) {
+                let step = diameter + gap
+                let face = CGRect(x: grid.right - diameter - step, y: inner.maxY - diameter, width: diameter, height: diameter)
+                frames[.button(0)] = face
+                frames[.button(1)] = face.offsetBy(dx: step, dy: -step)
+                frames[.button(2)] = face.offsetBy(dx: -step, dy: -step)
+                if count >= 4 { frames[.button(3)] = face.offsetBy(dx: 0, dy: -2 * step) }
+                // Keep shoulders a thumb's reach above each pad, even on a tall phone.
+                if count > 4, frames[.pad(0)] != nil {
+                    frames[.menu] = frames[.menu]?.offsetBy(dx: 0, dy: -buttonSize - spacing)
+                }
+                for index in gamepad.buttons.indices.dropFirst(4) {
+                    let leftSide = index.isMultiple(of: 2)
+                    let inset = index < 6 ? 0 : buttonSize + spacing
+                    let x = leftSide ? inner.minX + inset : inner.maxX - inset - buttonSize
+                    let padTop = frames[.pad(leftSide ? 0 : 1)]?.minY ?? (face.minY - 2 * step)
+                    frames[.button(index)] = CGRect(x: x, y: padTop - spacing - buttonSize, width: buttonSize, height: buttonSize)
+                }
+                return
+            }
+        }
+
         let cells = grids.compactMap { grid -> [CGRect]? in
             let columns = min(count, 3, Int((grid.width + spacing) / (buttonSize + spacing)))
             guard columns > 0 else { return nil }
