@@ -8,6 +8,26 @@ import Testing
 @testable import NoodleWindowsApp
 
 @MainActor struct LibraryTests {
+    @Test func assignedBotsUseHubPicturesAndReadAllNames() throws {
+        let bots = ["Ada", "Bob", "Cleo", "Dinah"].enumerated().map { index, name in
+            LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: name, provider: "", avatarColorIndex: index),
+                    createdAt: .distantPast)
+        }
+        let ids = bots.map(\.id)
+        let indexed = Dictionary(uniqueKeysWithValues: zip(ids, bots))
+        #expect(AssignedBots(ids: [], bots: indexed) == nil)
+        for count in [1, 3, 4] {
+            let row = try #require(AssignedBots(ids: Array(ids.prefix(count)), bots: indexed))
+            #expect(row.pictures == bots.prefix(min(count, 3)).map(Picture.init))
+            #expect(row.users.otherCount == max(0, count - 3))
+            for bot in bots.prefix(count) { #expect(row.label("Studio").contains(bot.draft.name)) }
+        }
+        let editing = try #require(AssignedBots(ids: [UUID()] + ids, bots: indexed, editing: ids[3]))
+        #expect(editing.pictures == [bots[3], bots[0], bots[1]].map(Picture.init))
+        #expect(editing.users.otherCount == 2)
+        #expect(editing.label("Studio").contains("one other bot"))
+    }
+
     @Test func computerScreensKeepTheLastPictureWhileOffAndForgetItWhenWithdrawn() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

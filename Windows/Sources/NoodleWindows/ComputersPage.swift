@@ -21,6 +21,7 @@ import WinUI
         let id: ObjectIdentifier
         let name: String
         let computers: [LinkComputer]
+        let assignments: [UUID: AssignedBots]
         let status: String?
         let actions: [String?]
         let pins: [LibraryListing: Bool]
@@ -67,7 +68,8 @@ import WinUI
                 }
             }
             let status = loading.contains(chats.id) ? "Loading…" : failures[chats.id] ?? chats.error
-            return Section(id: chats.id, name: chats.hubName, computers: chats.computers, status: status,
+            return Section(id: chats.id, name: chats.hubName, computers: chats.computers,
+                           assignments: chats.assignments(.computer), status: status,
                            actions: chats.computers.map { ComputerWindow.action(for: $0, status: chats.pairing.status) }, pins: pins)
         }
         guard sections != displayed || rows.children.size == 0 else { return }
@@ -88,17 +90,30 @@ import WinUI
                       Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <FontIcon Glyph="&#xE7F4;" FontSize="22"/>
-                  <StackPanel Grid.Column="1" Spacing="3">
-                    <TextBlock x:Name="Name" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                    <TextBlock x:Name="Detail" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                  </StackPanel>
+                  <Grid x:Name="Body" Grid.Column="1"/>
                   <Button x:Name="Pin" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"/>
                   <Button x:Name="Open" Grid.Column="3" VerticalAlignment="Center" Visibility="Collapsed"/>
                 </Grid>
                 """) as! Grid
-                (Xaml.find(card, "Name") as TextBlock).text = computer.name
-                (Xaml.find(card, "Detail") as TextBlock).text = [computer.kind, computer.state, computer.description]
+                let content = Xaml.load("""
+                <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Spacing="3">
+                    <TextBlock x:Name="Name" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                    <TextBlock x:Name="Detail" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                """) as! StackPanel
+                let title: TextBlock = Xaml.find(content, "Name")
+                title.text = computer.name
+                let detail: TextBlock = Xaml.find(content, "Detail")
+                detail.text = [computer.kind, computer.state, computer.description]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let body: Grid = Xaml.find(card, "Body")
+                if let assigned = section.assignments[computer.id] {
+                    try? AutomationProperties.setName(detail, assigned.label(detail.text))
+                    body.children.append(assigned.row(content))
+                } else {
+                    body.children.append(content)
+                }
                 if let (item, pinned) = section.pins.first(where: { $0.key.id == computer.id }), let desktop {
                     let pin: Button = Xaml.find(card, "Pin")
                     let label = pinned ? "Unpin" : "Pin"

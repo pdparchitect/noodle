@@ -242,20 +242,25 @@ import WinUI
         showIcon()
         fillTools()
         for (index, place) in places.enumerated() {
-            if let hub = place.chats as? HubChats { followComputers(hub, at: index) }
+            if let hub = place.chats as? HubChats { followAssignments(hub, at: index) }
         }
     }
 
     /// A plan can change while this dialog is open. Keep edits to the other tabs.
-    private func followComputers(_ hub: HubChats, at index: Int) {
-        let offered = hub.offersComputers, listed = hub.computers
+    private func followAssignments(_ hub: HubChats, at index: Int) {
+        let offered = hub.offersComputers, listed = hub.computers, browsers = hub.browsers
+        let editing = bot?.id
+        let computerUsers = hub.assignments(.computer, editing: editing)
+        let browserUsers = hub.assignments(.browser, editing: editing)
         withObservationTracking {
-            _ = (hub.offersComputers, hub.computers)
+            _ = (hub.offersComputers, hub.computers, hub.browsers, hub.bots)
         } onChange: { [weak self, weak hub] in
             Task { @MainActor in
                 guard let self, let hub else { return }
-                self.followComputers(hub, at: index)
-                guard self.place == index, offered != hub.offersComputers || listed != hub.computers else { return }
+                self.followAssignments(hub, at: index)
+                guard self.place == index, offered != hub.offersComputers || listed != hub.computers || browsers != hub.browsers
+                    || computerUsers != hub.assignments(.computer, editing: editing)
+                    || browserUsers != hub.assignments(.browser, editing: editing) else { return }
                 self.toolsPlace = nil
                 self.fillTools()
             }
@@ -355,10 +360,25 @@ import WinUI
                 none.foreground = (Xaml.load(#"<TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#) as! TextBlock).foreground
                 panel.children.append(none)
             }
+            let assignments = hub?.assignments(kind, editing: bot?.id) ?? [:]
             for tool in tools {
                 let box = CheckBox()
-                box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
-                try? AutomationProperties.setName(box, tool.name)
+                let text = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
+                if let assigned = assignments[tool.id] {
+                    let title = Xaml.load("""
+                    <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    """) as! TextBlock
+                    title.text = text
+                    try? ToolTipService.setToolTip(box, assigned.label(text))
+                    box.horizontalAlignment = .stretch
+                    box.horizontalContentAlignment = .stretch
+                    box.content = assigned.row(title)
+                    try? AutomationProperties.setName(box, assigned.label(text))
+                } else {
+                    box.content = text
+                    try? AutomationProperties.setName(box, tool.name)
+                }
                 box.isChecked = chosen[kind]?.contains(tool.id) == true
                 box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.tick(tool.id, kind, true) } }
                 box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.tick(tool.id, kind, false) } }

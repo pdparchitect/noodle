@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
+import HubClient
 import NoodleCore
 import WinUI
 
@@ -106,5 +108,85 @@ enum BotAvatar {
         } catch {
             return nil
         }
+    }
+}
+
+extension HubChats {
+    func assignments(_ kind: Tool, editing: UUID? = nil) -> [UUID: AssignedBots] {
+        guard kind != .connection else { return [:] }
+        let indexed = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [UUID: AssignedBots] = [:]
+        if kind == .computer {
+            for pc in computers { result[pc.id] = AssignedBots(ids: pc.botIDs, bots: indexed, editing: editing) }
+        } else {
+            for browser in browsers { result[browser.id] = AssignedBots(ids: browser.botIDs, bots: indexed, editing: editing) }
+        }
+        return result
+    }
+}
+
+/// Only the faces and names that the row draws. Changes to a bot's work or unread count leave the row alone.
+struct AssignedBots: Equatable {
+    let users: CompanionUsers
+    let pictures: [Picture]
+
+    init?(ids: [UUID], bots: [UUID: LinkBot], editing: UUID? = nil) {
+        guard !ids.isEmpty else { return nil }
+        users = CompanionUsers(botIDs: ids, editing: editing) { bots[$0]?.draft.name }
+        pictures = users.pictureIDs.compactMap { bots[$0].map(Picture.init) }
+    }
+
+    func label(_ text: String) -> String {
+        [text, users.usage].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    @MainActor func faces() -> StackPanel {
+        let panel = Xaml.load("""
+        <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    Orientation="Horizontal" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+        """) as! StackPanel
+        for (index, picture) in pictures.enumerated() {
+            let frame = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" CornerRadius="14"
+                  Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Padding="2" Margin="\(index == 0 ? 0 : -7),0,0,0"/>
+            """) as! Grid
+            frame.children.append(BotAvatar.element(picture, name: users.names[index], size: 24))
+            panel.children.append(frame)
+        }
+        if users.otherCount > 0 {
+            let count = Xaml.load("""
+            <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Margin="5,0,0,0"
+                       VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"/>
+            """) as! TextBlock
+            count.text = "+\(users.otherCount)"
+            panel.children.append(count)
+        }
+        if let usage = users.usage { try? ToolTipService.setToolTip(panel, usage) }
+        return panel
+    }
+
+    /// Keep the text column usable in the editor and when the sidebar leaves little room.
+    @MainActor func row(_ content: FrameworkElement) -> Grid {
+        let row = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        </Grid>
+        """) as! Grid
+        let panel = faces()
+        try? Grid.setColumn(panel, 1)
+        row.children.append(content)
+        row.children.append(panel)
+        row.sizeChanged.addHandler { sender, _ in
+            MainActor.assumeIsolated {
+                guard let row = sender as? Grid, let panel = row.children.getAt(1) as? StackPanel else { return }
+                let body = row.children.getAt(0)
+                let title = (body as? StackPanel)?.children.getAt(0) ?? body
+                let compact = row.actualWidth < 260 || ((title as? TextBlock)?.actualHeight ?? 0) > 26
+                try? Grid.setColumn(panel, compact ? 0 : 1)
+                try? Grid.setRow(panel, compact ? 1 : 0)
+            }
+        }
+        return row
     }
 }
