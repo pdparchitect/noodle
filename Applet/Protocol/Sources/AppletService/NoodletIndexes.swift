@@ -59,21 +59,38 @@ actor NoodletIndexes {
         return Reference(key: checked.key, digest: entry.digest)
     }
 
+    func status(_ checked: NoodletChecksums.Snapshot) -> (reference: Reference?, pending: Bool?) {
+        (reference(checked), building[checked.key]?.revision == checked.revision ? true : nil)
+    }
+
+    private static func load(_ record: URL) -> (index: NoodletIndex, bytes: Data, digest: String)? {
+        guard let saved = try? Data(contentsOf: record), saved.count > 64 else { return nil }
+        let bytes = Data(saved.dropFirst(64))
+        let digest = String(decoding: saved.prefix(64), as: UTF8.self)
+        guard let index = try? NoodletIndex.verifiedCache(bytes, digest: digest) else { return nil }
+        return (index, bytes, digest)
+    }
+
     private static func build(_ package: NoodletPackage, _ checked: NoodletChecksums.Snapshot, directory: URL,
                               buildingFile: @Sendable (String) -> Void) throws -> Ready {
         let record = directory.appendingPathComponent("\(package.key).v\(NoodletIndex.recipeVersion)")
         let index: NoodletIndex, bytes: Data, digest: String
-        if let saved = try? Data(contentsOf: record), saved.count > 64,
-           let loaded = try? NoodletIndex.verified(Data(saved.dropFirst(64)), digest: String(decoding: saved.prefix(64), as: UTF8.self),
-                                                  revision: checked.revision, byteCount: checked.byteCount) {
-            index = loaded
-            bytes = Data(saved.dropFirst(64))
-            digest = String(decoding: saved.prefix(64), as: UTF8.self)
+        let saved = load(record)
+        if let saved, saved.index.revision == checked.revision,
+           saved.index.files.reduce(0, { $0 + $1.byteCount }) == checked.byteCount {
+            (index, bytes, digest) = saved
         } else {
+            var previous: [String: NoodletIndex.File] = [:]
+            for file in saved?.index.files ?? [] where !file.parts.isEmpty {
+                previous[file.sha256] = file
+            }
             index = try NoodletIndex(files: checked.files.map { file in
                 try Task.checkCancellation()
                 if file.stamp.size <= NoodletIndex.maximumPart {
                     return .init(path: file.path, byteCount: file.stamp.size, sha256: file.digest)
+                }
+                if let same = previous[file.digest], same.byteCount == file.stamp.size {
+                    return .init(path: file.path, byteCount: same.byteCount, sha256: file.digest, parts: same.parts)
                 }
                 buildingFile(file.path)
                 let large = try NoodletIndex.file(file.path, in: package.url)

@@ -162,7 +162,7 @@ struct HubSharedNoodlet {
                               archive: archive, indexed: response.indexDigest != nil, byteCount: byteCount, used: now())
         return LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
                            manifest: try JSONEncoder().encode(manifest), indexDigest: response.indexDigest,
-                           archiveBytes: response.archiveBytes)
+                           archiveBytes: response.archiveBytes, indexPending: response.indexPending)
     }
 
     /// A piece of the noodlet's archive from `offset`, and the archive's size; nothing and no size

@@ -15,10 +15,7 @@ import NoodletWeb
     public var now: () -> Date = Date.init
     /// Writes a noodlet's files as one archive at `destination`, off the main thread. Replaced in tests.
     public var pack: @Sendable (NoodletPackage, URL) throws -> Void = { package, destination in
-        let partial = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: partial) }
-        try NoodletArchive.write(package.names(), from: package.url, to: partial)
-        try FileManager.default.moveItem(at: partial, to: destination)
+        try NoodletArchive.write(package.names(), from: package.url, to: destination)
     }
     private let checksums: NoodletChecksums
     private let indexes: NoodletIndexes
@@ -44,7 +41,12 @@ import NoodletWeb
     private let recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)?
     private let liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)?
     private let capabilities: [String]
-    private var artifacts: [UUID: (owner: String, url: URL, index: NoodletIndexes.Reference?)] = [:]
+    private struct Archive {
+        let package: NoodletPackage
+        let revision: String
+        let index: NoodletIndexes.Reference?
+    }
+    private var artifacts: [UUID: (owner: String, url: URL, archive: Archive?)] = [:]
     private var idle = AppletIdleWatch()
     /// Archives still being written, by where they go, and the error of one that could not be.
     private var packing: [URL: Error?] = [:]
@@ -134,14 +136,18 @@ import NoodletWeb
                         dataRoot: data, account: AppletSecrets.account(package, dataRoot: data), secrets: library.secrets
                     ).perform(call)
                 } else {
-                    // Answered before the archive is written, so a device knows at once whether it has
-                    // this revision already; it asks for the archive's pieces once it is.
+                    // Opening only grants access. The device may already have every file it needs.
                     let checked = try await checksums.snapshot(package)
-                    let url = try archive(package, revision: checked.revision)
-                    let index = await indexes.reference(checked)
-                    response.artifactID = register(url, owner: owner, index: index)
-                    response.indexDigest = index?.digest
-                    response.archiveBytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    let url = archiveURL(package, revision: checked.revision)
+                    let index = await indexes.status(checked)
+                    let archive = Archive(package: package, revision: checked.revision, index: index.reference)
+                    response.artifactID = register(url, owner: owner, archive: archive)
+                    response.indexDigest = index.reference?.digest
+                    response.indexPending = index.pending
+                    if let failure = packing[url], failure != nil { packing[url] = nil }
+                    if packing[url] == nil {
+                        response.archiveBytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    }
                     response.revision = checked.revision
                     response.byteCount = checked.byteCount
                     response.manifest = package.manifest
@@ -214,13 +220,17 @@ import NoodletWeb
             }
             if request.operation == .noodletUpdate {
                 guard let id = request.artifactID, let artifact = artifacts[id], artifact.owner == owner,
-                      let index = artifact.index else { throw AppletError("Update unavailable to this caller.") }
+                      let index = artifact.archive?.index else { throw AppletError("Update unavailable to this caller.") }
                 return try await indexes.answer(request, for: index)
             }
             if request.operation == .artifact {
                 guard let id = request.artifactID, let artifact = artifacts[id], owner == "local" || artifact.owner == owner
                 else { throw AppletError("Artifact is unavailable to this caller.") }
                 let offset = request.offset ?? 0
+                if let archive = artifact.archive, packing[artifact.url] == nil,
+                   !FileManager.default.fileExists(atPath: artifact.url.path) {
+                    try startPacking(archive, to: artifact.url)
+                }
                 if let packed = packing[artifact.url] {
                     if let packed { throw packed }
                     var response = AppletResponse()
@@ -774,33 +784,43 @@ import NoodletWeb
         return url
     }
 
-    /// The archive remains available to older clients and while the index is being built.
-    private func archive(_ package: NoodletPackage, revision: String) throws -> URL {
-        let directory = library.root.appendingPathComponent("Archives")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Named for the archive's format too, so one written in an earlier format is never sent for this one.
-        let url = directory.appendingPathComponent("\(package.key).\(revision).deflate.noodletarchive")
-        // One that failed is written again.
-        let writing = packing[url].map { $0 == nil } ?? false
-        if !writing, !FileManager.default.fileExists(atPath: url.path) {
-            for old in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where old.hasPrefix(package.key + ".") {
-                try? FileManager.default.removeItem(at: directory.appendingPathComponent(old))
-            }
-            packing[url] = .some(nil)
-            let write = pack
-            Task {
-                do {
-                    try await Task.detached { try write(package, url) }.value
-                    packing[url] = nil
-                } catch { packing[url] = error }
-            }
-        }
-        return url
+    private func archiveURL(_ package: NoodletPackage, revision: String) -> URL {
+        library.root.appendingPathComponent("Archives")
+            .appendingPathComponent("\(package.key).\(revision).deflate.noodletarchive")
     }
 
-    private func register(_ url: URL, owner: String, index: NoodletIndexes.Reference? = nil) -> UUID {
+    /// Only the first archive read starts work. Older devices poll the same artifact until ready.
+    private func startPacking(_ archive: Archive, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        packing[url] = .some(nil)
+        let write = pack
+        Task {
+            do {
+                // An old grant may first ask for its archive after the bot has edited the source.
+                let package = archive.package
+                guard try await checksums.snapshot(package).revision == archive.revision else {
+                    throw AppletError("The noodlet has changed. Open it again.")
+                }
+                let staging = directory.appendingPathComponent(".\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: staging) }
+                try await Task.detached { try write(package, staging) }.value
+                guard try await checksums.snapshot(package).revision == archive.revision else {
+                    throw AppletError("The noodlet changed while packing. Open it again.")
+                }
+                try FileManager.default.moveItem(at: staging, to: url)
+                for old in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+                    where old.hasPrefix(package.key + ".") && old != url.lastPathComponent {
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(old))
+                }
+                packing[url] = nil
+            } catch { packing[url] = error }
+        }
+    }
+
+    private func register(_ url: URL, owner: String, archive: Archive? = nil) -> UUID {
         let id = UUID()
-        artifacts[id] = (owner, url, index)
+        artifacts[id] = (owner, url, archive)
         return id
     }
 }

@@ -54,11 +54,20 @@ public struct NoodletIndex: Codable, Equatable, Sendable {
     }
 
     public static func verified(_ data: Data, digest: String, revision: String, byteCount: Int) throws -> Self {
+        let index = try verifiedCache(data, digest: digest)
+        guard index.revision == revision, index.files.reduce(0, { $0 + $1.byteCount }) == byteCount else {
+            throw AppletError("The noodlet file list is invalid or has changed.")
+        }
+        return index
+    }
+
+    /// Validate a local cache before reusing its parts across revisions. The caller checks each file hash.
+    public static func verifiedCache(_ data: Data, digest: String) throws -> Self {
         let invalid = AppletError("The noodlet file list is invalid or has changed.")
         guard sha256(data) == digest else { throw invalid }
         let index = try JSONDecoder().decode(Self.self, from: data)
-        guard index.recipe == recipeVersion, index.revision == revision, byteCount >= 0 else { throw invalid }
-        var previous = "", remaining = byteCount
+        guard index.recipe == recipeVersion else { throw invalid }
+        var previous = "", remaining = Int.max
         func valid(_ id: String) -> Bool { id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
         for file in index.files {
             try NoodletPath.validate(file.path)
@@ -73,7 +82,7 @@ public struct NoodletIndex: Codable, Equatable, Sendable {
             }
             guard left == 0 else { throw invalid }
         }
-        guard remaining == 0, Self(files: index.files).revision == revision else { throw invalid }
+        guard Self(files: index.files).revision == index.revision else { throw invalid }
         return index
     }
 

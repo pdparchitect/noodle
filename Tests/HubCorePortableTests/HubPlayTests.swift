@@ -29,6 +29,7 @@ import XCTest
                 response.manifest = item.manifest
                 response.byteCount = 5000
                 response.indexDigest = indexDigest
+                response.indexPending = indexDigest == nil ? true : nil
                 response.archiveBytes = 4000
             }
             if request.operation == .noodletUpdate {
@@ -78,9 +79,11 @@ import XCTest
         runner.item.manifest = NoodletManifest(title: "Chess")
         guard case .noodlet(let old) = try await phone.request(.ownNoodlet(id: id)) else { return XCTFail("Missing archive") }
         XCTAssertNil(old.indexDigest)
+        XCTAssertEqual(old.indexPending, true)
         runner.indexDigest = String(repeating: "a", count: 64)
         guard case .noodlet(let opened) = try await phone.request(.ownNoodlet(id: id)) else { return XCTFail("Missing archive") }
         XCTAssertEqual(opened.indexDigest, runner.indexDigest)
+        XCTAssertNil(opened.indexPending)
         XCTAssertEqual(opened.archiveBytes, 4000)
         let part = LinkNoodletPart(id: String(repeating: "b", count: 64), offset: 524288)
         let page = LinkRequest.noodletIndex(.init(grant: opened.grant, offset: 0))

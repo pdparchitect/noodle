@@ -252,6 +252,7 @@ public struct AppletRequest: Codable, Sendable {
 
 public struct AppletResponse: Codable, Sendable {
     public var indexDigest: String?
+    public var indexPending: Bool?
     public var archiveBytes: Int?
     public var partSlices: [AppletPartSlice]?
     public var version = 1

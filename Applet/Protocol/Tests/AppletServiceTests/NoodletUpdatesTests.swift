@@ -43,6 +43,33 @@ extension PackageTests {
         do { _ = try await indexes.answer(request, for: reference); XCTFail("Past end") } catch {}
     }
 
+    func testPreviousIndexReusesSameContentUnderNewNames() async throws {
+        let root = try temporary()
+        let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
+        let source = package.url.appendingPathComponent("old.bin")
+        try Data(repeating: 42, count: 1048577).write(to: source)
+        let checksums = NoodletChecksums(root: root)
+        let first = try await checksums.snapshot(package)
+        let indexes = NoodletIndexes(root: root)
+        await indexes.prepare(package, first)
+        _ = try await ready(indexes, first)
+        let renamed = package.url.appendingPathComponent("renamed.bin")
+        try FileManager.default.moveItem(at: source, to: renamed)
+        try FileManager.default.copyItem(at: renamed, to: source)
+        let next = try await checksums.snapshot(package)
+        let reloaded = NoodletIndexes(root: root) { _ in XCTFail("Rechunked unchanged content") }
+        await reloaded.prepare(package, next)
+        let reference = try await ready(reloaded, next)
+        var page = AppletRequest(.noodletUpdate)
+        page.offset = 0
+        let result = try await reloaded.answer(page, for: reference)
+        let index = try NoodletIndex.verified(XCTUnwrap(result.data), digest: reference.digest,
+                                              revision: next.revision, byteCount: next.byteCount)
+        let files = index.files.filter { !$0.parts.isEmpty }
+        XCTAssertEqual(files.map(\.path), ["old.bin", "renamed.bin"])
+        XCTAssertEqual(files.first?.parts, files.last?.parts)
+    }
+
     func testBackgroundIndexCoalescesAndVerifiesSlices() async throws {
         let root = try temporary()
         let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
@@ -60,10 +87,13 @@ extension PackageTests {
         await indexes.prepare(package, snapshot)
         await fulfillment(of: [started], timeout: 3)
         await indexes.prepare(package, snapshot)
-        let early = await indexes.reference(snapshot)
-        XCTAssertNil(early)
+        let early = await indexes.status(snapshot)
+        XCTAssertNil(early.reference)
+        XCTAssertEqual(early.pending, true)
         gate.signal()
         let reference = try await ready(indexes, snapshot)
+        let readyStatus = await indexes.status(snapshot)
+        XCTAssertNil(readyStatus.pending)
         let reloaded = NoodletIndexes(root: root) { _ in XCTFail("Already indexed") }
         await reloaded.prepare(package, snapshot)
         let persisted = try await ready(reloaded, snapshot)
