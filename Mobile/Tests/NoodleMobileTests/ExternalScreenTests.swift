@@ -105,6 +105,35 @@ import XCTest
         XCTAssertNil(hardware.menu)
     }
 
+    func testDisplayedCardAndControllerUseTheSameOrderUntilDismissal() {
+        let spy = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Sly Spy", symbol: "gamecontroller")
+        let flight = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Sky Flight", symbol: "airplane")
+        let hardware = HardwareGamepad(), gameMenu = GameMenu()
+        var order = [flight, spy]
+        var playing = spy
+        gameMenu.follow(hardware: hardware, menu: {
+            NoodletMenu(choices: order, current: playing.id) { playing = $0 }
+        }, close: {})
+
+        order = [spy, flight]
+        hardware.onView?()
+        XCTAssertEqual(gameMenu.selected, 0)
+        XCTAssertEqual(gameMenu.snapshot?.choices.first, spy)
+        order = [flight, spy]
+        hardware.menu?(.choose)
+        XCTAssertEqual(playing, spy)
+        XCTAssertNil(gameMenu.snapshot)
+
+        hardware.onView?()
+        XCTAssertEqual(gameMenu.selected, 1)
+        XCTAssertEqual(gameMenu.snapshot?.choices.first, flight)
+        gameMenu.select(0)
+        order = [spy]
+        gameMenu.activate(0)
+        XCTAssertEqual(playing, flight)
+        XCTAssertNil(gameMenu.selected)
+    }
+
     func testTheViewButtonOpensTheMenuWithoutATV() {
         let first = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Racer", symbol: "square.grid.2x2")
         let second = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Tetris", symbol: "square.grid.2x2")

@@ -124,6 +124,17 @@ import ProductIdentity
         request.offset = offset
         return await answer(request).flatMap { piece in piece.data.map { ($0, piece.done == true) } }
     }
+    public func cardClip(of id: UUID, revision: String, offset: Int) async -> (Data, Int)? {
+        var info = AppletRequest(.info)
+        info.noodletID = id
+        info.includePreview = true
+        info.previewRevision = revision
+        info.offset = offset
+        guard let piece = await answer(info), piece.previewRevision == revision, piece.mediaType == "video/mp4",
+              let data = piece.data, let total = piece.byteCount else { return nil }
+        return (data, total)
+    }
+
     public func openLibrary() async throws {
         guard
             let url = AppletApplication.locate()

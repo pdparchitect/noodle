@@ -29,11 +29,34 @@ final class AppleModelDownloaderTests: XCTestCase {
         try await body(AppleLocalModelStore(directory: directory))
     }
 
+    func testCapacityRechecksOnlyZeroAndKeepsItWithoutPositiveEvidence() {
+        func unexpected() -> Int? { XCTFail("Unnecessary second reading"); return 100 }
+        XCTAssertEqual(availableCapacity(important: 10, ordinary: unexpected()), 10)
+        XCTAssertNil(availableCapacity(important: nil, ordinary: unexpected()))
+        XCTAssertEqual(availableCapacity(important: 0, ordinary: nil), 0)
+        XCTAssertEqual(availableCapacity(important: 0, ordinary: 0), 0)
+        XCTAssertEqual(availableCapacity(important: 0, ordinary: 100), 100)
+    }
+
+    func testDownloadRefusesAFullVolumeBeforeFetching() async throws {
+        try await fixture { store in
+            let downloader = AppleModelDownloader(capacity: { _ in availableCapacity(important: 0, ordinary: 0) }) { _, _, _, _ in
+                XCTFail("Started a download on a full volume")
+            }
+            do {
+                _ = try await downloader.download(downloadable, into: store)
+                XCTFail("Expected a disk space error")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("Not enough disk space"))
+            }
+        }
+    }
+
     func testDownloadImportsVerifiedResourcesAndRemembersSource() async throws {
         let payloads = payloads
         let downloadable = downloadable
         try await fixture { store in
-            let downloader = AppleModelDownloader { url, destination, size, progress in
+            let downloader = AppleModelDownloader(capacity: { _ in availableCapacity(important: 0, ordinary: Int.max) }) { url, destination, size, progress in
                 XCTAssertTrue(url.path.contains("/resolve/\(downloadable.revision)/"))
                 let data = try XCTUnwrap(payloads[url.lastPathComponent])
                 XCTAssertEqual(Int64(data.count), size)

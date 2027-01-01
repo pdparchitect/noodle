@@ -9,7 +9,7 @@ import Testing
     private enum Failure: Error { case offline }
 
     private func title(_ id: String) -> PlayTitle {
-        PlayTitle(id: id, name: id, game: true, opened: nil, picture: { nil }, clip: { nil })
+        PlayTitle(id: id, name: id, category: "games", opened: nil, picture: { nil }, clip: { nil })
     }
 
     @Test(.timeLimit(.minutes(1))) func eachSourceCanFinishWithoutTheOthers() async {

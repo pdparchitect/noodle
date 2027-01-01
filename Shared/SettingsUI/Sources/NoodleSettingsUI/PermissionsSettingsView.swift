@@ -4,21 +4,26 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreBluetooth
 import CoreGraphics
 import Observation
-import NoodleSettingsUI
+import Speech
 import SwiftUI
 import UserNotifications
-import NoodleRuntimeSettings
 
 /// A macOS privacy permission a Noodle feature depends on.
-enum AppPermission: String, CaseIterable, Identifiable {
-    case microphone, screenRecording, accessibility, notifications
+public enum AppPermission: String, CaseIterable, Identifiable, Sendable {
+    case microphone, screenRecording = "screen-capture", accessibility, notifications
+    case bluetooth, camera, speechRecognition = "speech-recognition", localNetwork = "local-network"
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var name: String {
+    public var name: String {
         switch self {
+        case .bluetooth: return "Bluetooth"
+        case .camera: return "Camera"
+        case .speechRecognition: return "Speech Recognition"
+        case .localNetwork: return "Local Network"
         case .microphone: return "Microphone"
         case .screenRecording: return "Screen Recording"
         // System Settings renamed the list in macOS 27.
@@ -31,6 +36,10 @@ enum AppPermission: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .bluetooth: return "Connect to Bluetooth devices you choose."
+        case .camera: return "Use the camera."
+        case .speechRecognition: return "Turn speech into text."
+        case .localNetwork: return "Connect to nearby devices. Check access in System Settings."
         case .microphone: return "Record voice messages."
         case .screenRecording: return "Preview and capture screens and windows for a message."
         case .accessibility: return "Attach the field you are typing in from another app, and hear a modifier tapped twice."
@@ -40,6 +49,10 @@ enum AppPermission: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .bluetooth: return "antenna.radiowaves.left.and.right"
+        case .camera: return "camera"
+        case .speechRecognition: return "waveform"
+        case .localNetwork: return "network"
         case .microphone: return "mic"
         case .screenRecording: return "rectangle.dashed.badge.record"
         case .accessibility: return "accessibility"
@@ -48,8 +61,16 @@ enum AppPermission: String, CaseIterable, Identifiable {
     }
 
     /// The System Settings pane where this permission is changed.
-    var settingsURL: URL? {
+    public var settingsURL: URL? {
         switch self {
+        case .bluetooth:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")
+        case .camera:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
+        case .speechRecognition:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
+        case .localNetwork:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
         case .microphone:
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         case .screenRecording:
@@ -63,71 +84,89 @@ enum AppPermission: String, CaseIterable, Identifiable {
     }
 }
 
-enum AppPermissionStatus: Equatable {
+public enum AppPermissionStatus: Equatable, Sendable {
     case allowed
     /// macOS has not asked yet; requesting shows the system prompt.
     case notRequested
     /// Only System Settings can change it now.
     case denied
+    /// Local Network has no public status query or prompt API.
+    case unknown
+
+    public static func bluetooth(_ status: CBManagerAuthorization) -> Self {
+        switch status {
+        case .allowedAlways: return .allowed
+        case .notDetermined: return .notRequested
+        default: return .denied
+        }
+    }
 }
 
 /// macOS reports Screen Recording only as allowed or not, so Noodle remembers
 /// asking to tell a refusal from a permission that was never requested.
-enum ScreenRecordingAccess {
+public enum ScreenRecordingAccess {
     static let requestedDefaultsKey = "screenRecordingAccessRequested"
 
-    static var status: AppPermissionStatus {
+    public static var status: AppPermissionStatus {
         if CGPreflightScreenCaptureAccess() { return .allowed }
         return UserDefaults.standard.bool(forKey: requestedDefaultsKey) ? .denied : .notRequested
     }
 
-    static func request() {
+    public static func request() {
         UserDefaults.standard.set(true, forKey: requestedDefaultsKey)
         CGRequestScreenCaptureAccess()
     }
 }
 
 /// macOS reports Accessibility only as allowed or not, so Noodle remembers asking, as for Screen Recording.
-enum AccessibilityAccess {
+public enum AccessibilityAccess {
     static let requestedDefaultsKey = "accessibilityAccessRequested"
 
-    static var status: AppPermissionStatus {
+    public static var status: AppPermissionStatus {
         if AXIsProcessTrusted() { return .allowed }
         return UserDefaults.standard.bool(forKey: requestedDefaultsKey) ? .denied : .notRequested
     }
 
-    static func request() {
+    public static func request() {
         UserDefaults.standard.set(true, forKey: requestedDefaultsKey)
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
     }
 }
 
 /// Reports which of Noodle's macOS permissions are allowed, as of the last refresh.
-@MainActor @Observable final class AppPermissionChecker {
-    static let shared = AppPermissionChecker()
-
-    private(set) var statuses: [AppPermission: AppPermissionStatus] = [:]
+@MainActor @Observable public final class AppPermissionChecker {
+    public static let shared = AppPermissionChecker()
+    public let permissions: [AppPermission]
+    public private(set) var requesting: AppPermission?
+    public private(set) var statuses: [AppPermission: AppPermissionStatus] = [:]
     @ObservationIgnored private let status: @MainActor (AppPermission) async -> AppPermissionStatus
     @ObservationIgnored private let ask: @MainActor (AppPermission) async -> Void
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
-    init(status: (@MainActor (AppPermission) async -> AppPermissionStatus)? = nil,
-         ask: (@MainActor (AppPermission) async -> Void)? = nil) {
+    public init(permissions: [AppPermission] = [.microphone, .screenRecording, .accessibility, .notifications],
+                status: (@MainActor (AppPermission) async -> AppPermissionStatus)? = nil,
+                ask: (@MainActor (AppPermission) async -> Void)? = nil) {
+        self.permissions = permissions
         self.status = status ?? { await Self.systemStatus(of: $0) }
         self.ask = ask ?? { await Self.askSystem(for: $0) }
     }
 
     /// Permissions the user refused. One never requested is not counted; its
     /// feature asks on first use.
-    var needingAttention: Int { statuses.values.filter { $0 == .denied }.count }
+    public var needingAttention: Int { statuses.values.filter { $0 == .denied }.count }
+
+    /// A feature starting now needs a fresh answer even when Settings is refreshing.
+    public func currentStatus(of permission: AppPermission) async -> AppPermissionStatus {
+        await status(permission)
+    }
 
     /// Replaces any refresh still in flight. Await the returned task for the result.
     @discardableResult
-    func refresh() -> Task<Void, Never> {
+    public func refresh() -> Task<Void, Never> {
         refreshTask?.cancel()
         let task = Task { @MainActor in
             var found: [AppPermission: AppPermissionStatus] = [:]
-            for permission in AppPermission.allCases { found[permission] = await status(permission) }
+            for permission in permissions { found[permission] = await status(permission) }
             guard !Task.isCancelled else { return }
             if found != statuses { statuses = found }
         }
@@ -135,70 +174,125 @@ enum AccessibilityAccess {
         return task
     }
 
-    func request(_ permission: AppPermission) async {
-        await ask(permission)
+    /// Recheck just before each prompt. Settings may have changed while an earlier prompt was open.
+    public func request(_ permission: AppPermission? = nil) async {
+        guard requesting == nil else { return }
+        defer { requesting = nil }
+        for next in permissions where permission == nil || next == permission {
+            guard !Task.isCancelled else { break }
+            requesting = next
+            if await status(next) == .notRequested { await ask(next) }
+        }
         await refresh().value
     }
 
-    private static func systemStatus(of permission: AppPermission) async -> AppPermissionStatus {
+    /// Synchronous privacy checks also used when a device feature starts.
+    public static func privacyStatus(of permission: AppPermission) -> AppPermissionStatus {
         switch permission {
-        case .microphone:
-            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .camera, .microphone:
+            switch AVCaptureDevice.authorizationStatus(for: permission == .camera ? .video : .audio) {
             case .authorized: return .allowed
             case .notDetermined: return .notRequested
             default: return .denied
             }
-        case .screenRecording:
-            return ScreenRecordingAccess.status
-        case .accessibility:
-            return AccessibilityAccess.status
-        case .notifications:
-            switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-            case .authorized, .provisional: return .allowed
+        case .bluetooth: return .bluetooth(CBManager.authorization)
+        case .speechRecognition:
+            switch SFSpeechRecognizer.authorizationStatus() {
+            case .authorized: return .allowed
             case .notDetermined: return .notRequested
             default: return .denied
             }
+        case .screenRecording: return ScreenRecordingAccess.status
+        case .accessibility: return AccessibilityAccess.status
+        case .localNetwork, .notifications: return .unknown
+        }
+    }
+
+    private static func systemStatus(of permission: AppPermission) async -> AppPermissionStatus {
+        guard permission == .notifications else { return privacyStatus(of: permission) }
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .provisional: return .allowed
+        case .notDetermined: return .notRequested
+        default: return .denied
         }
     }
 
     private static func askSystem(for permission: AppPermission) async {
         switch permission {
-        case .microphone:
-            _ = await AVCaptureDevice.requestAccess(for: .audio)
-        case .screenRecording:
-            ScreenRecordingAccess.request()
-        case .accessibility:
-            AccessibilityAccess.request()
+        case .camera, .microphone:
+            _ = await AVCaptureDevice.requestAccess(for: permission == .camera ? .video : .audio)
+        case .bluetooth:
+            await BluetoothRequest().request()
+        case .speechRecognition:
+            await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
+            }
+        case .localNetwork: break
+        case .screenRecording: ScreenRecordingAccess.request()
+        case .accessibility: AccessibilityAccess.request()
         case .notifications:
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         }
     }
 }
 
+/// Creating a central manager can prompt. Only create it on request, without scanning for devices.
+@MainActor private final class BluetoothRequest: NSObject, @preconcurrency CBCentralManagerDelegate {
+    private var central: CBCentralManager?
+    private var answer: CheckedContinuation<Void, Never>?
+
+    func request() async {
+        await withCheckedContinuation { continuation in
+            answer = continuation
+            central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        }
+        central = nil
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard central.state != .unknown, central.state != .resetting else { return }
+        answer?.resume()
+        answer = nil
+    }
+}
+
 /// The permissions an app asks for, each with its state and a way to grant it. An app adds sections of
 /// its own below them.
-struct PermissionsSettingsView<Extra: View>: View {
-    @State private var requesting: AppPermission?
-    private let permissions: [AppPermission]
+public struct PermissionsSettingsView<Extra: View>: View {
+    private let title: String?
+    private let explanation: String?
+    private let allowAll: Bool
+    private let summaries: [AppPermission: String]
     private let checker: AppPermissionChecker
     private let openSettings: @MainActor (URL) -> Void
     private let extra: Extra
 
-    @MainActor init(permissions: [AppPermission] = AppPermission.allCases, checker: AppPermissionChecker? = nil,
-                    openSettings: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
-                    @ViewBuilder extra: () -> Extra) {
-        self.permissions = permissions
+    @MainActor public init(checker: AppPermissionChecker? = nil, title: String? = nil, explanation: String? = nil,
+                           allowAll: Bool = false, summaries: [AppPermission: String] = [:],
+                           openSettings: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+                           @ViewBuilder extra: () -> Extra) {
+        self.title = title
+        self.explanation = explanation
+        self.allowAll = allowAll
+        self.summaries = summaries
         self.checker = checker ?? .shared
         self.openSettings = openSettings
         self.extra = extra()
     }
 
-    var body: some View {
+    public var body: some View {
         Form {
             Section {
-                ForEach(permissions) { permission in
+                if let explanation { Text(explanation).foregroundStyle(.secondary) }
+                ForEach(checker.permissions) { permission in
                     permissionRow(permission)
                 }
+                if allowAll {
+                    Button("Allow All") { Task { await checker.request() } }
+                        .disabled(checker.requesting != nil || !checker.statuses.values.contains(.notRequested))
+                }
+            } header: {
+                if let title { Text(title) }
             }
             extra
         }
@@ -231,7 +325,7 @@ struct PermissionsSettingsView<Extra: View>: View {
                     statusLabel(status)
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    Text(permission.summary)
+                    Text(summaries[permission] ?? permission.summary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     action(for: permission, status: status)
@@ -250,6 +344,8 @@ struct PermissionsSettingsView<Extra: View>: View {
             SettingsStatusLabel(title: "Not requested", systemImage: "questionmark.circle", color: .secondary)
         case .denied:
             SettingsStatusLabel(title: "Not allowed", systemImage: "exclamationmark.triangle.fill", color: .orange)
+        case .unknown:
+            SettingsStatusLabel(title: "Unknown", systemImage: "questionmark.circle", color: .secondary)
         case nil:
             SettingsStatusLabel(title: "Checking…", systemImage: "circle.dotted", color: .secondary)
         }
@@ -258,16 +354,13 @@ struct PermissionsSettingsView<Extra: View>: View {
     @ViewBuilder private func action(for permission: AppPermission, status: AppPermissionStatus?) -> some View {
         switch status {
         case .notRequested:
-            Button(requesting == permission ? "Requesting…" : "Request") {
-                requesting = permission
-                Task { @MainActor in
-                    await checker.request(permission)
-                    requesting = nil
-                }
+            let action = allowAll ? "Allow" : "Request"
+            Button(checker.requesting == permission ? "Requesting…" : action) {
+                Task { await checker.request(permission) }
             }
-            .disabled(requesting != nil)
-            .accessibilityLabel("Request \(permission.name) access")
-        case .denied:
+            .disabled(checker.requesting != nil)
+            .accessibilityLabel("\(action) \(permission.name) access")
+        case .denied, .unknown:
             Button("Open System Settings") {
                 if let url = permission.settingsURL { openSettings(url) }
             }
@@ -282,8 +375,7 @@ struct PermissionsSettingsView<Extra: View>: View {
 }
 
 extension PermissionsSettingsView where Extra == EmptyView {
-    @MainActor init(permissions: [AppPermission] = AppPermission.allCases, checker: AppPermissionChecker? = nil,
-                    openSettings: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
-        self.init(permissions: permissions, checker: checker, openSettings: openSettings) { EmptyView() }
+    @MainActor public init(checker: AppPermissionChecker) {
+        self.init(checker: checker) { EmptyView() }
     }
 }

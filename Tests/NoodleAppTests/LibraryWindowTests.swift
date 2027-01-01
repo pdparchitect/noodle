@@ -30,6 +30,27 @@ import XCTest
         XCTAssertNil(f.store.libraryShown, "The main window stays as it was.")
     }
 
+    func testUnsupportedGameAnnouncesItsNoteAndOffersItsMakersChatOnlyWhileAvailable() async throws {
+        let f = try fixture()
+        var game = noodlet("Chess")
+        game.manifest = .init(title: "Chess")
+        game.manifest?.category = "games"
+        game.bot = f.a.id.uuidString
+        f.store.applets.noodlets = [game]
+        let item = try XCTUnwrap(f.store.library.first)
+        let card = host(LibraryCard(item: item).environment(f.store))
+        _ = try await control("No controller support", in: card)
+        let action = "Ask for Controller Support"
+        let menu = host(VStack { LibraryMenu(item: item) }.environment(f.store))
+        _ = try await control("Open", in: menu)
+        XCTAssertFalse(hasControl(action, in: menu))
+        try f.runtime.start(f.a)
+        _ = try await control(action, in: menu)
+        f.store.setSuspended(until: .distantFuture, agentID: f.a.id)
+        try await wait { menu.layoutSubtreeIfNeeded(); return !self.hasControl(action, in: menu) }
+        XCTAssertTrue(hasControl("Open", in: menu))
+    }
+
     func testAnEmptyLibrarySaysSo() async throws {
         let f = try fixture()
         let window = host(LibraryWindow().frame(width: 700, height: 600).environment(f.store))

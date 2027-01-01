@@ -636,11 +636,10 @@ import Observation
     /// Whether the Hub shows its user their own bots' activity, as its last status said.
     public var showsActivity: Bool { pairing.status?.showsActivity == true }
 
-    /// Follows what one of the person's own bots on the Hub does, while a window shows it: `show` gets each line added or
-    /// changed, first every line the Hub keeps. A channel that drops opens again from where it was, until cancelled.
-    public func followActivity(localAgentID: UUID, show: (HubActivityLine) -> Void) async {
+    /// Follows lines and header changes together, including a switch with no new lines.
+    public func followActivity(localAgentID: UUID, show: (LinkActivity) -> Void) async {
         guard let entry = entries.first(where: { $0.agent == localAgentID }), entry.owner == nil, showsActivity else { return }
-        await pairing.followActivity(of: entry.remote) { $0.lines.forEach(show) }
+        await pairing.followActivity(of: entry.remote, take: show)
     }
 
     public func setArchived(_ archived: Bool, conversation: UUID) async throws {
@@ -1904,15 +1903,24 @@ import Observation
 }
 
 @MainActor extension Array where Element == HubMirror {
-    /// A bot on this Mac's sharing on each of these Hubs, asked of all at once, in their order. A Hub that does
-    /// not answer in time, and whose people are not kept here, is left out.
+    /// Keep the Mac’s order and counts, even when a Hub is offline. If its people are unknown, its own row reports that.
     public func sharing(of agent: UUID) async -> [LinkHubSharing] {
         await withTaskGroup(of: (Int, LinkHubSharing?).self) { group in
             for (index, hub) in enumerated() {
                 group.addTask { (index, try? await hub.sharing(of: agent)) }
             }
             var found: [(Int, LinkHubSharing)] = []
-            for await (index, sharing) in group { if let sharing { found.append((index, sharing)) } }
+            for await (index, sharing) in group {
+                if let sharing {
+                    found.append((index, sharing))
+                } else {
+                    let hub = self[index]
+                    var offline = LinkHubSharing(id: hub.sharingID, name: hub.pairing.hub?.name ?? "Noodle Hub",
+                                                 people: [], sharedWith: hub.hosting.sharedWith(agent: agent))
+                    offline.unavailable = true
+                    found.append((index, offline))
+                }
+            }
             return found.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }

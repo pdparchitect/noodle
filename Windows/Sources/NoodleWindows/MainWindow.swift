@@ -116,11 +116,14 @@ import WinUI
         }
         conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
         conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
-        conversation.openComputer = { [weak self] attachment, id in
+        conversation.openLiveCard = { [weak self] attachment, id in
             guard let self else { return }
-            do { try self.hubs?.openComputer(attachment, in: id) } catch {
-                Task { @MainActor in await Dialog.tell("Can’t open computer", error.localizedDescription, over: self.root) }
+            do { try self.hubs?.openLiveCard(attachment, in: id) } catch {
+                Task { @MainActor in await Dialog.tell("Can’t open live view", error.localizedDescription, over: self.root) }
             }
+        }
+        conversation.noodletPreview = { [weak self] attachment, id in
+            await self?.hubs?.noodletPreview(of: attachment, in: id)
         }
         conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
@@ -174,8 +177,12 @@ import WinUI
                 }
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
-            if let desktop = source as? DesktopSource, let list = desktop.spaceList {
-                spaceMenu = SpaceMenu(desktop: desktop, list: list, root: root)
+            if let desktop = source as? DesktopSource, let edits = desktop.spaceEdits {
+                spaceMenu = SpaceMenu(desktop: desktop, edits: edits, root: root)
+                desktop.importFailed = { [weak root] error in
+                    guard let root else { return }
+                    Task { @MainActor in await Dialog.tell("Couldn’t Save Spaces", error.localizedDescription, over: root) }
+                }
             }
             // One Create button for New Bot and New Group, as the Mac's toolbar has; New Group waits for a bot.
             createMenu.placement = .bottomEdgeAlignedLeft
@@ -506,13 +513,13 @@ import WinUI
             Task { @MainActor in
                 guard let made = await BotEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) })
                 else { return }
-                open(.bot(made.bot), in: made.place)
+                await open(.bot(made.bot), in: made.place)
             }
         case .newGroup:
             guard GroupEditor.canStart(in: places) else { return }
             Task { @MainActor in
                 guard let made = await GroupEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) }) else { return }
-                open(.group(made.group), in: made.place)
+                await open(.group(made.group), in: made.place)
             }
         case .searchConversations:
             if let library, page === library.root { return library.focusSearch() }
@@ -629,12 +636,12 @@ import WinUI
     }
 
     /// A new bot or group joins the custom space on screen. A Hub need not have refreshed yet.
-    private func open(_ thread: HubThread, in place: CreationPlace) {
+    private func open(_ thread: HubThread, in place: CreationPlace) async {
         let hub = place.chats as? HubChats
         if let desktop, let space = desktop.shownSpace.spaces.shownCustom, hub == nil || hub?.spaceKey != nil {
             let member = CustomSpace.Member(hub: hub?.spaceKey, id: thread.conversationID)
             do {
-                try desktop.spaceList?.setMember(true, member, of: space.id)
+                try await desktop.spaceEdits?.edit { try $0.setMember(true, member, of: space.id) }
                 refresh()
             } catch {
                 Task { @MainActor in await Dialog.tell("Couldn’t Save Spaces", error.localizedDescription, over: root) }
@@ -1271,7 +1278,8 @@ import WinUI
         let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
         opened.pane.pickFiles = { [window = opened.window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
-        opened.pane.openComputer = conversation.openComputer
+        opened.pane.openLiveCard = conversation.openLiveCard
+        opened.pane.noodletPreview = conversation.noodletPreview
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn
@@ -1380,7 +1388,7 @@ import WinUI
                 args?.handled = true
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    do { try self.desktop?.movePin(dragged.row, onto: id, in: dragged.space) }
+                    do { try await self.desktop?.movePin(dragged.row, onto: id, in: dragged.space) }
                     catch { await Dialog.tell("Couldn’t move pin", error.localizedDescription, over: self.root) }
                 }
             }
@@ -1409,7 +1417,7 @@ import WinUI
             let choice = desktop.shownSpace.spaces.shown
             for (label, position) in [("Move Up", index - 1), ("Move Down", index + 1)] where rows.indices.contains(position) {
                 let target = rows[position].id
-                add(label) { try desktop.movePin(id, onto: target, in: choice) }
+                add(label) { try await desktop.movePin(id, onto: target, in: choice) }
             }
         }
         if chat.listing != nil {

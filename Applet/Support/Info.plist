@@ -61,6 +61,8 @@
 	<string>Noodlets you allow can see through the camera.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Noodlets you allow can connect to devices on your local network, such as a TV or router.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Noodlets you allow can listen and record through the microphone.</string>
 	<key>NSPrincipalClass</key>

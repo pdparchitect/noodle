@@ -40,7 +40,7 @@ precondition(entitlements["com.apple.security.temporary-exception.mach-lookup.gl
 precondition(info["CFBundleShortVersionString"] as? String == version && info["CFBundleVersion"] as? String == version)
 precondition(info["LSMinimumSystemVersion"] as? String == "15.0")
 // Noodlets that declare these permissions prompt as Applet.
-for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSBluetoothAlwaysUsageDescription", "NSSpeechRecognitionUsageDescription"] {
+for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSBluetoothAlwaysUsageDescription", "NSSpeechRecognitionUsageDescription", "NSLocalNetworkUsageDescription"] {
     precondition(info[key] is String, "Missing usage description: \(key)")
 }
 let links = info["CFBundleURLTypes"] as! [[String: Any]]

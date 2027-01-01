@@ -4,6 +4,15 @@
 import ComputerBridge
 import Foundation
 
+extension ComputerRequest {
+    /// A live view keeps the computer running. Bots can still use their own terminals and transfer files.
+    public func checkLiveView(watched: @autoclosure () -> Bool) throws {
+        if operation == .stop, watched() {
+            throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
+        }
+    }
+}
+
 /// Computers an agent started and then left running unused. Each is reported once per idle
 /// stretch to the app whose agent started it, so the agent can be asked to stop it. One that came
 /// up running with no agent behind it is reported to the agents it is assigned to. Computers a

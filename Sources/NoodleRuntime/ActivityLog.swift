@@ -67,7 +67,62 @@ public final class ActivityLog {
     public private(set) var entries: [ActivityEntry] = []
     public private(set) var revision = 0
     /// The login a bot is temporarily running on while its own is out of usage; nil on its own.
-    public var fallbackLogin: String?
+    public var fallbackLogin: String? {
+        didSet { if oldValue != fallbackLogin { revision &+= 1 } }
+    }
+    private var mirroredTitle: String?
+    public private(set) var modelID: String?
+    private var harness: String?
+    private(set) var modelName: String?
+    public var activityTitle: String? { mirroredTitle ?? header(forOwner: true).activityTitle }
+
+    /// The Hub itself and the owner see the login. No guest gets to read the log.
+    public func header(forOwner owner: Bool) -> (activityTitle: String?, fallbackLogin: String?) {
+        guard let harness else { return (nil, nil) }
+        let title = modelName.map { "\(harness) · \($0)" } ?? harness
+        guard owner, let login = fallbackLogin else { return (title, nil) }
+        let suffix = login.hasPrefix(harness) ? String(login.dropFirst(harness.count)) : " · \(login)"
+        return ("\(title)\(suffix) (temporary)", login)
+    }
+
+    func start(_ provider: HarnessProvider) {
+        harness = provider.displayName
+        revision &+= 1
+    }
+
+    func report(model id: String?, displayName: String?, reason: String?) {
+        guard let harness, id != modelID else { return }
+        let previous = modelName
+        modelID = id
+        modelName = displayName ?? id
+        revision &+= 1
+        guard let modelName else { return }
+        if let previous {
+            let explanation = reason.map { " (\($0))" } ?? ""
+            record(.init(title: "\(harness) switched from \(previous) to \(modelName)\(explanation)"))
+        } else if phase == .ready || phase == .working {
+            record(.init(title: "\(harness) · \(modelName)"))
+        }
+    }
+
+    func end() {
+        guard harness != nil || fallbackLogin != nil else { return }
+        harness = nil
+        fallbackLogin = nil
+        modelID = nil
+        modelName = nil
+        revision &+= 1
+    }
+
+    /// A mirror replaces the entire header, including nils from older Hubs.
+    public func show(activityTitle: String?, modelID: String?, fallbackLogin: String?) {
+        guard mirroredTitle != activityTitle || self.modelID != modelID || self.fallbackLogin != fallbackLogin else { return }
+        mirroredTitle = activityTitle
+        self.modelID = modelID
+        self.fallbackLogin = fallbackLogin
+        revision &+= 1
+    }
+
     private(set) var byteCount = 0
     private(set) var status = "Not started"
     private var phase: AgentRuntimePhase?
@@ -130,7 +185,8 @@ public final class ActivityLog {
             byteCount -= entries[index].streamID?.utf8.count ?? 0
             entries[index].streamID = nil
         }
-        record(.init(title: snapshot.detail))
+        let suffix = snapshot.phase == .ready && snapshot.detail.hasSuffix(" ready") ? modelName.map { " · \($0)" } : nil
+        record(.init(title: snapshot.detail + (suffix ?? "")))
     }
 
     public func clear() {
@@ -156,6 +212,8 @@ public final class ActivityLog {
 @MainActor
 public final class ActivityStore {
     private var logs: [UUID: ActivityLog] = [:]
+
+    func end(_ id: UUID) { logs[id]?.end() }
 
     public init() {}
 

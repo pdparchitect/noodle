@@ -16,6 +16,7 @@ enum FolderOwner {
 struct FoldersSettingsRow: View {
     @Binding var folders: [AgentFolder]
     let owner: FolderOwner
+    let root: URL
     @State private var editing = false
 
     var body: some View {
@@ -29,7 +30,7 @@ struct FoldersSettingsRow: View {
         }
         .buttonStyle(.plain)
         .help(owner == .group ? "Every bot in this group can use these folders in all its conversations." : "")
-        .sheet(isPresented: $editing) { FoldersSheet(folders: $folders, owner: owner).noodleSheetSizing() }
+        .sheet(isPresented: $editing) { FoldersSheet(folders: $folders, owner: owner, root: root).noodleSheetSizing() }
     }
 }
 
@@ -37,9 +38,14 @@ private struct FoldersSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var folders: [AgentFolder]
     let owner: FolderOwner
+    let root: URL
+    @State private var targeted = false
+    @State private var report = FolderSelection()
+    @State private var showingReport = false
     @State private var draft: [AgentFolder]
 
-    init(folders: Binding<[AgentFolder]>, owner: FolderOwner) {
+    init(folders: Binding<[AgentFolder]>, owner: FolderOwner, root: URL) {
+        self.root = root
         _folders = folders
         self.owner = owner
         _draft = State(initialValue: folders.wrappedValue)
@@ -63,19 +69,97 @@ private struct FoldersSheet: View {
                 .disabled(draft == folders)
                 .keyboardShortcut(.defaultAction)
             }
-            BotFolderPicker(folders: $draft, owner: owner)
+            BotFolderPicker(folders: $draft, owner: owner, addURLs: add)
         }
         .padding(20)
         .frame(width: 480)
+        .contentShape(Rectangle())
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .padding(6).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            add(urls)
+            return !urls.isEmpty
+        } isTargeted: { targeted = $0 }
+        .alert("Skipped Items", isPresented: $showingReport) {
+            if !report.parents.isEmpty {
+                Button(report.parents.count == 1 ? "Add Containing Folder" : "Add Containing Folders") {
+                    let parents = report.parents
+                    Task { @MainActor in add(parents) }
+                }
+            }
+            Button(report.parents.isEmpty ? "OK" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(report.message)
+        }
+    }
+
+    private func add(_ urls: [URL]) {
+        report = FolderSelection.add(urls, to: &draft, root: root)
+        showingReport = !report.skipped.isEmpty
+    }
+}
+
+struct FolderSelection {
+    var skipped = [String]()
+    var parents = [URL]()
+
+    var message: String {
+        let reasons = skipped.joined(separator: "\n")
+        guard !parents.isEmpty else { return reasons }
+        return reasons + "\n\nAdding a containing folder shares everything in it.\n" + parents.map(\.path).joined(separator: "\n")
+    }
+
+    static func add(_ urls: [URL], to folders: inout [AgentFolder], root: URL) -> Self {
+        var report = Self()
+        let protected = AgentFolder.protectedLocations(root: root)
+        var paths = Set(folders.map { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path })
+        for url in urls {
+            let name = url.lastPathComponent
+            guard url.isFileURL else {
+                report.skipped.append("“\(name)” isn’t a folder.")
+                continue
+            }
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let target = url.resolvingSymlinksInPath().standardizedFileURL
+                let values = try target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                guard values.isDirectory == true, values.isPackage != true else {
+                    report.skipped.append("“\(name)” isn’t a folder.")
+                    let parent = url.deletingLastPathComponent()
+                    if !report.parents.contains(parent) { report.parents.append(parent) }
+                    continue
+                }
+                let folder = AgentFolder(path: target.path)
+                _ = try AgentFolder.validated([AgentFolder(path: url.path), folder], protecting: protected)
+                guard !paths.contains(folder.path) else {
+                    report.skipped.append("“\(name)” is already in the list.")
+                    continue
+                }
+                guard folders.count < AgentFolder.limit else {
+                    report.skipped.append("“\(name)” would exceed the limit of \(AgentFolder.limit) folders.")
+                    continue
+                }
+                paths.insert(folder.path)
+                folders.append(folder)
+            } catch {
+                report.skipped.append("“\(name)” — \(error.localizedDescription)")
+            }
+        }
+        return report
     }
 }
 
 /// Folders outside the workspace that the bot, or a group's bots, may use.
-/// Only paths are kept: Agent Host grants them to the bot's sandbox, the app
-/// never opens them.
 struct BotFolderPicker: View {
     @Binding var folders: [AgentFolder]
     var owner = FolderOwner.bot
+    let addURLs: ([URL]) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -114,10 +198,7 @@ struct BotFolderPicker: View {
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            let path = url.standardizedFileURL.path
-            if !folders.contains(where: { $0.path == path }) { folders.append(AgentFolder(path: path)) }
-        }
+        addURLs(panel.urls)
     }
 }
 

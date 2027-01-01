@@ -12,6 +12,27 @@ struct LibraryItem: Identifiable {
 
     var id: CustomSpace.Member { listing.pin }
 
+    var controllerNote: String? { listing.gameWithoutController ? ControllerNote.text : nil }
+
+    @MainActor var controllerSupportBot: LinkBot? {
+        guard let author = listing.controllerSupportAuthor, chats.isConnected,
+              let bot = chats.agent(author), bot.archivedAt == nil, bot.pause == nil,
+              !chats.isSuspended(bot) else { return nil }
+        switch chats.phase(of: bot) {
+        case .ready, .working, nil: return bot
+        case .starting, .offline, .failed: return nil
+        }
+    }
+
+    /// A menu can outlive its game, its maker or the connection to the Hub.
+    @MainActor func prepareControllerSupportRequest(for conversation: UUID, in library: [LibraryItem]) -> ChatLink? {
+        guard let current = library.first(where: { $0.chats === chats && $0.id == id }),
+              let bot = current.controllerSupportBot, bot.id == listing.controllerSupportAuthor,
+              bot.conversationID == conversation else { return nil }
+        chats.setDraft(current.listing.addingControllerSupportRequest(to: chats.draft(for: bot)), for: bot)
+        return ChatLink(hub: CurrentHub.name(of: chats.pairing), thread: bot.id)
+    }
+
     /// What opens it.
     var live: LiveItem {
         let (item, kind): (LinkItem, LinkAttachment.LiveKind) = switch listing.kind {
@@ -119,8 +140,9 @@ enum HomePin<Row>: Identifiable {
     }
 }
 
-/// How the shown space's pins are changed from wherever something is shown.
-struct PinActions {
+/// Actions available both in the Library and on its pins and search results.
+struct LibraryActions {
+    let askForControllerSupport: (LibraryItem, UUID) -> Void
     var isPinned: (CustomSpace.Member) -> Bool = { _ in false }
     var setPinned: (Bool, CustomSpace.Member) -> Void = { _, _ in }
 }
@@ -172,18 +194,27 @@ struct LibraryIcon: View {
     }
 }
 
-/// Open and Pin, wherever something of the Library is shown.
+/// The same menu wherever an item appears.
 struct LibraryMenu: View {
     let item: LibraryItem
-    let pins: PinActions
+    let actions: LibraryActions
     let open: () -> Void
 
     var body: some View {
+        if let note = item.controllerNote {
+            Button {} label: { Label(note, systemImage: "gamecontroller") }.disabled(true)
+            if let bot = item.controllerSupportBot {
+                Button { actions.askForControllerSupport(item, bot.conversationID) } label: {
+                    Label("Ask for Controller Support", systemImage: "bubble.left")
+                }
+            }
+            Divider()
+        }
         Button(action: open) { Label("Open", systemImage: "arrow.up.forward.app") }
-        if pins.isPinned(item.id) {
-            Button { pins.setPinned(false, item.id) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
+        if actions.isPinned(item.id) {
+            Button { actions.setPinned(false, item.id) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
         } else {
-            Button { pins.setPinned(true, item.id) } label: { Label("Pin", systemImage: "pin.fill") }
+            Button { actions.setPinned(true, item.id) } label: { Label("Pin", systemImage: "pin.fill") }
         }
     }
 }
@@ -203,6 +234,7 @@ struct LibraryRow: View {
         }
         .padding(.vertical, 4)
         .contentShape(.rect)
+        .accessibilityValue(item.controllerNote ?? "")
     }
 }
 
@@ -274,7 +306,7 @@ struct LibraryScreen: View {
     let title: String
     let items: [LibraryItem]
     let isLoaded: Bool
-    let pins: PinActions
+    let actions: LibraryActions
     let refresh: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -283,11 +315,11 @@ struct LibraryScreen: View {
     @State private var path: [LibrarySection]
 
     /// Opens on the page of `section`, or on all rows.
-    init(title: String, items: [LibraryItem], isLoaded: Bool, pins: PinActions, section: LibrarySection? = nil, refresh: @escaping () async -> Void) {
+    init(title: String, items: [LibraryItem], isLoaded: Bool, actions: LibraryActions, section: LibrarySection? = nil, refresh: @escaping () async -> Void) {
         self.title = title
         self.items = items
         self.isLoaded = isLoaded
-        self.pins = pins
+        self.actions = actions
         self.refresh = refresh
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
@@ -301,7 +333,7 @@ struct LibraryScreen: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let found { LibraryGrid(items: found, pins: pins) { opening = $0 } } else { rows }
+                if let found { LibraryGrid(items: found, actions: actions) { opening = $0 } } else { rows }
             }
             .overlay {
                 if found?.isEmpty == true {
@@ -317,7 +349,7 @@ struct LibraryScreen: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
             }
             .navigationDestination(for: LibrarySection.self) { section in
-                LibraryGrid(items: shelves.first { $0.section == section }?.items ?? [], pins: pins) { opening = $0 }
+                LibraryGrid(items: shelves.first { $0.section == section }?.items ?? [], actions: actions) { opening = $0 }
                     .navigationTitle(section.title)
             }
         }
@@ -346,7 +378,7 @@ struct LibraryScreen: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 12) {
                                 ForEach(shelf.items) { item in
-                                    LibraryCard(item: item, pins: pins) { opening = item }.frame(width: 200)
+                                    LibraryCard(item: item, actions: actions) { opening = item }.frame(width: 200)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -361,13 +393,13 @@ struct LibraryScreen: View {
 
 private struct LibraryGrid: View {
     let items: [LibraryItem]
-    let pins: PinActions
+    let actions: LibraryActions
     let open: (LibraryItem) -> Void
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)], spacing: 12) {
-                ForEach(items) { item in LibraryCard(item: item, pins: pins) { open(item) } }
+                ForEach(items) { item in LibraryCard(item: item, actions: actions) { open(item) } }
             }
             .padding(16)
         }
@@ -377,7 +409,7 @@ private struct LibraryGrid: View {
 /// A noodlet's preview picture over its name, or a computer or browser. Holding a noodlet plays its preview video.
 private struct LibraryCard: View {
     let item: LibraryItem
-    let pins: PinActions
+    let actions: LibraryActions
     let open: () -> Void
     @State private var picture: Data?
 
@@ -409,9 +441,10 @@ private struct LibraryCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.lift)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", "),
+                             item.controllerNote ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
-        .contextMenu { LibraryMenu(item: item, pins: pins, open: open) } preview: { LibraryPeek(item: item, picture: image) }
+        .contextMenu { LibraryMenu(item: item, actions: actions, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {
             switch item.listing.kind {
             case .noodlet: picture = await item.chats.library.picture(of: item.listing.id)
@@ -444,17 +477,23 @@ struct LibraryPeek: View {
 
     var body: some View {
         let size = size
-        Color(.secondarySystemBackground)
-            .frame(width: size.width, height: size.height)
-            .overlay {
-                if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
+        VStack(spacing: 0) {
+            Color(.secondarySystemBackground)
+                .frame(width: size.width, height: size.height)
+                .overlay {
+                    if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
+                }
+                .overlay { if let clip { ClipView(url: clip) } }
+                .clipped()
+            if let note = item.controllerNote {
+                Text(note).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
             }
-            .overlay { if let clip { ClipView(url: clip) } }
-            .clipped()
-            .task {
-                guard item.listing.kind == .noodlet, !reduceMotion else { return }
-                clip = try? await item.chats.library.clip(of: item.listing.id)
-            }
+        }
+        .background(Color(.secondarySystemBackground))
+        .task {
+            guard item.listing.kind == .noodlet, !reduceMotion else { return }
+            clip = try? await item.chats.library.clip(of: item.listing.id)
+        }
     }
 }
 

@@ -41,7 +41,8 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
   let library: AppletLibrary
   let dispatcher: AppletDispatcher
   var sessions: [UUID: NoodletSession] { dispatcher.sessions }
-  @Published var error: String?
+  @Published var error: String? { didSet { errorSettingsURL = nil } }
+  private(set) var errorSettingsURL: URL?
   /// The noodlet whose window is key, which File > Show in Finder reveals.
   @Published private(set) var frontPackage: NoodletPackage?
   private var server: AppletConnectionServer?
@@ -336,7 +337,10 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       guard await confirmClosingTestSession(question), !Task.isCancelled else { return response }
       response = await openInForeground(package, closingTestSession: true)
     }
-    if let error = response.error { self.error = error }
+    if let error = response.error {
+      self.error = error
+      errorSettingsURL = AppletPermissions.settingsURL(for: response.failure)
+    }
     return response
   }
   static func askToCloseTestSession(_ text: String) async -> Bool {

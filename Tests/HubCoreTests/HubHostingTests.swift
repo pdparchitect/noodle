@@ -579,8 +579,7 @@ import XCTest
         } catch {}
     }
 
-    /// A Hub out of reach is left out, without holding up the others, unless its people are already known here.
-    func testAHubOutOfReachIsLeftOutUnlessItsPeopleAreKnown() async throws {
+    func testAHubOutOfReachStaysListedWithoutBlockingOtherHubs() async throws {
         let f = try await fixture()
         let studio = try await secondHub(f)
         let hubs = [HubMirror(pairing: f.mac, repository: f.local, directory: f.folder),
@@ -588,14 +587,16 @@ import XCTest
         studio.link.stop()
         let asked = ContinuousClock.now
         let listed = await hubs.sharing(of: f.alfred.id)
-        XCTAssertEqual(listed.map(\.name), ["Mac mini"])
+        XCTAssertEqual(listed.map(\.name), ["Mac mini", "Studio"])
+        XCTAssertEqual(listed.map(\.unavailable), [nil, true])
         // Generous for CI: a Hub that does not answer holds the list only briefly, not until its connection gives up.
         XCTAssertLessThan(ContinuousClock.now - asked, .seconds(10))
 
         _ = try await hubs[0].sharing(of: f.alfred.id)
         f.link.stop()
         let known = await hubs.sharing(of: f.alfred.id)
-        XCTAssertEqual(known.map(\.name), ["Mac mini"], "Known people are shown while the Hub is away")
+        XCTAssertEqual(known.map(\.name), ["Mac mini", "Studio"])
+        XCTAssertNil(known.first?.unavailable)
         XCTAssertEqual(known.first?.people.map(\.name), ["Grace"])
     }
 

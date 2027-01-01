@@ -1,6 +1,11 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import HubWire
 import Observation
@@ -69,6 +74,21 @@ import SurfaceWire
         }
     }
 
+    public func cardClip(conversationID: UUID, attachmentID: UUID, revision: String) async throws -> URL? {
+        guard let hub = pairing.hub?.key, let user = pairing.status?.userID else { return nil }
+        let scope = "\(pairing.directory.path)|\(hub.spaceKey)|\(user)|\(conversationID)"
+        let directory = NoodletPreview.folder.appendingPathComponent(NoodletPreview.cacheKey(scope), isDirectory: true)
+        let copy = try await NoodletPreview.cardFile(attachmentID, revision: revision, in: directory) { [pairing] offset in
+            guard pairing.hub?.key == hub, pairing.status?.userID == user,
+                  case .chunk(let data, let total) = try await pairing.request(.linkCardClip(
+                    conversationID: conversationID, attachmentID: attachmentID, previewRevision: revision, offset: offset)),
+                  pairing.hub?.key == hub, pairing.status?.userID == user else { return nil }
+            return (data, total)
+        }
+        guard pairing.hub?.key == hub, pairing.status?.userID == user, !Task.isCancelled else { return nil }
+        return copy
+    }
+
     private var folder: URL { NoodletPreview.folder.appendingPathComponent(pairing.directory.lastPathComponent, isDirectory: true) }
 
     /// What this Hub keeps for the person, for the Library: `bots` names a bot of the Hub's as this device knows it.
@@ -79,9 +99,11 @@ import SurfaceWire
         if status?.offersNoodlets != false {
             items += noodlets.map { noodlet in
                 let about = about[noodlet.id]
+                // Older Hubs sent the complete manifest without a separate controller flag.
+                let hasControls = noodlet.hasControls ?? (about?.controls != nil)
                 return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
                                       isGame: about.map { Gamepad.isGame(category: $0.category, hasControls: $0.controls != nil) } ?? false,
-                                      isPrivate: about?.isPrivate == true, hub: key,
+                                      hasControls: hasControls, isPrivate: about?.isPrivate == true, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
@@ -125,6 +147,31 @@ import SurfaceWire
 /// Copies of noodlets' preview pictures and videos, wherever each noodlet is kept.
 public enum NoodletPreview {
     public static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Noodlet Previews", isDirectory: true)
+
+    fileprivate static func cacheKey(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func cardFile(_ id: UUID, revision: String, in folder: URL = folder,
+                                read: @MainActor @Sendable (Int) async throws -> (Data, Int)?) async throws -> URL? {
+        guard !revision.isEmpty, revision.utf8.count <= 160 else { return nil }
+        let revision = cacheKey(revision)
+        try Task.checkCancellation()
+        let copy = folder.appendingPathComponent("\(id)-\(revision).mp4")
+        if let size = try? copy.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 {
+            guard let (last, total) = try await read(size - 1), last.count == 1, total == size,
+                  !Task.isCancelled else { return nil }
+            return copy
+        }
+        var expected: Int?
+        return try await file(id, revision: revision, kind: "mp4", in: folder) { offset in
+            try Task.checkCancellation()
+            guard let (data, total) = try await read(offset), total > offset, total <= 128 * 1_048_576,
+                  data.count <= total - offset, expected == nil || expected == total else { return nil }
+            expected = total
+            return (data, offset + data.count == total)
+        }
+    }
 
     /// The copy of one in `folder`, read a piece at a time from each offset until done, unless it is there already. Nil when
     /// `read` has none.

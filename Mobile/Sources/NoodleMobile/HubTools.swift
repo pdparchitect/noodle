@@ -193,6 +193,7 @@ extension HubChats {
         var resolved = await attachment.resolvingCard(in: conversation.conversationID) { try await pairing.request($0) }
         if resolved.card?.image == nil, let image = try? await picture(for: attachment, in: conversation) {
             if resolved.card == nil { resolved.card = LinkCardInfo(title: attachment.liveTitle) }
+            resolved.card?.previewRevision = nil
             resolved.card?.image = image
         }
         if let card = resolved.card {
@@ -620,7 +621,11 @@ struct BotSharingScreen: View {
                 return
             }
             shared = await chats.hubSharing(agent).first { $0.id == hub }
-            if let shared { people = shared.people } else { problem = "Your Mac cannot reach this Hub right now." }
+            if let shared, shared.unavailable != true {
+                people = shared.people
+            } else {
+                problem = "Your Mac cannot reach this Hub right now."
+            }
         }
     }
 
@@ -1116,7 +1121,7 @@ struct LiveSurfaceScreen: View {
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
                 if let screenControls, showing { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
-                if !onTV { GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: false).ignoresSafeArea() }
+                if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
                     else { ProgressView().tint(.white) }
@@ -1157,7 +1162,7 @@ struct LiveSurfaceScreen: View {
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
         .externalScreen(enabled: Binding(get: { controls != nil && !onPhone }, set: { onPhone = !$0 }), available: $tvAvailable) {
             SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
-            GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: true)
+            GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .sheet(isPresented: Binding(get: { signInForm != nil }, set: { if !$0 { signInForm = nil } })) {
@@ -1213,7 +1218,7 @@ struct LiveSurfaceScreen: View {
             // A noodlet with no keys still gets the View button's menu.
             if item.kind == .noodlet {
                 hardware.attach(Gamepad(), onKey: hold)
-                gameMenu.follow(hardware: hardware, menu: { noodletMenu }, close: close)
+                gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             for try await frame in channel.frames {
                 switch LinkSurface.message(frame) {
@@ -1267,7 +1272,7 @@ extension LinkAttachment {
 
     /// Resolves metadata for a live link whose share did not include its card.
     func resolvingCard(in conversationID: UUID, request: @Sendable (LinkRequest) async throws -> LinkResponse) async -> LinkAttachment {
-        guard isLive, card == nil else { return self }
+        guard isLive, card == nil || liveKind == .noodlet && card?.image == nil else { return self }
         guard case .linkCard(let card?) = try? await request(.linkCard(conversationID: conversationID, attachmentID: id)) else { return self }
         var resolved = self
         resolved.card = card

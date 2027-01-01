@@ -73,6 +73,7 @@ import XCTest
                 var response = AppletResponse()
                 response.noodletID = id
                 response.previewBookmark = bookmark
+                response.previewRevision = "current"
                 response.data = presented
                 response.mediaType = "image/png"
                 return response
@@ -81,6 +82,7 @@ import XCTest
                 XCTFail("Quick Look is not needed for this preview")
                 return nil
             }
+            XCTAssertEqual(card.revision, presented == nil ? nil : "current")
             return card.image?.representations.first?.pixelsWide
         }
 

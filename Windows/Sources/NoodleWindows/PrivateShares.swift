@@ -158,7 +158,7 @@ import WinUI
 @MainActor enum PrivateShareCard {
     static func actions(for share: LinkShare, answer: @escaping @MainActor (LinkShare) -> Void,
                         end: @escaping @MainActor (LinkShare) -> Void) -> [(String, @MainActor () -> Void)] {
-        if share.state == .waiting {
+        if share.needsAnswer {
             return [("Share…", { answer(share) }), ("Decline", { end(share) })]
         }
         if share.state == .shared || share.isOpen {
@@ -167,19 +167,31 @@ import WinUI
         return []
     }
 
-    static func element(_ share: LinkShare?, answer: @escaping @MainActor (LinkShare) -> Void, end: @escaping @MainActor (LinkShare) -> Void) -> UIElement {
-        let card = Xaml.load("""
+    static func markup(for share: LinkShare?) -> String {
+        let pending = share?.needsAnswer == true
+        let ink = pending ? #" Foreground="{ThemeResource PendingRequestBrush}""# : ""
+        let stroke = pending ? "PendingRequestBrush" : "CardStrokeColorDefaultBrush"
+        let fill = pending ? "SolidBackgroundFillColorBaseBrush" : "CardBackgroundFillColorDefaultBrush"
+        return """
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                Padding="12" CornerRadius="8" BorderThickness="1" MaxWidth="360" HorizontalAlignment="Left"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-          <StackPanel x:Name="Lines" Spacing="6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <FontIcon Glyph="&#xE72E;" FontSize="14"/>
-              <TextBlock x:Name="Title" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+              MaxWidth="360" HorizontalAlignment="Left">
+          \(pending ? PendingRequestColor.resources : "")
+          <Border Padding="12" CornerRadius="8" BorderThickness="1"
+                  Background="{ThemeResource \(fill)}" BorderBrush="{ThemeResource \(stroke)}">
+            <StackPanel x:Name="Lines" Spacing="6">
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE72E;" FontSize="14"\(ink)/>
+                <TextBlock Grid.Column="1" x:Name="Title" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap"\(ink)/>
+              </Grid>
             </StackPanel>
-          </StackPanel>
+          </Border>
         </Grid>
-        """) as! Grid
+        """
+    }
+
+    static func element(_ share: LinkShare?, answer: @escaping @MainActor (LinkShare) -> Void, end: @escaping @MainActor (LinkShare) -> Void) -> UIElement {
+        let card = Xaml.load(markup(for: share)) as! Grid
         (Xaml.find(card, "Title") as TextBlock).text = share?.title ?? LinkShare.endedTitle
         guard let share else { return card }
         let lines: StackPanel = Xaml.find(card, "Lines")
@@ -194,13 +206,44 @@ import WinUI
         let buttons = StackPanel()
         buttons.orientation = .horizontal
         buttons.spacing = 8
-        for (title, action) in actions {
-            let button = Button()
+        for (index, pair) in actions.enumerated() {
+            let (title, action) = pair
+            let button = share.needsAnswer && index == 0 ? Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource AccentButtonStyle}"/>
+            """) as! Button : Button()
             button.content = title
             button.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             buttons.children.append(button)
         }
         lines.children.append(buttons)
         return card
+    }
+}
+
+/// The request purple on an opaque surface. Contrast themes supply their own text and button colours.
+enum PendingRequestColor {
+    static let resources = """
+    <Grid.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.ThemeDictionaries>
+          \(theme("Light", purple: "#891D98"))
+          \(theme("Default", purple: "#C4A1FF"))
+          <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="PendingRequestBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+          </ResourceDictionary>
+        </ResourceDictionary.ThemeDictionaries>
+      </ResourceDictionary>
+    </Grid.Resources>
+    """
+
+    private static func theme(_ key: String, purple: String) -> String {
+        """
+        <ResourceDictionary x:Key="\(key)">
+          <SolidColorBrush x:Key="PendingRequestBrush" Color="\(purple)"/>
+          <SolidColorBrush x:Key="AccentButtonBackground" Color="\(purple)"/>
+          <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="\(purple)" Opacity="0.9"/>
+          <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="\(purple)" Opacity="0.8"/>
+        </ResourceDictionary>
+        """
     }
 }

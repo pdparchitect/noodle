@@ -6,6 +6,33 @@ import Foundation
 import XCTest
 
 final class SurfaceWireTests: XCTestCase {
+    func testPlayShowsOnlyCategoriesWithControllerSupport() {
+        let game = Gamepad.playCategory(category: "games", hasControls: true)
+        let player = Gamepad.playCategory(category: "media", hasControls: true)
+        let drawing = Gamepad.playCategory(category: "creativity", hasControls: true)
+        let touch = Gamepad.playCategory(category: "games", hasControls: false)
+        XCTAssertNil(touch)
+        XCTAssertNil(Gamepad.playCategory(category: nil, hasControls: false))
+        XCTAssertEqual(Gamepad.playCategory(category: nil, hasControls: true), "games")
+
+        let games = PlayCategories([game, game, touch])
+        XCTAssertEqual(games.ordered, ["games"])
+        XCTAssertEqual(games.tabs, [])
+        XCTAssertEqual(PlayCategories([player, game]).tabs, ["games", "media"])
+        XCTAssertEqual(PlayCategories([drawing, player, game]).tabs.map(PlayCategories.title), ["Games", "Media", "Creativity"])
+        XCTAssertEqual(PlayCategories([touch]).ordered, [])
+        XCTAssertEqual(PlayCategories([]).tabs, [])
+    }
+
+    func testPlayTabsFollowTheAvailableCategories() {
+        let notes = Gamepad.playCategory(category: "writing", hasControls: true)
+        let available = [notes, "utilities", "data", "writing"]
+        XCTAssertEqual(PlayCategories(available).tabs, ["data", "utilities", "writing"])
+        XCTAssertEqual(PlayCategories(available.reversed()).tabs, ["data", "utilities", "writing"])
+        XCTAssertEqual(PlayCategories([notes]).ordered, ["writing"])
+        XCTAssertEqual(PlayCategories([notes]).tabs, [])
+    }
+
     #if os(Linux)
     func testKernelTransferChecksTheLimitAndCopiesWholeFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

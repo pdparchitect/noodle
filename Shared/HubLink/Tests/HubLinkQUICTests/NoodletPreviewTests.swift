@@ -32,4 +32,33 @@ final class NoodletPreviewTests: XCTestCase {
         let none = try await NoodletPreview.file(UUID(), revision: "1", kind: "mp4", in: folder) { _ in nil }
         XCTAssertNil(none)
     }
+
+    @MainActor func testCardCacheChecksAccessBeforeReuseAndStopsWhenCancelled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let id = UUID(), video = Data("video".utf8)
+        var asked = [Int]()
+        var allowed = true
+        func file() async throws -> URL? {
+            try await NoodletPreview.cardFile(id, revision: "1", in: folder) { offset in
+                asked.append(offset)
+                guard allowed else { return nil }
+                return (video.dropFirst(offset).prefix(3), video.count)
+            }
+        }
+        let first = try await file()
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(first)), video)
+        let cached = try await file()
+        XCTAssertEqual(cached, first)
+        XCTAssertEqual(asked, [0, 3, 4])
+        allowed = false
+        let revoked = try await file()
+        XCTAssertNil(revoked)
+        let cancelled = Task { try await NoodletPreview.cardFile(id, revision: "2", in: folder) { offset in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return (video, video.count)
+        } }
+        let result = try? await cancelled.value
+        XCTAssertNil(result)
+    }
 }

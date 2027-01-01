@@ -25,6 +25,67 @@ import XCTest
         return item
     }
 
+    func testAskForControllerSupportOnlyDraftsInTheMakersDirectChat() throws {
+        let f = try fixture()
+        let game = try noodlet("Chess", "games", bot: f.a.id)
+        f.store.applets.noodlets = [game]
+        let item = try XCTUnwrap(f.store.library.first)
+        let chat = f.directA.id
+        XCTAssertTrue(LibraryCard.label(for: item).contains("No controller support"))
+        XCTAssertNil(f.store.controllerSupportChat(for: item), "Offline")
+        let process = try f.runtime.start(f.a)
+        XCTAssertEqual(f.store.controllerSupportChat(for: item), chat)
+        process.transition(.working)
+        f.store.setDraft("My earlier question", for: chat)
+        XCTAssertTrue(f.store.prepareControllerSupport(for: item, in: chat))
+        let draft = f.store.draft(for: chat)
+        XCTAssertTrue(draft.hasPrefix("My earlier question\n"))
+        XCTAssertTrue(draft.contains("Chess") && draft.contains("controller support"))
+        XCTAssertTrue(f.store.prepareControllerSupport(for: item, in: chat))
+        XCTAssertEqual(f.store.draft(for: chat), draft)
+        XCTAssertTrue(f.store.draft(for: f.directB.id).isEmpty)
+        XCTAssertTrue(try f.repository.loadMessages(conversationID: chat).isEmpty)
+
+        process.transition(.failed)
+        XCTAssertNil(f.store.controllerSupportChat(for: item))
+        XCTAssertFalse(f.store.prepareControllerSupport(for: item, in: chat))
+    }
+
+    func testAskForControllerSupportRechecksGameAndMakerWhenTheMenuIsUsed() throws {
+        let f = try fixture()
+        try f.runtime.start(f.a)
+        try f.runtime.start(f.b)
+        var game = try noodlet("Chess", "games", bot: f.a.id)
+        f.store.applets.noodlets = [game]
+        let original = try XCTUnwrap(f.store.library.first)
+        let chat = try XCTUnwrap(f.store.controllerSupportChat(for: original))
+        for authors: Set<UUID> in [[], [UUID()], [f.a.id, f.b.id]] {
+            var item = original
+            item.bots = authors
+            XCTAssertNil(f.store.controllerSupportChat(for: item))
+        }
+        var other = original
+        other.category = "media"
+        XCTAssertNil(f.store.controllerSupportChat(for: other))
+        other = original
+        other.hub = "other"
+        XCTAssertNil(f.store.controllerSupportChat(for: other))
+
+        game.bot = f.b.id.uuidString
+        f.store.applets.noodlets = [game]
+        XCTAssertFalse(f.store.prepareControllerSupport(for: original, in: chat))
+        game.bot = f.a.id.uuidString
+        game.manifest?.controls = .init(buttons: [.init(key: "space")])
+        f.store.applets.noodlets = [game]
+        let supported = try XCTUnwrap(f.store.library.first)
+        XCTAssertNil(f.store.controllerSupportChat(for: supported))
+        XCTAssertFalse(LibraryCard.label(for: supported).contains("No controller support"))
+        XCTAssertFalse(f.store.prepareControllerSupport(for: original, in: chat))
+        f.store.applets.noodlets = []
+        XCTAssertFalse(f.store.prepareControllerSupport(for: original, in: chat))
+        XCTAssertTrue(f.store.draft(for: chat).isEmpty && f.store.draft(for: f.directB.id).isEmpty)
+    }
+
     func testASpaceOfYourOwnHoldsWhatItsBotsMade() throws {
         let f = try fixture()
         f.store.applets.noodlets = [try noodlet("Chess", "games", bot: f.a.id), try noodlet("Notes", "writing", bot: f.b.id),

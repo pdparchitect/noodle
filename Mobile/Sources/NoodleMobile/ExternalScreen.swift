@@ -191,7 +191,7 @@ struct NoodletMenu {
 }
 
 extension EnvironmentValues {
-    @Entry var noodletMenu = NoodletMenu()
+    @Entry var noodletMenu: @MainActor () -> NoodletMenu = { NoodletMenu() }
     /// Closes a noodlet opened somewhere other than a conversation, in place of dismissing its screen.
     @Entry var closeNoodlet: (() -> Void)?
 }
@@ -258,11 +258,26 @@ struct NoodletMenuView: View {
 /// The menu a noodlet opens from the controller's View button, on the TV while the noodlet plays
 /// there and on the phone otherwise; while it is open the controller steers it instead of the noodlet.
 @MainActor @Observable final class GameMenu {
+    /// One order for both screens and every input until dismissal. Opening a game
+    /// can move it to the front of Recents while the controller is attached.
+    private(set) var snapshot: NoodletMenu?
+    @ObservationIgnored private weak var controller: HardwareGamepad?
+
+    func select(_ index: Int) {
+        guard snapshot?.items.indices.contains(index) == true else { return }
+        selected = index
+    }
+
+    func activate(_ index: Int) {
+        guard index == selected else { return }
+        controller?.menu?(.choose)
+    }
+
     /// The card chosen while the menu is open, or nil while closed.
     private(set) var selected: Int?
 
     /// Answers the View button of the controller `hardware` follows.
-    func follow(hardware: HardwareGamepad, menu: @escaping () -> NoodletMenu, close: @escaping () -> Void) {
+    func follow(hardware: HardwareGamepad, menu: @escaping @MainActor () -> NoodletMenu, close: @escaping () -> Void) {
         hardware.onView = { [weak self, weak hardware] in
             guard let self, let hardware else { return }
             if self.selected == nil {
@@ -270,16 +285,21 @@ struct NoodletMenuView: View {
                 // Without View, HardwareGamepad calls here only for a one-second
                 // Menu hold. A tap still goes to the game.
                 if choices.fromPlay && !hardware.hasView { return close() }
+                self.snapshot = choices
+                self.controller = hardware
                 self.selected = choices.start
-                hardware.menu = { [weak self] input in self?.respond(to: input, menu: menu(), hardware: hardware, close: close) }
+                hardware.menu = { [weak self, weak hardware] input in
+                    guard let hardware else { return }
+                    self?.respond(to: input, hardware: hardware, close: close)
+                }
             } else {
                 self.dismiss(hardware)
             }
         }
     }
 
-    private func respond(to input: HardwareGamepad.MenuInput, menu: NoodletMenu, hardware: HardwareGamepad, close: () -> Void) {
-        guard let selected else { return }
+    private func respond(to input: HardwareGamepad.MenuInput, hardware: HardwareGamepad, close: () -> Void) {
+        guard let selected, let menu = snapshot else { return }
         switch menu.respond(to: input, at: selected) {
         case .move(let index): self.selected = index
         case .resume: dismiss(hardware)
@@ -290,6 +310,8 @@ struct NoodletMenuView: View {
 
     private func dismiss(_ hardware: HardwareGamepad) {
         selected = nil
+        snapshot = nil
+        controller = nil
         hardware.menu = nil
     }
 }
@@ -298,13 +320,14 @@ struct NoodletMenuView: View {
 /// built again for every change on the phone.
 struct GameMenuOverlay: View {
     let gameMenu: GameMenu
-    let menu: NoodletMenu
     /// Whether it is on the TV, rather than over the game on the phone or iPad.
     let onTV: Bool
 
     var body: some View {
-        if let selected = gameMenu.selected {
-            if menu.fromPlay { ConsoleMenuView(menu: menu, selected: selected, onTV: onTV) } else { NoodletMenuView(menu: menu, selected: selected) }
+        if let selected = gameMenu.selected, let menu = gameMenu.snapshot {
+            if menu.fromPlay {
+                ConsoleMenuView(menu: menu, selected: selected, onTV: onTV, select: gameMenu.select, activate: gameMenu.activate)
+            } else { NoodletMenuView(menu: menu, selected: selected) }
         }
     }
 }

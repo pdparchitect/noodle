@@ -102,6 +102,7 @@ private actor FakeHub {
         failingApprovals = failing
     }
     func give(_ task: LinkTask) { bot.tasks.append(task) }
+    func setPause(_ pause: LinkBotPause?) { bot.pause = pause }
     func suspend(until date: Date?) { bot.suspendedUntil = date }
     func setArchived(_ archived: Bool) { bot.archivedAt = archived ? Date() : nil }
     func takesCalls() { bot.canCall = true }
@@ -224,7 +225,8 @@ private actor FakeHub {
 
     func reply(to data: Data) -> LinkResponse {
         switch LinkProtocol.decode(data) {
-        case .success(.enroll):
+        // Following the event stream checks the Hub status again after enrollment.
+        case .success(.enroll), .success(.status):
             return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
                                       hostsGroupMembers: hostsGroupMembers, hasLibrary: true))
         case .success(.bots):
@@ -737,9 +739,11 @@ private actor RecordedSubscriptions: PushSubscriptions {
                                  LinkHubSharing(id: "office", name: "Office", people: [grace], sharedWith: [])])
         let listed = await chats.hubSharing(scout)
         #expect(listed.map(\.name) == ["Studio", "Office"])
+        #expect(BotSharingSummary(listed, people: { $0.sharedWith.count })?.count == 1)
         let shared = try await chats.toggleSharing(scout, with: grace.id, on: try #require(listed.first))
         #expect(Set(shared.first { $0.id == "studio" }?.sharedWith ?? []) == [bea.id, grace.id])
         #expect(shared.first { $0.id == "office" }?.sharedWith == [])
+        #expect(BotSharingSummary(shared, people: { $0.sharedWith.count })?.count == 2)
         let unshared = try await chats.toggleSharing(scout, with: bea.id, on: try #require(shared.first { $0.id == "studio" }))
         #expect(unshared.first { $0.id == "studio" }?.sharedWith == [grace.id])
     }
@@ -779,14 +783,42 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.messages(of: scout).map(\.body) == ["Hello"] + (1..<120).map { "Message \($0)" })
     }
 
-    /// Play shows the noodlets the Hub lists, however long ago a bot shared them: the ones opened last first, then the rest
-    /// by name.
+    @Test func playUsesTheDisplayedGameAfterRecentsChangeAndOnReturn() async throws {
+        let hub = FakeHub(), scout = await hub.bot
+        let spy = await hub.keepNoodlet(#"{"title":"Sly Spy","category":"games","controls":{}}"#, by: scout.id)
+        let flight = await hub.keepNoodlet(#"{"title":"Sky Flight","category":"games","controls":{}}"#, by: scout.id)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (chats, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        try await chats.reload()
+        let console = Console()
+        await console.show([chats])
+        let first = try #require(console.selected)
+        #expect(first.id == .own(.noodlet(flight)))
+        console.play(first)
+        let menu = console.menu(for: first)
+        let card = try #require(menu.choices.last)
+        #expect(card.title == "Sly Spy" && card.source == .own(.noodlet(spy)))
+
+        _ = await hub.keepNoodlet(#"{"title":"Arcade","category":"games","controls":{}}"#, by: scout.id, openedAt: Date())
+        try await chats.apply(.noodletsChanged)
+        #expect(console.titles.first?.item.title == "Arcade")
+        menu.open(card)
+        #expect(console.playing?.item.source == card.source)
+        console.leave()
+        #expect(console.selected?.item.source == card.source)
+        console.board.intro.skip()
+        console.respond(.choose)
+        #expect(console.playing?.item.source == card.source)
+    }
+
+    /// Play lists controller-ready titles in each category by recency then name. Other games stay in the Library.
     @Test func playShowsTheNoodletsTheHubKeeps() async throws {
         let hub = FakeHub(), scout = await hub.bot
-        let notes = await hub.keepNoodlet(#"{"title":"Notes"}"#, by: scout.id, openedAt: Date(timeIntervalSince1970: 50))
+        let notes = await hub.keepNoodlet(#"{"title":"Notes","category":"creativity","controls":{}}"#, by: scout.id, openedAt: Date(timeIntervalSince1970: 50))
         let racer = await hub.keepNoodlet(#"{"title":"Racer","controls":{}}"#, by: scout.id)
         let chess = await hub.keepNoodlet(#"{"title":"Chess","category":"games"}"#, by: scout.id)
-        let snake = await hub.keepNoodlet(#"{"title":"Snake","category":"games"}"#, by: scout.id, openedAt: Date(timeIntervalSince1970: 60))
+        let snake = await hub.keepNoodlet(#"{"title":"Snake","category":"games","controls":{}}"#, by: scout.id, openedAt: Date(timeIntervalSince1970: 60))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let (chats, server) = try await paired(to: hub, directory: directory)
         defer { server.stop() }
@@ -794,12 +826,14 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         let console = Console()
         await console.show([chats])
-        #expect(console.shelves.map(\.kind) == [.games, .noodlets])
-        #expect(console.titles.map(\.id) == [snake, chess, racer, notes].map { .own(.noodlet($0)) })
+        #expect(console.shelves.map(\.id) == ["games", "creativity"])
+        #expect(console.titles.map(\.id) == [snake, racer, notes].map { .own(.noodlet($0)) })
+        let unsupported = HubChats.library(of: [chats]).first { $0.listing.id == chess }
+        #expect(unsupported?.controllerNote == "No controller support")
         #expect(console.titles.first?.detail == scout.draft.name)
 
         // Another device's bot made one: the Hub says so.
-        let maze = await hub.keepNoodlet(#"{"title":"Maze","category":"games"}"#, by: scout.id)
+        let maze = await hub.keepNoodlet(#"{"title":"Maze","category":"games","controls":{}}"#, by: scout.id)
         try await chats.apply(.noodletsChanged)
         #expect(console.titles.map(\.id).contains(.own(.noodlet(maze))))
         // Known at launch, before the Hub answers.
@@ -1545,6 +1579,69 @@ private actor RecordedSubscriptions: PushSubscriptions {
             .appendingPathComponent(UUID().uuidString), deviceName: "iPhone"))
         #expect(chats.agents.isEmpty)
         #expect(!chats.isLoaded)
+    }
+
+    @Test func controllerNoteAndRequestFollowTheGameAndItsMaker() async throws {
+        let hub = FakeHub()
+        let scout = await hub.bot
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let id = UUID()
+        func game(controls: Bool = false, maker: UUID) -> NoodleMobile.LibraryItem {
+            NoodleMobile.LibraryItem(chats: chats, listing: LibraryListing(id: id, kind: .noodlet, title: "Puck", category: "games",
+                                                             hasControls: controls, bots: [maker]))
+        }
+        let item = game(maker: scout.id)
+        let supported = game(controls: true, maker: scout.id)
+        let other = game(maker: UUID())
+        #expect(item.controllerNote == "No controller support")
+        #expect(item.controllerSupportBot == nil)
+        #expect(supported.controllerNote == nil)
+
+        let following = Task { await chats.follow() }
+        defer { following.cancel() }
+        try await Self.waitUntil { chats.isConnected && chats.isLoaded }
+        let originalMessages = chats.messages(of: scout)
+        #expect(originalMessages.map(\.body) == ["Hello"])
+        #expect(supported.controllerSupportBot == nil)
+        #expect(other.controllerNote == item.controllerNote)
+        #expect(other.controllerSupportBot == nil)
+        chats.setDraft("My notes", for: scout)
+        await hub.suspend(until: Date().addingTimeInterval(3600))
+        try await chats.reload()
+        #expect(item.controllerSupportBot == nil)
+        await hub.suspend(until: nil)
+        await hub.setArchived(true)
+        try await chats.reload()
+        #expect(item.controllerSupportBot == nil)
+        await hub.setArchived(false)
+        await hub.setPause(LinkBotPause(summary: "Paused"))
+        try await chats.reload()
+        #expect(item.controllerSupportBot == nil)
+        await hub.setPause(nil)
+        try await chats.reload()
+        for phase in [LinkBotPhase.starting, .failed, .offline] {
+            try await chats.apply(.botPhase(botID: scout.id, phase: phase))
+            #expect(item.controllerSupportBot == nil)
+            #expect(item.prepareControllerSupportRequest(for: scout.conversationID, in: [item]) == nil)
+        }
+        try await chats.apply(.botPhase(botID: scout.id, phase: .ready))
+        #expect(item.controllerSupportBot?.id == scout.id)
+        #expect(item.prepareControllerSupportRequest(for: UUID(), in: [item]) == nil)
+        #expect(item.prepareControllerSupportRequest(for: scout.conversationID, in: []) == nil)
+        #expect(item.prepareControllerSupportRequest(for: scout.conversationID, in: [supported]) == nil)
+        #expect(other.prepareControllerSupportRequest(for: scout.conversationID, in: [item]) == nil)
+        #expect(chats.draft(for: scout) == "My notes")
+
+        try await chats.apply(.botPhase(botID: scout.id, phase: .working))
+        let link = ChatLink(hub: CurrentHub.name(of: chats.pairing), thread: scout.id)
+        #expect(item.prepareControllerSupportRequest(for: scout.conversationID, in: [item]) == link)
+        #expect(item.prepareControllerSupportRequest(for: scout.conversationID, in: [item]) == link)
+        let draft = chats.draft(for: scout)
+        #expect(draft == item.listing.addingControllerSupportRequest(to: "My notes"))
+        #expect(draft.contains("Puck"))
+        #expect(await hub.acceptedSendRequests == 0)
+        #expect(chats.messages(of: scout) == originalMessages)
     }
 
     /// A draft of nothing but blank lines or spaces is not kept, so the field comes back empty, at its usual size.

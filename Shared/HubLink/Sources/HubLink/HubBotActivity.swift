@@ -10,6 +10,9 @@ import Observation
     public private(set) var lines: [HubActivityLine] = []
     /// The revision of the last frame taken, which following goes on from when the screen shows again.
     public private(set) var revision: Int?
+    public private(set) var activityTitle: String?
+    public private(set) var modelID: String?
+    public private(set) var fallbackLogin: String?
     public let limit: Int
 
     public init(limit: Int = 500) {
@@ -22,6 +25,9 @@ import Observation
             if let index = lines.firstIndex(where: { $0.id == line.id }) { lines[index] = line } else { lines.append(line) }
         }
         if lines.count > limit { lines.removeFirst(lines.count - limit) }
+        activityTitle = activity.activityTitle
+        modelID = activity.modelID
+        fallbackLogin = activity.fallbackLogin
         revision = activity.revision
     }
 

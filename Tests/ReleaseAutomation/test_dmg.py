@@ -112,6 +112,7 @@ class DiskImagePublicationTests(unittest.TestCase):
                     (root / product / 'VERSION').write_text('1.2.3\n')
                     shutil.copyfile(ROOT / product / 'Support/download-page.md', root / product / 'Support/download-page.md')
                     (root / 'scripts').mkdir()
+                    shutil.copyfile(ROOT / 'scripts/publish_channel.py', root / 'scripts/publish_channel.py')
                     script = 'publish-xcode-release.sh'
                     shutil.copyfile(ROOT / 'scripts' / script, root / 'scripts' / script)
                     assets = root / 'dist' / f'{product.lower()}-1.2.3'
@@ -128,23 +129,15 @@ class DiskImagePublicationTests(unittest.TestCase):
                         image.write_bytes(b'changed')
                     if scenario == 'missing-dmg':
                         image.unlink()
-                    executable(root / 'bin/gh', '''
-print "$*" >> "$TEST_LOG"
-if [[ "$1" == api ]]; then print false; fi
-if [[ "$1 $2" == 'release view' ]]; then
-    if [[ "$3" == *-latest && "$TEST_SCENARIO" == existing-channel ]]; then
-        if [[ "$*" == *--json\ name* ]]; then print "Noodle $TEST_PRODUCT 1.2.2"; fi
-    else
-        exit 1
-    fi
-fi
-''')
+                    executable(root / 'bin/sleep', 'exit 0')
+                    shutil.copyfile(ROOT / 'Tests/ReleaseAutomation/fake_release_gh.py', root / 'bin/gh')
+                    (root / 'bin/gh').chmod(0o700)
                     executable(root / 'bin/git', 'print fixture-commit\n')
                     log = root / 'commands'
                     log.touch()
                     result = subprocess.run(['zsh', str(root / 'scripts' / script), product, '1.2.3', str(assets / 'notes.md')],
-                        env=dict(os.environ, PATH=f'{root}/bin:' + os.environ['PATH'], TEST_LOG=str(log),
-                                 TEST_SCENARIO=scenario, TEST_PRODUCT=product), capture_output=True, text=True)
+                        env=dict(os.environ, PATH=f'{root}/bin:' + os.environ['PATH'], PUBLISH_TEST_LOG=str(log),
+                                 PUBLISH_TEST_MODE=scenario, TEST_PRODUCT=product), capture_output=True, text=True)
                     commands = log.read_text().splitlines()
                     if scenario in ['missing-dmg', 'corrupt-dmg']:
                         self.assertNotEqual(result.returncode, 0)
@@ -153,15 +146,13 @@ fi
                         self.assertEqual(result.returncode, 0, result.stderr)
                         creates = [line for line in commands if line.startswith('release create')]
                         self.assertEqual(len(creates), 2 if scenario == 'new' else 1)
-                        for line in creates:
-                            self.assertIn(str(image), line)
-                            self.assertIn(str(image) + '.sha256', line)
-                        if scenario == 'existing-channel':
-                            uploads = [line for line in commands if line.startswith('release upload')]
-                            self.assertIn(str(image), uploads[0])
-                            self.assertIn(str(image) + '.sha256', uploads[0])
-                            self.assertNotIn('appcast.xml', uploads[0])
-                            self.assertIn('appcast.xml', uploads[1])
+                        self.assertIn(str(image), creates[0])
+                        self.assertIn(str(image) + '.sha256', creates[0])
+                        uploads = [line for line in commands if line.startswith('release upload')]
+                        self.assertIn(str(image), uploads[0])
+                        self.assertIn(str(image) + '.sha256', uploads[0])
+                        self.assertNotIn('appcast.xml', uploads[0])
+                        self.assertIn('appcast.xml', uploads[1])
 
 
 if __name__ == '__main__':

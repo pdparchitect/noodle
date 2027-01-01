@@ -184,7 +184,7 @@ import Observation
     }
 
     /// A live view of one of the user's computers, its display or the bot's terminal, or with no bot the user's own: video down
-    /// the socket, what the person does up it. While it is open, the computer's bots wait.
+    /// the socket, what the person does up it. While it is open, bots cannot stop the computer.
     public func openSurface(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> SurfaceSocket {
         try owned(computer, by: user)
         do { return try await surface(ComputerRequest(.surfaceStream, computerID: computer, agentID: bot, terminalID: terminal)) }

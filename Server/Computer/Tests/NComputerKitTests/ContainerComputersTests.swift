@@ -147,8 +147,7 @@ import XCTest
         XCTAssertEqual(leftovers, [])
     }
 
-    /// A person watching a Desktop sees it live, as H.264 from its surface, and has it to themselves until they
-    /// close the view; a bot's card of it is a picture.
+    /// A person watching a Desktop sees it live, as H.264 from its surface, while a bot uses its shell.
     func testADesktopIsShownLiveAndItsCardIsAPicture() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         let made = try await create(computers, template: "desktop")
@@ -187,12 +186,9 @@ import XCTest
 
         var open = start
         open.operation = .terminalOpen
-        do {
-            _ = try await computers.handle(open, peer: peer)
-            XCTFail("A bot used the desktop while a person watched")
-        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+        let shell = try await computers.handle(open, peer: peer).terminalID
+        XCTAssertNotNil(shell)
         viewer.close()
-        try await waitUntil { (try? await computers.handle(open, peer: self.peer)) != nil }
     }
 
     /// A newer image is checked for as the Mac checks, and marked; the computer moves to it only when ncomputerd's
@@ -273,9 +269,8 @@ import XCTest
         XCTAssertEqual(after, "Stopped")
     }
 
-    /// A person watching has the computer to themselves, as on the Mac: bots cannot stop it, are not nudged to stop
-    /// it, and their shells idle meanwhile stay open.
-    func testWhileAPersonWatchesBotsLeaveTheComputerAlone() async throws {
+    /// Bots keep working while a person watches. They cannot stop the computer and their shells stay open.
+    func testWhileAPersonWatchesBotsCanWorkButCannotStopTheComputer() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         var clock = Date()
         computers.now = { clock }
@@ -305,19 +300,32 @@ import XCTest
             XCTFail("A bot stopped it while a person watched")
         } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
 
-        // The bot's files wait, while the person watching moves their own, as from a device's Files.
+        var shell = start
+        shell.terminalID = terminal
+        shell.operation = .terminalResize
+        shell.columns = 90
+        shell.rows = 30
+        _ = try await computers.handle(shell, peer: peer)
+        shell.operation = .terminalWrite
+        shell.data = Data("uname\n".utf8)
+        _ = try await computers.handle(shell, peer: peer)
+
         var upload = start
         upload.operation = .fileUpload
         upload.path = "/home/agent/notes.txt"
         upload.transferID = UUID()
         try Data("for later".utf8).write(to: try ComputerTransferFiles.staging(root: computers.transfers, id: upload.transferID!, create: true))
-        do {
-            _ = try await computers.handle(upload, peer: peer)
-            XCTFail("A bot moved files while a person watched")
-        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
-        upload.agentID = nil
         let moved = try await computers.handle(upload, peer: peer).byteCount
         XCTAssertEqual(moved, 9)
+        var download = upload
+        download.operation = .fileDownload
+        for agent in [start.agentID, nil] {
+            download.agentID = agent
+            download.transferID = UUID()
+            let staged = try ComputerTransferFiles.staging(root: computers.transfers, id: download.transferID!, create: true)
+            _ = try await computers.handle(download, peer: peer)
+            XCTAssertEqual(try Data(contentsOf: staged), Data("for later".utf8))
+        }
 
         clock = clock.addingTimeInterval(7 * 60 * 60)
         await computers.sweep()
@@ -327,8 +335,10 @@ import XCTest
         read.operation = .terminalRead
         read.terminalID = terminal
         read.offset = 0
-        _ = try await computers.handle(read, peer: peer)  // Still open.
+        let echoed = try await computers.handle(read, peer: peer).data
+        XCTAssertEqual(echoed, shell.data)
         viewer.close()
+        try await waitUntil { (try? await computers.handle(stop, peer: self.peer)) != nil }
     }
 
     /// ncomputerd's administrator changes what a stopped computer runs with, as a person does in Noodle Computer's

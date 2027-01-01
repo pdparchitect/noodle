@@ -220,21 +220,20 @@ public struct ImageModelStore: Sendable {
 
     public func download(_ downloadable: ImageDownloadableModel,
                          progress: @escaping @Sendable (AppleModelDownloadProgress) -> Void = { _ in }) async throws -> ImageModel {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let available = try availableCapacity(at: directory)
-        if (try? model(id: downloadable.id)) == nil, let available,
-           available < downloadable.byteCount + 1_073_741_824 {
-            throw ToolProviderError("Not enough disk space: this model needs \(ByteCountFormatter.string(fromByteCount: downloadable.byteCount + 1_073_741_824, countStyle: .file)) free.")
-        }
         return try await download(downloadable, progress: progress) { url, destination, byteCount, received in
             try await AppleModelDownloader.fetchResource(url, destination: destination, byteCount: byteCount, progress: received)
         }
     }
 
     func download(_ downloadable: ImageDownloadableModel, progress: @escaping @Sendable (AppleModelDownloadProgress) -> Void,
+                  capacity: @Sendable (URL) throws -> Int64? = { try availableCapacity(at: $0) },
                   fetch: AppleModelDownloader.Fetch) async throws -> ImageModel {
         if let existing = try? model(id: downloadable.id) { return existing }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let available = try capacity(directory),
+           available < downloadable.byteCount + 1_073_741_824 {
+            throw ToolProviderError("Not enough disk space: this model needs \(ByteCountFormatter.string(fromByteCount: downloadable.byteCount + 1_073_741_824, countStyle: .file)) free.")
+        }
         let staging = directory.appendingPathComponent(Self.staging + UUID().uuidString.lowercased(), isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         let weights = staging.appendingPathComponent("weights", isDirectory: true).appendingPathComponent(Self.loaderPath, isDirectory: true)

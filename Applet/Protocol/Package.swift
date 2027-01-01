@@ -51,9 +51,11 @@ let package = Package(
 #if canImport(Darwin)
 // A noodlet's page in a confined web view, which each app extends for where it runs: Apple's WebKit, so
 // only Apple platforms build it.
+package.dependencies.append(.package(path: "../../Shared/Brand"))
 package.products.append(.library(name: "NoodletRuntime", targets: ["NoodletRuntime"]))
 package.targets += [
-    .target(name: "NoodletRuntime", dependencies: [.product(name: "ProgressText", package: "ProgressText"), "NoodletFormat", "NoodletWeb", surface]),
+    .target(name: "NoodletRuntime", dependencies: [.product(name: "NoodleBrand", package: "Brand"),
+                                                    .product(name: "ProgressText", package: "ProgressText"), "NoodletFormat", "NoodletWeb", surface]),
     .testTarget(name: "NoodletRuntimeTests", dependencies: ["NoodletRuntime"]),
 ]
 #endif

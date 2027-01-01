@@ -74,6 +74,8 @@ $Include = @(
     "Microsoft.UI.Xaml.Markup.XamlReader"
     "Microsoft.UI.Xaml.Controls.GridView"
     "Microsoft.UI.Xaml.Controls.Image"
+    "Microsoft.UI.Xaml.Controls.MediaPlayerElement"
+    "Windows.Media.Core.MediaSource"
     "Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap"
     "Windows.Storage.StorageFile"
     "Windows.Storage.StorageFolder"

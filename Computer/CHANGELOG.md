@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.44.0] - 2027-01-01
+
+### Changed
+
+- Updated the controller code shared with Play. Computer controls are unchanged.
+- Bots can use terminals and transfer files while you watch a computer. They still cannot stop it until you close the view.
+
 ## [0.43.0] - 2026-12-31
 
 ### Added

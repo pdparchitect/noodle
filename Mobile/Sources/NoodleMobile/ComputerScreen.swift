@@ -71,7 +71,7 @@ struct ComputerScreen: View {
         ZStack {
             switch shown {
             case .live:
-                // Gone while another part shows, which closes its stream: bots wait while someone watches.
+                // Gone while another part shows, which closes its stream: bots cannot stop it while someone watches.
                 LiveSurfaceScreen(chats: chats, item: card ?? LiveItem(source: .own(.computer(id)), kind: .computer, title: open.name, symbol: "desktopcomputer"),
                                   annotating: annotating, partSwitch: partSwitch)
             case .files:

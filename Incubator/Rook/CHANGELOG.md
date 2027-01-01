@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
+
+### Added
+
+- Drag folders from Finder onto the Folders sheet to add several at once.
+
+### Changed
+
+- Updated the Hub connection code to recognise controller support in Library listings.
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+
 ## [0.20.0] - 2026-12-31
 
 ### Added

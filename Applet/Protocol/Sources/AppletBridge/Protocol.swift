@@ -92,6 +92,7 @@ public struct AppletRequest: Codable, Sendable {
     public var noodletID: UUID?
     /// Only the signed Noodle UI may request a temporary preview access bookmark.
     public var includePreview: Bool?
+    public var previewRevision: String?
     public var path: String?
     public var owner: String?
     /// The bot whose own command this is, named by Noodle or Noodle Hub, never by the bot. Unlike
@@ -177,6 +178,7 @@ public struct AppletRequest: Codable, Sendable {
         if let frames, operation != .step || !(1...600).contains(frames) {
             throw AppletError("--frames is only valid with step, from 1 to 600.")
         }
+        if previewRevision != nil, includePreview != true { throw AppletError("A video needs a preview request.") }
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
         }
@@ -247,6 +249,7 @@ public struct AppletResponse: Codable, Sendable {
     public var title: String?
     public var runtime: String?
     public var previewBookmark: Data?
+    public var previewRevision: String?
     public var state: String?
     /// Why a failed session stopped. Reported without making the command itself fail.
     public var failure: String?

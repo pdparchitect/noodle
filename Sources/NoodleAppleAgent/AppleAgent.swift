@@ -124,7 +124,7 @@ import NoodleAppleRuntime
                     try AtomicFile.write(JSONEncoder().encode(State(id: newID)), to: file)
                     sessionID = newID
                 }
-                result(["sessionId": sessionID!])
+                result(["sessionId": sessionID!, "models": ["currentModelId": modelIdentifier ?? "default"]])
             case "session/set_model":
                 try requireSession(params)
                 let layout = try AgentStorageLayout.containing(workspace)
@@ -148,7 +148,8 @@ import NoodleAppleRuntime
                     remoteAccess = nil
                 }
                 modelIdentifier = model
-                result([:])
+                // Report the accepted identifier, including the account scope used by the usage ledger.
+                result(["models": ["currentModelId": model]])
             case "session/prompt":
                 try requireSession(params)
                 guard let id, let prompt = params["prompt"] as? [[String: Any]],

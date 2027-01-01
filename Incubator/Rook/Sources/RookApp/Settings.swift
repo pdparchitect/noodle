@@ -63,7 +63,7 @@ struct RookSettingsView: View {
     @Bindable var host: RookSettingsHost
     @ObservedObject private var appUpdater = AppUpdater.shared
     @Environment(\.rookComputers) private var computers
-    private let permissions = AppPermissionChecker.shared
+    @State private var permissions = AppPermissionChecker(permissions: [.microphone, .screenRecording, .notifications])
     /// As Noodle's: wide enough for every tab in the toolbar, none left in its overflow menu.
     private static let width: CGFloat = 740
 
@@ -115,7 +115,7 @@ struct RookSettingsView: View {
                 .tabItem { Label("Keybindings", systemImage: "keyboard") }
                 .tag(RookSettingsHost.Tab.keybindings)
             // Noodle's own pane; Rook asks only for what voice messages, capture and notifications need.
-            PermissionsSettingsView(permissions: [.microphone, .screenRecording, .notifications])
+            PermissionsSettingsView(checker: permissions)
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Permissions", systemImage: "hand.raised") }
                 .tag(RookSettingsHost.Tab.permissions)

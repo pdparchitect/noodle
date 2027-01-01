@@ -152,41 +152,18 @@ struct PrivateShareCard: View {
     /// The bot it is shared with; nil where there is none to share with, such as one deleted since.
     let agent: AgentRecord?
     let message: ChatMessage
-    @State private var answering = false
+    @State private var answering: LinkShare?
 
     var body: some View {
         let share = agent.flatMap { desk.share(for: message, of: $0.id) }
-        VStack(alignment: .leading, spacing: 8) {
-            Label(share?.title ?? LinkShare.endedTitle, systemImage: share?.state == .shared || share?.state == .waiting ? "lock.fill" : "lock.slash")
-                .font(.callout.weight(.medium))
-            if let share {
-                ForEach(share.items.indices, id: \.self) { index in
-                    Label(share.items[index].name, systemImage: share.items[index].kind == .file ? "doc" : "key")
-                        .font(.callout).lineLimit(2).foregroundStyle(.secondary)
-                }
-                if let expiry = share.expiryText { Text(expiry).font(.caption).foregroundStyle(.secondary) }
-                if let agent { actions(share, with: agent) }
-            }
+        PrivateShareMessage(share: share, answer: { answering = $0 }, end: { share in
+            if let agent { desk.end(share.id, of: agent.id) }
+        })
+        .onChange(of: share) {
+            if share?.needsAnswer != true || share?.id != answering?.id { answering = nil }
         }
-        .padding(12)
-        .frame(minWidth: 200, maxWidth: 320, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: false)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder private func actions(_ share: LinkShare, with agent: AgentRecord) -> some View {
-        switch share.state {
-        case .waiting:
-            HStack(spacing: 14) {
-                Button("Share…") { answering = true }
-                Button("Decline") { desk.end(share.id, of: agent.id) }
-            }
-            .buttonStyle(.accentLink)
-            .sheet(isPresented: $answering) { PrivateShareSheet(desk: desk, agent: agent, request: share).noodleSheetSizing() }
-        case .shared, .used where share.isOpen:
-            Button("Remove") { desk.end(share.id, of: agent.id) }.buttonStyle(.accentLink)
-        default: EmptyView()
+        .sheet(item: $answering) { request in
+            if let agent { PrivateShareSheet(desk: desk, agent: agent, request: request).noodleSheetSizing() }
         }
     }
 }

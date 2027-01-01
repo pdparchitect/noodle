@@ -165,7 +165,7 @@ import Glibc
         while ContinuousClock.now < deadline {
             guard running() else { throw ComputerError("Ubuntu stopped.") }
             if agent == nil, let fd = QEMUWindows.connectSocket(socket) {
-                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true), kind: .linux)
             }
             if let agent {
                 if agent.hello != nil { return agent }

@@ -9,6 +9,18 @@ final class ComputerIdleWatchTests: XCTestCase {
     private let computer = UUID(), agent = UUID(), start = Date(timeIntervalSince1970: 1_000_000)
     private func minutes(_ value: Double) -> Date { start.addingTimeInterval(value * 60) }
 
+    func testALiveViewAllowsTerminalAndFileWorkButPreventsStopping() throws {
+        var request = ComputerRequest(.stop, computerID: computer)
+        request.agentID = agent
+        XCTAssertThrowsError(try request.checkLiveView(watched: true))
+        try request.checkLiveView(watched: false)
+        for operation in [ComputerOperation.terminalOpen, .terminalWrite, .terminalRead, .terminalResize,
+                          .terminalClose, .fileUpload, .fileDownload] {
+            request.operation = operation
+            try request.checkLiveView(watched: true)
+        }
+    }
+
     func testAComputerAnAgentLeftRunningUnusedIsReportedOncePerIdleStretch() {
         var watch = ComputerIdleWatch()
         watch.started(computer, caller: "noodle", agentID: agent, at: start)

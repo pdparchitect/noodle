@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import NoodleSettingsUI
 import ApplicationServices
 import Carbon.HIToolbox
 import HubLink

@@ -2145,6 +2145,7 @@ struct AgentsView: View {
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
     @State private var showingConsole = false
+    @State private var libraryAfterPlay = false
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
@@ -2554,10 +2555,17 @@ struct AgentsView: View {
         }
         .readingVerticalBar($verticalBar)
         // The saved chats still show while a Hub cannot be reached, so this says so above them.
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .wordmarkRefreshable {
+            for hub in chats {
+                if !hub.isConnected { hub.reconnect() }
+                try? await hub.reload()
+            }
+        } banners: {
             if !rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { ConnectionBanner(chats: $0) }
+                    ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { hub in
+                        ConnectionBanner(hubName: hub.pairing.hubName, isConnecting: hub.isConnecting, retry: hub.reconnect)
+                    }
                 }
             }
         }
@@ -2639,12 +2647,6 @@ struct AgentsView: View {
                 }
             }
         }
-        .wordmarkRefreshable {
-            for hub in chats {
-                if !hub.isConnected { hub.reconnect() }
-                try? await hub.reload()
-            }
-        }
     }
 
     /// The sheets and covers the list opens. They are on the screen as a whole, not on the list, which is built
@@ -2673,11 +2675,16 @@ struct AgentsView: View {
                 }
             }
             .approvalProblem($approvalProblem)
-            .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
+            .fullScreenCover(isPresented: $showingConsole, onDismiss: {
+                if libraryAfterPlay {
+                    libraryAfterPlay = false
+                    showingLibrary = true
+                }
+            }) { ConsoleView(hubs: chats) { libraryAfterPlay = true } }
             .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions, section: librarySection) {
+                              isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
                     for hub in chats { try? await hub.library.refresh() }
                 }
             }
@@ -2960,9 +2967,13 @@ struct AgentsView: View {
         }
     }
 
-    private var pinActions: PinActions {
+    private var libraryActions: LibraryActions {
         let pins = Set(HubChats.pins(in: spaces, of: chats))
-        return PinActions(isPinned: pins.contains, setPinned: setPinned)
+        return LibraryActions(askForControllerSupport: { item, conversation in
+            guard let link = item.prepareControllerSupportRequest(for: conversation, in: libraryItems) else { return }
+            showingLibrary = false
+            navigation.open(link, in: layout)
+        }, isPinned: pins.contains, setPinned: setPinned)
     }
 
     private func open(_ pin: HomePin<Row>) {
@@ -2989,8 +3000,8 @@ struct AgentsView: View {
 
     @ViewBuilder
     private func menu(for item: LibraryItem) -> some View {
-        LibraryMenu(item: item, pins: pinActions) { openingItem = item }
-        if pinActions.isPinned(item.id) { arrangePinsButton }
+        LibraryMenu(item: item, actions: libraryActions) { openingItem = item }
+        if libraryActions.isPinned(item.id) { arrangePinsButton }
     }
 
     private var arrangePinsButton: some View {
@@ -3146,21 +3157,37 @@ struct AgentsView: View {
 }
 
 /// A Hub whose live connection is down, above the chats saved from it, with a way to try again at once.
-private struct ConnectionBanner: View {
-    let chats: HubChats
+struct ConnectionBanner: View {
+    let hubName: String
+    let isConnecting: Bool
+    let retry: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
-            Text("Can't reach \(chats.pairing.hubName). Retrying…")
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if chats.isConnecting {
-                ProgressView()
-            } else {
-                Button("Try Again") { chats.reconnect() }
-                    .font(.subheadline.weight(.semibold))
+        let message = "Can’t reach \(hubName)"
+        let wraps = typeSize.isAccessibilitySize
+        let layout = wraps ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline)
+                    .lineLimit(wraps ? nil : 1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(message))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Try Again", action: retry)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize()
+                .opacity(isConnecting ? 0 : 1)
+                .disabled(isConnecting)
+                .allowsHitTesting(!isConnecting)
+                .accessibilityHidden(isConnecting)
+                .overlay {
+                    if isConnecting { ProgressView().accessibilityLabel("Retrying") }
+                }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -3463,6 +3490,7 @@ private struct PinnedItem: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .accessibilityValue(item.controllerNote ?? "")
     }
 }
 
@@ -3481,6 +3509,7 @@ private struct LibraryTile: View {
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(item.controllerNote ?? "")
     }
 }
 
@@ -4060,6 +4089,10 @@ struct ChatView: View {
         }
         .onDisappear { if chats.shownConversation == thread.conversationID { chats.shownConversation = nil } }
         .onChange(of: draft) { chats.setDraft(draft, for: thread) }
+        // On iPad the Library can add a request to a conversation that stayed open underneath it.
+        .onChange(of: chats.draft(for: thread)) { old, new in
+            if draft == old { draft = new }
+        }
         .onChange(of: files) { chats.setPendingFiles(files, for: thread) }
         .onChange(of: messages.last?.id) { chats.markRead(thread) }
         // Behind the attach panel, as in Messages: the conversation blurs, and tapping it closes the panel.
@@ -5088,13 +5121,22 @@ struct AgentEditor: View {
                                 LabeledContent("Sharing", value: Self.sharing((chats.agent(agent.id)?.sharedWith ?? agent.sharedWith).count))
                             }
                         }
-                    } else if !hubSharing.isEmpty {
+                    } else if let summary = BotSharingSummary(hubSharing, people: { $0.sharedWith.count }) {
                         Section {
-                            ForEach(hubSharing) { hub in
-                                NavigationLink { BotSharingScreen(chats: chats, agent: agent, hub: hub.id) } label: {
-                                    LabeledContent(hubSharing.count > 1 ? "Sharing on \(hub.name)" : "Sharing",
-                                                   value: Self.sharing(hub.sharedWith.count))
+                            NavigationLink {
+                                if let hub = summary.direct {
+                                    BotSharingScreen(chats: chats, agent: agent, hub: hub.id)
+                                } else {
+                                    List(hubSharing) { hub in
+                                        NavigationLink { BotSharingScreen(chats: chats, agent: agent, hub: hub.id) } label: {
+                                            LabeledContent(hub.name, value: Self.sharing(hub.sharedWith.count))
+                                        }
+                                    }
+                                    .navigationTitle("Sharing")
+                                    .task { hubSharing = await chats.hubSharing(agent) }
                                 }
+                            } label: {
+                                LabeledContent("Sharing", value: Self.sharing(summary.count))
                             }
                         }
                     }
@@ -5179,7 +5221,7 @@ struct AgentEditor: View {
         }
     }
 
-    private static func sharing(_ count: Int) -> String { count == 0 ? "Only You" : count == 1 ? "1 Person" : "\(count) People" }
+    private static func sharing(_ count: Int) -> String { count == 0 ? "None" : count == 1 ? "1 Person" : "\(count) People" }
 
     /// Asks the Hub for something, showing what went wrong in the editor.
     private func run(thenClose: Bool = false, _ request: @escaping () async throws -> Void) {

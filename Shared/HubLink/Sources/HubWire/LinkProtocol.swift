@@ -297,6 +297,7 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case attachmentPreview(conversationID: UUID, attachmentID: UUID, pixels: Int)
     /// A live attachment’s title and preview, without opening it.
     case linkCard(conversationID: UUID, attachmentID: UUID)
+    case linkCardClip(conversationID: UUID, attachmentID: UUID, previewRevision: String, offset: Int)
     /// A picture a list left out, answered with `picture`.
     case picture(LinkPictureOwner)
     /// A one-time invitation for another device of this user, when the Hub lets them pair
@@ -396,9 +397,18 @@ public struct LinkActivity: Codable, Equatable, Sendable {
     public var lines: [HubActivityLine]
     public var revision: Int
 
-    public init(lines: [HubActivityLine], revision: Int) {
+    /// The complete header at this revision, even on frames with no lines. An older Hub sends none.
+    public var activityTitle: String?
+    public var modelID: String?
+    public var fallbackLogin: String?
+
+    public init(lines: [HubActivityLine], revision: Int, activityTitle: String? = nil,
+                modelID: String? = nil, fallbackLogin: String? = nil) {
         self.lines = lines
         self.revision = revision
+        self.activityTitle = activityTitle
+        self.modelID = modelID
+        self.fallbackLogin = fallbackLogin
     }
 
     /// As it travels down a `watchActivity` channel, one to a frame.
@@ -429,6 +439,7 @@ public struct LinkHubSharing: Codable, Equatable, Identifiable, Sendable {
     /// Everyone else on that Hub.
     public var people: [LinkPerson]
     public var sharedWith: [UUID]
+    public var unavailable: Bool?
 
     public init(id: String, name: String, people: [LinkPerson], sharedWith: [UUID]) {
         self.id = id
@@ -727,6 +738,8 @@ public enum LinkSource: Hashable, Sendable {
 /// A noodlet one of a person's bots made, or a bot shared with them posted to them, as their Hub lists it.
 public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
+    /// Controller support, distinct from a games category. Older Hubs omit it.
+    public var hasControls: Bool?
     /// Its noodlet.json, which says its title, category and icon.
     public var manifest: Data
     /// The bot that made it; nil on a person's own Mac for one no bot did.
@@ -741,8 +754,9 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var pinnedAt: Date?
 
     public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
-                pinnedAt: Date? = nil) {
+                pinnedAt: Date? = nil, hasControls: Bool? = nil) {
         self.id = id
+        self.hasControls = hasControls
         self.manifest = manifest
         self.botID = botID
         self.openedAt = openedAt
@@ -2051,6 +2065,8 @@ public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
 
 /// How every app words a share.
 extension LinkShare {
+    public var needsAnswer: Bool { state == .waiting }
+
     public var title: String {
         switch state {
         case .waiting: "Wants You to Share Privately"
@@ -2762,6 +2778,7 @@ public struct LinkPixelSize: Codable, Equatable, Sendable {
 
 /// The label and last picture of a link to something live, as shared in the conversation.
 public struct LinkCardInfo: Codable, Equatable, Sendable {
+    public var previewRevision: String?
     public var title: String
     public var detail: String?
     public var image: Data?
@@ -2771,11 +2788,18 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var capturedAt: Date?
     /// Whether a noodlet is a game, as its manifest says; absent from Hubs that do not tell.
     public var isGame: Bool?
+    /// Whether this noodlet declares controller support. Older Hubs and other kinds of cards omit it.
+    public var hasControls: Bool?
+    /// Unlike Library listings, live cards have no manifest. Older cards only report whether this is a game.
+    public var supportsController: Bool { hasControls ?? (isGame == true) }
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
-                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil) {
+                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil,
+                previewRevision: String? = nil) {
+        self.previewRevision = previewRevision
         self.title = title
         self.isGame = isGame
+        self.hasControls = hasControls
         self.detail = detail
         self.image = image
         self.symbol = symbol

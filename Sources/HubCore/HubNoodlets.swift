@@ -75,7 +75,8 @@ struct HubSharedNoodlet {
             let bot = item.bot.flatMap(UUID.init(uuidString:))
             // When its owner opened it is not theirs to know.
             return LinkKeptNoodlet(id: id, manifest: try JSONEncoder().encode(manifest), botID: bot,
-                                   openedAt: keeps(noodletOf: bot, for: user) ? item.openedAt : nil, pictureRevision: item.pictureRevision, clipRevision: item.clipRevision)
+                                   openedAt: keeps(noodletOf: bot, for: user) ? item.openedAt : nil, pictureRevision: item.pictureRevision,
+                                   clipRevision: item.clipRevision, hasControls: manifest.controls != nil)
         }
     }
 

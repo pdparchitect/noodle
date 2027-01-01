@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2027-01-01
+
+### Added
+
+- Point to a noodlet card in a conversation to play its silent preview.
+- Drag folders from Finder onto the Folders sheet to add several at once.
+
+### Changed
+
+- Select or point to a game card to see if it lacks controller support.
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+
 ## [0.31.0] - 2026-12-31
 
 ### Added

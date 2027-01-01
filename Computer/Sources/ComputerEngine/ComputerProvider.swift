@@ -24,7 +24,7 @@ public enum ComputerExternalPeer {
     /// Clients' shells, by the rules ncomputerd keeps its own by.
     private let terminals = ClientTerminals()
     /// Where a person watching remotely types and clicks, one per desktop view.
-    /// Live views of displays and terminals. While one is watched, bots are kept off its computer.
+    /// Live views of displays and terminals. A live view keeps the computer running.
     private var surfaces: [String: (computer: UUID, streamer: SurfaceStreamer, end: AnyCancellable)] = [:]
     private let transferRoot: URL
     private var idle = ComputerIdleWatch()
@@ -175,6 +175,7 @@ public enum ComputerExternalPeer {
             throw ComputerBridgeError("This computer no longer exists or is not supported by this provider version.")
         }
         store.note(session, usedBy: peer)
+        try request.checkLiveView(watched: isWatched(session.id))
         // Bots name themselves; apps outside Noodle are agents too. A person's start is not watched.
         let agentStarts = request.operation == .start && session.phase.canStart
             && (request.agentID != nil || ComputerExternalPeer.isPeer(peer))
@@ -218,8 +219,6 @@ public enum ComputerExternalPeer {
             return .init()
         }
         if request.operation == .stop {
-            // A person using the computer live keeps it running until they close the view.
-            if isWatched(session.id) { throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.") }
             if session.phase != .stopped { await store.stop(session) }
             if case .failed(let message) = session.phase { throw ComputerBridgeError(message) }
             if session.phase == .stopped { idle.stopped(session.id) }
@@ -258,12 +257,6 @@ public enum ComputerExternalPeer {
             if let columns = request.columns, let rows = request.rows { try? await shell.resize(columns: columns, rows: rows) }
             Task { await TerminalStream.relay(shell, over: socket) }
             return .init()
-        }
-        // A person using the computer live has it to themselves until they close the view: bots wait, while the person
-        // may still move and browse their files.
-        if request.agentID != nil, service.agentsWaitWhileWatched, isWatched(session.id),
-           [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
-            throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         // A path in the computer's home, `~` or `~/…`, is resolved by each kind's `transfer`, as ncomputerd's runs do
         // with their `home()`.

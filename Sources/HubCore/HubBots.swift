@@ -249,6 +249,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
         loadBudgets()
+        // As in NoodleStore, appendNotice targets only the owner's direct conversation, never a guest or group.
+        runtime.onHarnessSwitch = { [weak self] id, line in
+            guard let self else { return }
+            do {
+                if try self.repository.appendNotice(line, toAgent: id) != nil { self.checkForChanges() }
+            } catch {
+                HubLog.bots.error("Could not save a harness change for \(id, privacy: .public)")
+            }
+        }
         // Whoever looks after the Hub sees why a bot cannot run without asking its owner for its status.
         runtime.onFailed = { [weak self] id, reason in
             guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
@@ -2566,12 +2575,33 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             info.includePreview = true
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
-            return LinkCardInfo(title: title, image: response.mediaType == "image/png" ? response.data : nil,
-                                symbol: "square.grid.2x2", isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil))
+            return LinkCardInfo(title: title, image: response.preview, symbol: "square.grid.2x2",
+                                isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil),
+                                hasControls: response.controls != nil, previewRevision: response.preview == nil ? nil : response.previewRevision)
         }
         guard let attachment = try attachments(in: conversationID)[attachmentID], let card = attachment.card else { return nil }
         return LinkCardInfo(title: card.title, detail: card.detail, image: repository.cardImage(of: attachment), symbol: card.symbol,
                             colour: card.colour, icon: card.icon, capturedAt: card.capturedAt)
+    }
+
+    func cardClip(_ attachmentID: UUID, in conversationID: UUID, revision: String, offset: Int,
+                  for user: HubUser) async throws -> (Data, Int) {
+        guard offset >= 0, !revision.isEmpty, revision.utf8.count <= 160,
+              case (.noodlet(let id), _) = try await companionLink(attachmentID, in: conversationID, for: user) else {
+            throw LinkError("That preview is unavailable.")
+        }
+        var info = AppletRequest(.info)
+        info.noodletID = id
+        info.includePreview = true
+        info.previewRevision = revision
+        info.offset = offset
+        let response = try await noodletRunner().companion(info)
+        guard response.mediaType == "video/mp4", response.previewRevision == revision,
+              let data = response.data, !data.isEmpty, let total = response.byteCount,
+              total > offset, data.count <= total - offset, canOpen(conversationID, for: user.id) else {
+            throw LinkError("That preview is unavailable.")
+        }
+        return (data, total)
     }
 
     private func noodletRunner() throws -> any HubNoodletRunning {
@@ -3150,9 +3180,11 @@ extension HubBots {
     /// never one shared with them. A revision ahead of the log's is from before the Hub started again: all of it is new.
     public func activity(of id: UUID, after revision: Int?, for user: HubUser) throws -> LinkActivity {
         let agent = try runHere(id, by: user)
-        let now = runtime.activity.log(for: agent.id).revision
-        let after = revision.map { $0 <= now ? $0 : 0 } ?? 0
-        return LinkActivity(lines: activity(of: agent, folded: false, after: after), revision: now)
+        let log = runtime.activity.log(for: agent.id)
+        let after = revision.map { $0 <= log.revision ? $0 : 0 } ?? 0
+        let header = log.header(forOwner: access.owner(ofBot: id) == user.id)
+        return LinkActivity(lines: activity(of: agent, folded: false, after: after), revision: log.revision,
+                            activityTitle: header.activityTitle, modelID: log.modelID, fallbackLogin: header.fallbackLogin)
     }
 
     /// Deletes a bot, as its owner would: its workspace and conversations go.

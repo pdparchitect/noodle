@@ -8,13 +8,14 @@ import Testing
 @testable import NoodleWindowsApp
 
 struct LiveViewTests {
-    @Test func onlyComputerCardsOpenComputers() {
+    @Test func computerAndNoodletCardsOpenTheirOwnItem() {
         let id = UUID()
         let link = CompanionLink.computer(id, terminal: nil, view: nil)
-        #expect(LiveComputer.id(in: link.url) == id)
-        #expect(LiveComputer.id(in: CompanionLink.noodlet(id).url) == nil)
-        #expect(LiveComputer.id(in: URL(string: "https://example.com")) == nil)
-        #expect(LiveComputer.id(in: nil) == nil)
+        #expect(LiveCard.item(in: link.url) == .computer(id))
+        #expect(LiveCard.item(in: CompanionLink.noodlet(id).url) == .noodlet(id))
+        #expect(LiveCard.item(in: CompanionLink.browser(id, tab: nil).url) == nil)
+        #expect(LiveCard.item(in: URL(string: "https://example.com")) == nil)
+        #expect(LiveCard.item(in: nil) == nil)
     }
 
     @Test func hubCardsFollowTheCurrentPlanWithoutRemovingOtherAttachments() throws {

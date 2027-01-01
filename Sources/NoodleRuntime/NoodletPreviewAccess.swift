@@ -11,6 +11,7 @@ public final class NoodletPreviewAccess {
     public let url: URL
     public let title: String
     public let imageData: Data?
+    public let previewRevision: String?
     private static let imageLimit = 4 * 1_048_576
     private let accessing: Bool
     public init(response: AppletResponse, expectedID: UUID) throws {
@@ -21,6 +22,7 @@ public final class NoodletPreviewAccess {
         guard url.isFileURL, AppletBuildIdentity.document(url) == .current else { throw AppletError("Invalid \(AppletFormat.noun) package location.") }
         title = response.title ?? url.deletingPathExtension().lastPathComponent
         imageData = response.mediaType == "image/png" && (response.data?.count ?? 0) <= Self.imageLimit ? response.data : nil
+        previewRevision = imageData == nil ? nil : response.previewRevision
         accessing = url.startAccessingSecurityScopedResource()
         guard FileManager.default.isReadableFile(atPath: url.appendingPathComponent(AppletFormat.manifestName(in: url)).path) else {
             if accessing { url.stopAccessingSecurityScopedResource() }

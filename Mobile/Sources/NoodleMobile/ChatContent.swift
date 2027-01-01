@@ -45,6 +45,7 @@ struct AttachmentView: View {
     @State private var gallery: [URL] = []
     /// A live link with the card the Hub resolved for it, as a noodlet's name and picture.
     @State private var liveCard: LinkCardInfo?
+    @State private var hovering = false
     /// The file read as a patch, once it is on the phone and reads as one.
     @State private var patch: Patch?
     /// Asking where the picture or shader becomes the background.
@@ -157,37 +158,21 @@ struct AttachmentView: View {
 
     /// A browser tab, computer or noodlet a bot shared: its last picture, opening live on the Hub's Mac.
     private var live: some View {
-        Button { watchLive(attachment, nil) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ZStack {
-                    Color(.secondarySystemBackground)
-                    if let data = shownCard?.image, let image = DecodedImages.picture(data) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                    } else if attachment.liveKind == .computer, let terminal = shownCard?.detail {
-                        // A computer shared as its terminal shows its latest lines, as on the Mac.
-                        Text(terminal).font(.system(size: 7, design: .monospaced)).foregroundStyle(.white.opacity(0.8))
-                            .lineLimit(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(8)
-                            .background(.black)
-                    } else {
-                        Image(systemName: attachment.card?.symbol ?? "rectangle.on.rectangle").font(.largeTitle).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 240, height: 150)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Text(shownCard?.title ?? attachment.liveTitle)
-                    .font(.subheadline.weight(.medium)).lineLimit(1)
-            }
-            .padding(8)
-            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        let card = shownCard
+        let revision = attachment.liveKind == .noodlet ? card?.previewRevision : nil
+        let button = Button { watchLive(attachment, nil) } label: {
+            liveLabel(card, revision: revision, playing: hovering)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens it live")
-        .contextMenu {
-            if attachment.liveKind == .noodlet, chats.offersNoodlets {
-                Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
-                if chats.streamsNoodlets {
-                    Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
-                }
+        return Group {
+            if revision != nil {
+                button.onHover { hovering = $0 }
+                    .contextMenu { liveActions } preview: {
+                        liveLabel(card, revision: revision, playing: true)
+                    }
+            } else {
+                button.contextMenu { liveActions }
             }
         }
         .task(id: attachment.id) {
@@ -195,6 +180,47 @@ struct AttachmentView: View {
             guard attachment.card?.image == nil else { return }
             liveCard = await chats.sharedAttachment(attachment, in: thread).card
         }
+    }
+
+    @ViewBuilder private var liveActions: some View {
+        if attachment.liveKind == .noodlet, chats.offersNoodlets {
+            Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
+            if chats.streamsNoodlets {
+                Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
+            }
+        }
+    }
+
+    private func liveLabel(_ card: LinkCardInfo?, revision: String?, playing: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                Color(.secondarySystemBackground)
+                if let data = card?.image, let image = DecodedImages.picture(data) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .overlay {
+                            if let revision {
+                                CardClip(revision: revision, active: playing) { revision in
+                                    try await chats.library.cardClip(conversationID: thread.conversationID,
+                                                                     attachmentID: attachment.id, revision: revision)
+                                }.id(revision)
+                            }
+                        }
+                } else if attachment.liveKind == .computer, let terminal = card?.detail {
+                    // A computer shared as its terminal shows its latest lines, as on the Mac.
+                    Text(terminal).font(.system(size: 7, design: .monospaced)).foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(8)
+                        .background(.black)
+                } else {
+                    Image(systemName: attachment.card?.symbol ?? "rectangle.on.rectangle").font(.largeTitle).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 240, height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text(card?.title ?? attachment.liveTitle)
+                .font(.subheadline.weight(.medium)).lineLimit(1)
+        }
+        .padding(8)
+        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     /// The most room a picture takes in the conversation.

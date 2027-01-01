@@ -46,6 +46,7 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
     private let extendedAccess: Bool
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (MuseAgentProcess, String, Bool) -> Void
     private let stateURL: URL
@@ -97,6 +98,7 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
          onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
          onHeartbeat: @escaping @MainActor () -> Void,
          onUnexpectedTermination: @escaping @MainActor (MuseAgentProcess, String, Bool) -> Void,
+         onModel: @escaping ModelReport = { _, _ in },
          onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
          makeConnection: @escaping @MainActor () throws -> any MuseRuntimeConnection = { try ExtendedAgentConnection() }) {
         self.makeConnection = makeConnection
@@ -106,6 +108,7 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
         self.extendedAccess = extendedAccess
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: .muse, extendedAccess: extendedAccess)
@@ -347,6 +350,9 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
             if let pending = result["pendingRequests"] as? [Any], !pending.isEmpty {
                 terminated("Muse Code has pending interactive requests. Resolve them in Muse Terminal, then choose Kick in Settings → Harness."); return
             }
+            if session["activeTurnId"] is String || !openingExistingSession || configuration.modelIdentifier == nil {
+                onModel(Self.reportedModel(session), nil)
+            }
             if let active = session["activeTurnId"] as? String {
                 activeTurnID = active; turnIsActive = true; recoveryPending = false
                 do { try turnRecovery.begin() } catch { terminated("Could not track resumed Muse work"); return }
@@ -358,7 +364,9 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
                 request(.model, method: "session/setModel", params: ["commandId": MuseProtocol.commandID(),
                     "sessionId": returned, "model": ["modelId": model, "providerId": "meta"]])
             } else { sessionReady() }
-        case .model: sessionReady()
+        case .model:
+            onModel(Self.reportedModel(result), nil)
+            sessionReady()
         case .prompt(let commandID):
             guard result["status"] as? String == "accepted", result["commandId"] as? String == commandID,
                   let turnID = result["turnId"] as? String, UUID(uuidString: turnID) != nil else {
@@ -381,6 +389,10 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
             guard result["status"] as? String == "accepted" else { terminated("Muse Code rejected a tool approval"); return }
         }
     }
+    static func reportedModel(_ session: [String: Any]) -> String? {
+        (session["model"] as? [String: Any])?["modelId"] as? String ?? session["modelId"] as? String
+    }
+
     private func sessionReady() {
         startupTimeout?.cancel()
         update(.ready, "Muse Code ready")

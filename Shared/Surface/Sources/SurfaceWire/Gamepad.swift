@@ -6,11 +6,30 @@ import CoreGraphics
 #endif
 import Foundation
 
+/// The shelves in Play, independent of which devices supplied their titles or when they were opened.
+public struct PlayCategories: Equatable, Sendable {
+    public let ordered: [String]
+    public var tabs: [String] { ordered.count > 1 ? ordered : [] }
+
+    public init(_ categories: [String?]) {
+        let present = Set(categories.compactMap { $0 })
+        let first = ["games", "media", "creativity"]
+        ordered = first.filter(present.contains) + present.subtracting(first).sorted()
+    }
+
+    public static func title(for category: String) -> String { category.capitalized }
+}
+
 /// The keys a game listens for, as its noodlet declares them: up to two pads of directions,
 /// buttons from most to least important, and the key that pauses it. Each viewer shows them its
 /// own way, on a controller or on the screen, and the game only ever sees its keys.
 public struct Gamepad: Codable, Equatable, Sendable {
-    /// The Games shelf includes games in another category that declare their controls.
+    /// Play needs controls even for a game. Only an uncategorised title defaults to Games.
+    public static func playCategory(category: String?, hasControls: Bool) -> String? {
+        hasControls ? (category ?? "games") : nil
+    }
+
+    /// Older viewers group games and anything with controls together.
     public static func isGame(category: String?, hasControls: Bool) -> Bool {
         category == "games" || hasControls
     }

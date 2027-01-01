@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+## [0.74.0] - 2027-01-01
+
+### Added
+
+- Activity shows the model the bot is running as soon as its harness reports it.
+- Touch and hold a noodlet card to play its video preview. On iPad, you can also point to it.
+
+### Changed
+
+- Hold a game’s Library card to see whether it lacks controller support. When its maker is available, choose Ask for Controller Support to open an editable draft in their chat.
+- Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
+
+### Fixed
+
+- Pulling down to refresh chats draws the Noodle wordmark below any offline Hub banners.
+- Offline Hub banners stay the same height while Noodle retries, so the chat list stays in place.
+- Choosing a game in Play’s switcher opens the highlighted game even when the Library changes order.
+- Activity now shows when a bot is using a temporary login and clears the label when it returns.
+- When a game downloads, the TV and phone both show its progress over the saved preview until the game appears.
+
+### What to Test
+
+- Pull down with zero, one and two offline Hubs. Check that the word stays between the banners and the first row as Hubs reconnect.
+- Try reconnecting with one and two offline Hubs. Check that long names shorten on one line, wrap at accessibility text sizes and remain complete in VoiceOver.
+- Check that Play shows only titles with controller support. Try a Library with one playable category and then two. Tabs should appear only with two or more.
+- Hold a game card without controller support in the Library. If its maker is available, choose Ask for Controller Support and check that the message opens as a draft.
+- On iPhone, open the second game in Play, bring up the switcher and choose the first game by touch and by controller. Check the title against the game that starts, then return to Play and check the highlighted card and preview.
+- Check that a Bluetooth picker with no results offers help after ten seconds and lists devices that appear later.
+- Check that only unanswered private requests are purple. Try Share and Decline in light and dark mode with Increase Contrast on.
+- Check that Activity starts with the harness name, follows a model switch without reopening the screen and clears the subtitle when the bot stops.
+- Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
+- Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
+- Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.
+- Start a game from Play, the Library and a conversation. Connect or disconnect a TV while it downloads. Check both screens through unpacking, startup and a failed download. With Reduce Motion on, the preview should stay still.
+
 ## [0.73.0] - 2026-12-31
 
 ### Added

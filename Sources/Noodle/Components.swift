@@ -460,6 +460,10 @@ struct MessageBubble: View {
             preview: { previewAttachment(attachment, store.attachments(for: message)) },
             showsTranscript: attachment.voice == nil ? nil : .showsTranscript(of: attachment.id, in: $transcriptAttachmentID)
         )
+        .environment(\.hubNoodletCard, attachment.isNoodletLink ? store.hubMirror(forConversation: attachment.conversationID).map {
+            HubNoodletCard(pairing: $0.pairing, library: $0.library, conversation: $0.remoteConversation(local: attachment.conversationID),
+                           attachment: attachment.id)
+        } : nil)
         .onDrag { store.attachmentDragProvider(attachment) }
         .overlay { reactionContextMenu(attachment: attachment) }
     }

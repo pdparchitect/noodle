@@ -163,7 +163,7 @@ enum LinkWireSamples {
                                            region: .init(x: 0.25, y: 0.5, width: 0.125, height: 0.375))
 
     static let card = LinkCardInfo(title: "Counter", detail: "A game", image: Data([1, 2, 3]), symbol: "square.grid.2x2", colour: 2,
-                                   icon: Data([4, 5]), capturedAt: date(50), isGame: true)
+                                   icon: Data([4, 5]), capturedAt: date(50), isGame: true, hasControls: false)
 
     static let fullAttachment = LinkAttachment(
         id: id(0x70), filename: "voice.m4a", mediaType: "audio/mp4", byteCount: 2048,
@@ -406,6 +406,7 @@ enum LinkWireSamples {
             S.request("startCall.answering", .startCall(LinkCallStart(conversationID: id(0x11), answering: id(0xE9)))),
             S.request("linkPreview", .linkPreview(conversationID: id(0x11), attachmentID: id(0x70))),
             S.request("attachmentPreview", .attachmentPreview(conversationID: id(0x11), attachmentID: id(0x70), pixels: 256)),
+            S.request("linkCardClip", .linkCardClip(conversationID: id(0x11), attachmentID: id(0x70), previewRevision: "r1", offset: 4)),
             S.request("linkCard", .linkCard(conversationID: id(0x11), attachmentID: id(0x70))),
             S.request("picture.bot", .picture(.bot(id(0x01)))),
             S.request("picture.connection", .picture(.connection(id(0x90)))),
@@ -544,7 +545,7 @@ enum LinkWireSamples {
             S.response("signInForm", .signInForm(signInForm)),
             S.response("noodlets", .noodlets([
                 LinkKeptNoodlet(id: id(0xC0), manifest: Data("{}".utf8), botID: id(0x01), openedAt: Date(timeIntervalSince1970: 1_700_000_000),
-                                pictureRevision: "10-1", clipRevision: "20-2", pinnedAt: date(88)),
+                                pictureRevision: "10-1", clipRevision: "20-2", pinnedAt: date(88), hasControls: true),
                 LinkKeptNoodlet(id: id(0xC1), manifest: Data("{}".utf8))])),
             S.response("done", .done),
             S.response("failure", .failure("Something went wrong.")),

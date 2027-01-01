@@ -64,10 +64,39 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
 
     /// Windows supplies NoodleCore's AtomicFile writer so child processes cannot inherit the temporary file.
     public init(file: URL, save: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) {
-        self.save = save
+        self.save = { data, destination in
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try save(data, destination)
+        }
         self.file = file
         reload()
     }
+
+    #if os(Windows)
+    /// Windows serializes edits and writes off the main actor. Stage the entire edit,
+    /// including pending pin imports, without publishing any of it before the save.
+    private init(copying list: SpaceList, save: @escaping (Data, URL) throws -> Void) {
+        file = list.file
+        kept = list.kept
+        pendingPinHubs = list.pendingPinHubs
+        firstPins = list.firstPins
+        unloadedPinHubs = list.unloadedPinHubs
+        self.save = save
+    }
+
+    public func edit<Value>(_ change: (SpaceList) throws -> Value,
+                            saving: (Data, URL) async throws -> Void) async throws -> Value {
+        var data: Data?
+        let draft = SpaceList(copying: self) { bytes, _ in data = bytes }
+        let value = try change(draft)
+        if let data {
+            try await saving(data, file)
+            pendingPinHubs = draft.pendingPinHubs
+            kept = draft.kept
+        }
+        return value
+    }
+    #endif
 
     public func reload() {
         let stored = try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: file))
@@ -195,7 +224,6 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     private func write(_ updated: [CustomSpace], pending: Set<String>? = nil) throws {
         let firstAll = !kept.contains { $0.id == CustomSpace.allID } && updated.contains { $0.id == CustomSpace.allID }
         let remaining = firstAll ? unloadedPinHubs() : (pending ?? pendingPinHubs)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let stored = Stored(spaces: updated, pendingPinHubs: remaining.isEmpty ? nil : remaining)
         try save(JSONEncoder().encode(stored), file)
         pendingPinHubs = remaining

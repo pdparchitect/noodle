@@ -372,7 +372,7 @@ import ProductIdentity
                         while !stream.isClosed {
                             try? await Task.sleep(for: Self.activityInterval)
                             guard !stream.isClosed, let next = try? bots.activity(of: query.botID, after: revision, for: user) else { break }
-                            if !next.lines.isEmpty { stream.send(next.frame) }
+                            if next.revision != revision { stream.send(next.frame) }
                             revision = next.revision
                         }
                         stream.close()
@@ -960,6 +960,10 @@ import ProductIdentity
             return .chunk(data: data, total: total)
         case .linkCard(let conversationID, let attachmentID):
             return .linkCard(try await hubBots().card(of: attachmentID, in: conversationID, for: try user(key)))
+        case .linkCardClip(let conversationID, let attachmentID, let revision, let offset):
+            let (data, total) = try await hubBots().cardClip(attachmentID, in: conversationID, revision: revision,
+                                                            offset: offset, for: try user(key))
+            return .chunk(data: data, total: total)
         case .linkPreview(let conversationID, let attachmentID):
             return .picture(try await hubBots().picture(of: attachmentID, in: conversationID, for: try user(key)))
         case .attachmentPreview(let conversationID, let attachmentID, let pixels):

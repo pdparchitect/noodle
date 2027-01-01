@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.25.1] - 2027-01-01
+
+### Changed
+
+- Updated the controller code shared with Play. Browser controls are unchanged.
+
 ## [0.25.0] - 2026-12-31
 
 ### Added

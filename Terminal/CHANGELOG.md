@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-01
+
+### Added
+
+- Activity shows the running harness, its reported model and any temporary login above the log.
+
+### Changed
+
+- Updated the Hub connection code to recognise controller support in Library listings.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

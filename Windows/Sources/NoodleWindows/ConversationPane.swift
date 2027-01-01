@@ -96,8 +96,9 @@ import WinUI
         return true
     }
 
-    /// Opens a Hub computer card in the same viewer from the main or a detached chat.
-    var openComputer: ((ShownAttachment, String) -> Void)?
+    /// Opens a Hub computer or noodlet card in the same viewer from the main or a detached chat.
+    var openLiveCard: ((ShownAttachment, String) -> Void)?
+    var noodletPreview: ((ShownAttachment, String) async -> NoodletCardPreview?)?
     /// What the person chose for a file in a message: forwarding it, saving it, showing it, or using a picture.
     var attachmentAction: ((AttachmentAction, ShownAttachment, String) -> Void)?
     /// Saves a message's table as a CSV file where the person chooses.
@@ -1233,8 +1234,14 @@ import WinUI
             if let page { list.children.append(LinkCard.element(page)) }
             for attachment in message.attachments {
                 var live: (() -> Void)?
-                if !DesktopSource.isLocal(id), LiveComputer.id(in: attachment.url) != nil, let openComputer {
-                    live = { openComputer(attachment, id) }
+                if !DesktopSource.isLocal(id), LiveCard.item(in: attachment.url) != nil, let openLiveCard {
+                    live = { openLiveCard(attachment, id) }
+                }
+                if let live, let noodletPreview, case .noodlet? = LiveCard.item(in: attachment.url),
+                   let button = NoodletHover.button(title: attachment.title ?? "Noodlet", image: attachment.image,
+                                                    load: { await noodletPreview(attachment, id) }, open: live) {
+                    list.children.append(button)
+                    continue
                 }
                 let element = AttachmentView.element(attachment, in: id, file: { [source] in try await source.file(of: attachment, in: id) },
                                                      thumbnail: { [source] in await source.thumbnail(of: attachment, in: id) }, live: live)

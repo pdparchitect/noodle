@@ -1,12 +1,10 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import AVFoundation
 import AppKit
 import AppletCore
-import CoreBluetooth
+import NoodleSettingsUI
 import NoodletRuntime
-import Speech
 
 /// Asks once per noodlet for the permissions its manifest declares, then lets
 /// macOS ask for Applet as a whole.
@@ -14,45 +12,26 @@ import Speech
   static let titles = NoodletManifest.permissionTitles
   private static func key(_ package: NoodletPackage) -> String { "permissions.\(package.key)" }
 
-  /// granted needs both the user's answer for this noodlet and macOS's for Applet.
-  static func status(_ package: NoodletPackage, defaults: UserDefaults) -> [String: String]? {
+  static let checker = AppPermissionChecker(permissions: [
+    .bluetooth, .camera, .microphone, .speechRecognition, .screenRecording, .localNetwork
+  ])
+
+  /// A system grant alone never authorizes a noodlet. macOS checks the local network
+  /// at connection time and does not expose that decision to Applet.
+  static func status(_ package: NoodletPackage, defaults: UserDefaults,
+                     read: @MainActor (AppPermission) -> AppPermissionStatus = { AppPermissionChecker.privacyStatus(of: $0) }) -> [String: String]? {
     guard let wanted = package.manifest.permissions, !wanted.isEmpty else { return nil }
     let agreed = Set(defaults.stringArray(forKey: key(package)) ?? [])
-    return Dictionary(uniqueKeysWithValues: wanted.map { permission in
-      let system: Bool? =
-        switch permission {
-        case "microphone": allowed(AVCaptureDevice.authorizationStatus(for: .audio))
-        case "camera": allowed(AVCaptureDevice.authorizationStatus(for: .video))
-        case "speech-recognition":
-          switch SFSpeechRecognizer.authorizationStatus() {
-          case .authorized: true
-          case .notDetermined: nil
-          default: false
-          }
-        case "bluetooth": bluetooth(CBManager.authorization)
-        // macOS asks about the local network itself when a page first reaches it.
-        case "local-network": true
-        // macOS does not say whether screen recording was refused or never asked.
-        default: CGPreflightScreenCaptureAccess() ? true : nil
-        }
-      if system == false { return (permission, "denied") }
-      return (permission, system == true && agreed.contains(permission) ? "granted" : "not-requested")
+    return Dictionary(uniqueKeysWithValues: wanted.map { name in
+      guard let permission = AppPermission(rawValue: name) else { return (name, "denied") }
+      switch read(permission) {
+      case .denied: return (name, "denied")
+      case .notRequested: return (name, "not-requested")
+      case .allowed, .unknown: return (name, agreed.contains(name) ? "granted" : "not-requested")
+      }
     })
   }
-  static func bluetooth(_ status: CBManagerAuthorization) -> Bool? {
-    switch status {
-    case .allowedAlways: true
-    case .notDetermined: nil
-    default: false
-    }
-  }
-  private static func allowed(_ status: AVAuthorizationStatus) -> Bool? {
-    switch status {
-    case .authorized: true
-    case .notDetermined: nil
-    default: false
-    }
-  }
+
   /// What the user has agreed to, by package key.
   static func grants(defaults: UserDefaults) -> [String: [String]] {
     var grants: [String: [String]] = [:]
@@ -95,28 +74,35 @@ import Speech
       }
       defaults.set(wanted.sorted(), forKey: key)
     }
-    if wanted.contains("microphone"), await !AVCaptureDevice.requestAccess(for: .audio) {
-      return "Microphone access is off for Noodle Applet in System Settings > Privacy & Security."
-    }
-    if wanted.contains("camera"), await !AVCaptureDevice.requestAccess(for: .video) {
-      return "Camera access is off for Noodle Applet in System Settings > Privacy & Security."
-    }
-    // macOS asks about Bluetooth itself when the page first turns to it.
-    if wanted.contains("bluetooth"), bluetooth(CBManager.authorization) == false {
-      return "Bluetooth access is off for Noodle Applet in System Settings > Privacy & Security."
-    }
-    // macOS applies a new screen recording grant only after the app restarts.
-    if wanted.contains("screen-capture"), !CGPreflightScreenCaptureAccess(), !CGRequestScreenCaptureAccess() {
-      return "Allow Noodle Applet in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Noodle Applet."
-    }
-    if wanted.contains("speech-recognition") {
-      let status = await withCheckedContinuation { continuation in
-        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+    return await systemRefusal(for: wanted, checker: checker)
+  }
+
+  /// Only reached after the person has agreed to this particular noodlet.
+  static func systemRefusal(for wanted: Set<String>, checker: AppPermissionChecker) async -> String? {
+    for permission in checker.permissions where wanted.contains(permission.rawValue) {
+      // Bluetooth asks on the first device request. Local Network asks on first use.
+      if permission == .localNetwork { continue }
+      var status = await checker.currentStatus(of: permission)
+      if status == .notRequested {
+        if permission == .bluetooth { continue }
+        await checker.request(permission)
+        status = await checker.currentStatus(of: permission)
       }
-      if status != .authorized {
-        return "Speech recognition is off for Noodle Applet in System Settings > Privacy & Security."
-      }
+      guard status == .allowed else { return refusal(permission) }
     }
     return nil
+  }
+
+  static func refusal(_ permission: AppPermission) -> String {
+    if permission == .screenRecording {
+      return "Allow Noodle Applet in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Noodle Applet."
+    }
+    return "\(permission.name) access is off for Noodle Applet in System Settings > Privacy & Security."
+  }
+
+  /// The dispatcher returns the failure separately from the session diagnostics.
+  /// A refusal of the noodlet itself has no System Settings action.
+  static func settingsURL(for failure: String?) -> URL? {
+    checker.permissions.first { refusal($0) == failure }?.settingsURL
   }
 }
