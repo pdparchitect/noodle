@@ -78,6 +78,7 @@ import XCTest
                     calls.append((request.noodletID, request.store!))
                     response.stored = .text("kept")
                 case .open:
+                    if request.streamed == true { response.features = [AppletResponse.sharedStreamFeature] }
                     opened.append(request.noodletID ?? UUID())
                     response.sessionID = session
                     response.controls = controls

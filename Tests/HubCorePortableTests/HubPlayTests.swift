@@ -107,6 +107,23 @@ import XCTest
         let one = try await open(owner), phone = try await open(guest), laptop = try await open(guest)
         XCTAssertEqual(phone.personalStore, true)
         XCTAssertEqual(phone.replaySafeWrites, true)
+        func secret(_ page: LinkNoodlet, _ user: HubUser, _ action: String) async throws -> NoodletValue {
+            let data = try JSONEncoder().encode(NoodletStoreCall(operation: "secret", action: action, name: "key", value: "value"))
+            let bytes = try await stores.call(.init(grant: page.grant, id: UUID(), offset: 0, total: data.count, data: data), for: user.id)
+            return try JSONDecoder().decode(NoodletValue.self, from: XCTUnwrap(bytes))
+        }
+        let names = try await secret(phone, guest, "names")
+        let empty = try await secret(phone, guest, "get")
+        XCTAssertEqual(names, .names([]))
+        XCTAssertEqual(empty, .null)
+        for action in ["set", "delete"] {
+            do { _ = try await secret(phone, guest, action); XCTFail(action) } catch {}
+        }
+        XCTAssertTrue(runner.saves.isEmpty)
+        for action in ["get", "set", "delete", "names"] {
+            _ = try await secret(one, owner, action)
+            XCTAssertEqual(runner.saves.last?.store?.action, action)
+        }
         let owned = try await ask(one, owner)
         let first = try await ask(phone, guest)
         XCTAssertEqual(runner.saves.last?.storeContext?.limit, 12345)

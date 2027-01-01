@@ -941,6 +941,7 @@ import NoodletWeb
 
     @discardableResult func status(_ session: NoodletSession) -> AppletResponse {
         var response = (try? packageInfo(session.package)) ?? AppletResponse()
+        if session.streamed { response.features = [AppletResponse.sharedStreamFeature] }
         response.sessionID = session.id
         response.state = session.state
         response.failure = session.failure

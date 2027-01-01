@@ -30,7 +30,7 @@ public struct AppletDataStore: NoodletStore {
   @MainActor func answer(_ call: NoodletStoreCall, context: AppletStoreContext? = nil,
                          now: Date = Date(), usage: () throws -> Int = { 0 }) throws -> (value: NoodletValue, repeated: Bool) {
     if call.operation == "secret" {
-      guard allowsSecrets else { throw AppletError("Secrets are unavailable in a shared stream.") }
+      guard allowsSecrets else { return (try call.withoutSecrets(), false) }
       return (try secrets.perform(call.action ?? "", name: call.name, value: call.value, account: account), false)
     }
     let root: URL

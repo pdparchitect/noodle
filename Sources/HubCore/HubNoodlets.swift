@@ -215,6 +215,9 @@ struct HubSharedNoodlet {
         start.mode = "background"
         start.streamed = true
         let started = try await applets.companion(start)
+        guard keeps(noodletOf: bot, for: user) || started.features?.contains(AppletResponse.sharedStreamFeature) == true else {
+            throw LinkError("Update Applet on this Hub to open a shared stream.")
+        }
         guard let session = started.sessionID else { throw LinkError("Noodle Applet did not start the noodlet.") }
         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
     }
@@ -341,8 +344,8 @@ struct HubSharedNoodlet {
         var call = try JSONDecoder().decode(NoodletStoreCall.self, from: sofar.data)
         let bot = grant.bot.flatMap(UUID.init(uuidString:))
         let owner = bot.flatMap(access.owner(ofBot:)) ?? (access.isPersonal ? user : nil)
-        guard NoodletStoreCall.operations.contains(call.operation),
-              call.operation != "secret" || owner == user else { throw LinkError("This operation is unavailable.") }
+        guard NoodletStoreCall.operations.contains(call.operation) else { throw LinkError("This operation is unavailable.") }
+        if call.operation == "secret", owner != user { return try JSONEncoder().encode(call.withoutSecrets()) }
         guard !call.isPersonal || grant.personal else { throw LinkError("Update Applet for personal storage.") }
         if let age = call.writeAge, call.writeID == nil || !age.isFinite || age < 0 { throw LinkError("Invalid edit age.") }
         if call.writeID != nil, !call.isWrite || !grant.replay { throw LinkError("This edit cannot be replayed.") }
@@ -358,6 +361,9 @@ struct HubSharedNoodlet {
         request.store = call
         let reply = try await applets.companion(request)
         _ = try granted(piece.grant, to: user)
+        if call.operation == "secret", let bot, access.owner(ofBot: bot) != user {
+            return try JSONEncoder().encode(call.withoutSecrets())
+        }
         return try JSONEncoder().encode(reply.stored ?? .null)
     }
 

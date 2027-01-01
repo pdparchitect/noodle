@@ -405,14 +405,27 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         view.owner = bot
         view.streamed = true
         view.mode = "background"
+        let local = await open(service, package.url)
+        let inUse = await service.perform(view, caller: hub)
+        XCTAssertNotNil(inUse.error)
+        XCTAssertNil(inUse.features)
+        _ = await service.perform(AppletRequest(.close, sessionID: local.sessionID), caller: hub)
         let opened = await service.perform(view, caller: hub)
         XCTAssertNil(opened.error)
+        XCTAssertEqual(opened.features, [AppletResponse.sharedStreamFeature])
         let bridge = try XCTUnwrap(engine.pages.last?.setup.bridge)
         XCTAssertFalse(bridge.features.contains("personal"))
         let answer = await bridge.handle(operation: "personalRead", body: ["path": "book"])
         XCTAssertNotNil(answer.1)
         let secrets = await bridge.handle(operation: "secret", body: ["action": "names"])
-        XCTAssertNotNil(secrets.1)
+        XCTAssertNil(secrets.1)
+        XCTAssertEqual(secrets.0 as? [String], [])
+        let empty = await bridge.handle(operation: "secret", body: ["action": "get", "name": "key"])
+        XCTAssertTrue(empty.0 is NSNull)
+        for action in ["set", "delete"] {
+            let denied = await bridge.handle(operation: "secret", body: ["action": action, "name": "key", "value": "value"])
+            XCTAssertNotNil(denied.1)
+        }
     }
 
     func testPersonalEntryAndByteLimitsAllowReplacement() throws {

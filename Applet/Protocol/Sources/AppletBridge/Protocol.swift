@@ -350,6 +350,7 @@ public struct AppletResponse: Codable, Sendable {
     /// What a `store` call answered.
     public var stored: NoodletValue?
     public var repeatedWrite: Bool?
+    public static let sharedStreamFeature = "sharedStream"
     public static let personalFeature = "personalStore"
     public static let replayFeature = "replaySafeWrites"
     /// Where a session's page and its window are while on screen, in screen coordinates.

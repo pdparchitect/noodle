@@ -4,6 +4,7 @@
 
 ### Added
 
+- Secrets stay with the owner.
 - Shared noodlets can save settings and progress separately for each person. Sharing again within 30 days restores their saves.
 
 ## [0.83.0] - 2027-01-01

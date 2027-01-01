@@ -48,6 +48,14 @@ public struct NoodletStoreCall: Codable, Sendable, Equatable {
     public static let operations = personalOperations.union(["read", "write", "list", "secret"])
     public var isPersonal: Bool { Self.personalOperations.contains(operation) }
     public var isWrite: Bool { operation == "write" || operation == "personalWrite" }
+    public func withoutSecrets() throws -> NoodletValue {
+        switch action {
+        case "get": return .null
+        case "names": return .names([])
+        default: throw AppletError("Only the owner can change secrets.")
+        }
+    }
+
     /// The largest data file a page may keep: 16 MiB, as large as a fetch.
     public static let fileLimit = 16 * 1_048_576
 
