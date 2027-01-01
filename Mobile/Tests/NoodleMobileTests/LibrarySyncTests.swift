@@ -7,6 +7,26 @@ import HubLink
 import Testing
 
 @MainActor struct LibrarySyncTests {
+    /// One event, buffered even if it happens before the wait. Only a missing event costs the full deadline.
+    @MainActor private final class Event {
+        private let channel = AsyncStream.makeStream(of: Void.self)
+
+        func signal() {
+            channel.continuation.yield(())
+        }
+
+        func wait(at location: SourceLocation = #_sourceLocation) async throws {
+            let deadline = Task {
+                try await Task.sleep(for: .seconds(20))
+                channel.continuation.finish()
+            }
+            defer { deadline.cancel() }
+            var events = channel.stream.makeAsyncIterator()
+            let received: Void? = await events.next()
+            try #require(received != nil, "Timed out waiting for the preview queue", sourceLocation: location)
+        }
+    }
+
     @Test func newestKnownConversationsFirstAndStableOnTies() {
         let a = UUID(), b = UUID(), c = UUID()
         let order = LibrarySync.recent([a, b, c]) { $0 == c ? .distantFuture : .distantPast }
@@ -38,49 +58,59 @@ import Testing
         #expect(!allowed(thermal: .serious) && !allowed(thermal: .critical))
     }
 
-    @Test func twoBackgroundSlotsOneVisibleSlotAndOneRequestPerRevision() async {
-        let queue = PreviewLoads()
+    @Test func twoBackgroundSlotsOneVisibleSlotAndOneRequestPerRevision() async throws {
+        let queue = PreviewLoads(quiet: .seconds(30))
+        let running = Event(), stopped = Event()
         var started = [String](), cancelled = 0, visible = 0
         for name in ["recent", "next", "old"] {
-            queue.prepare(name) {
+            queue.prepare(name) { [weak queue] in
                 started.append(name)
-                queue.requestStarting(.stop(botID: UUID())) // Its own request must not preempt it.
-                do { try await Task.sleep(for: .seconds(1)) } catch { cancelled += 1 }
+                queue?.requestStarting(.stop(botID: UUID())) // Its own request must not preempt it.
+                if started.count == 2 { running.signal() }
+                // Hold this slot until the foreground request actually cancels it.
+                do { try await Task.sleep(for: .seconds(30)) } catch {
+                    cancelled += 1
+                    if cancelled == 2 { stopped.signal() }
+                }
                 return nil
             }
         }
+        try await running.wait()
         let load: PreviewLoads.Fetch = {
             visible += 1
-            try? await Task.sleep(for: .milliseconds(50))
             return URL(fileURLWithPath: "/picture")
         }
-        async let left = queue.visible("front", fetch: load)
-        async let right = queue.visible("front", fetch: load)
-        let files = await [left, right]
+        // Register both waiters on the main actor before letting the shared fetch run.
+        let left = Task.immediate { await queue.visible("front", fetch: load) }
+        let right = Task.immediate { await queue.visible("front", fetch: load) }
+        let files = await [left.value, right.value]
+        #expect(cancelled == 0)
         queue.requestStarting(.stop(botID: UUID()))
-        try? await Task.sleep(for: .milliseconds(20))
+        try await stopped.wait()
         #expect(Set(started) == ["recent", "next"])
         #expect(visible == 1 && files[0] != nil && files[0] == files[1])
         #expect(cancelled == 2)
     }
 
-    @Test func checkInsAndReadMarksAllowAllThirtyPictures() async {
+    @Test func checkInsAndReadMarksAllowAllThirtyPictures() async throws {
         let queue = PreviewLoads()
+        let done = Event()
         var completed = Set<Int>()
         for i in 0..<30 {
             queue.prepare(String(i)) {
+                // Simulate bookkeeping outside the speculative request, even on a fast executor.
+                PreviewLoads.$isPreparing.withValue(false) {
+                    queue.requestStarting(.status)
+                    queue.requestStarting(.markRead(.init(conversationID: UUID(), messageID: UUID())))
+                }
                 await Task.yield()
                 if !Task.isCancelled { completed.insert(i) }
+                if completed.count == 30 { done.signal() }
                 return nil
             }
         }
-        let deadline = ContinuousClock.now + .seconds(2)
-        while completed.count < 30 && ContinuousClock.now < deadline {
-            queue.requestStarting(.status)
-            queue.requestStarting(.markRead(.init(conversationID: UUID(), messageID: UUID())))
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(completed.count == 30)
+        try await done.wait()
+        #expect(completed == Set(0..<30))
     }
 
     @Test func quietPeriodRestartsAndWaitsForWiFi() async {
