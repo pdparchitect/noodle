@@ -9,6 +9,16 @@ import Testing
 /// A tool that comes with a whole manual no longer pushes the call and the decision off the phone's approval sheet:
 /// the manual folds, and the sheet opens at full height only when the call itself has more to read than half shows.
 @MainActor struct ApprovalSheetTests {
+    @Test func permissionNotificationOpensTheChatWithoutOfferingAQuickApproval() {
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Ada", provider: ""), createdAt: Date())
+        let question = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "Clouds wants the camera.", macOnly: false)
+        let content = HeldCallNotification.permission(question, bot: bot, topic: "home")
+        #expect(content.body.contains("Clouds"))
+        #expect(content.categoryIdentifier != HeldCallNotification.category)
+        #expect(PushTopic.route(userInfo: content.userInfo)?.conversation == bot.conversationID)
+        #expect(content.userInfo[HeldCallNotification.approvalKey] as? String == question.id.uuidString)
+    }
+
     private func approval(description: String = "", input: [String: String], reason: String) throws -> LinkApproval {
         let data = try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])
         return LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Linear", tool: "save_comment", toolDescription: description,

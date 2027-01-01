@@ -32,6 +32,18 @@ import NoodletWeb
         permissionQuestion?.focus = focus
     }
 
+    /// Publish only the text shown to the person. System alerts have no remote action.
+    public static func showPermission(_ text: String, answer: (@MainActor (Bool) -> Bool)?) {
+        guard let question = permissionQuestion else { return }
+        question.visible = .init(id: UUID(), agentID: question.agent, title: question.title, text: text, macOnly: answer == nil)
+        question.decide = answer
+    }
+
+    public static func hidePermission() {
+        permissionQuestion?.visible = nil
+        permissionQuestion?.decide = nil
+    }
+
     var permissionSleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     private var answers: [String: [AppletIdleNotice]] = [:]
     /// Whether an owner that is no bot may use the noodlet with that link, as a noodlet's own app does.
@@ -107,6 +119,35 @@ import NoodletWeb
         do {
             var request = input
             try request.validate()
+            if request.operation == .permissionQuestions {
+                guard identity == callers.noodle || identity == callers.hub else {
+                    throw AppletError("Only the host can answer permission questions.")
+                }
+                let pending = sessions.values.filter { session in
+                    guard let question = session.question, question.caller == identity,
+                          UUID(uuidString: session.owner) == question.agent else { return false }
+                    return request.agentID == nil || request.agentID == question.agent
+                }
+                if let reply = request.permissionAnswer {
+                    let expired = AppletError("This permission question is no longer open.")
+                    guard let session = pending.first(where: { $0.question?.visible?.id == reply.id }),
+                          let question = session.question, question.decide != nil else { throw expired }
+                    if reply.allow {
+                        let before = await session.revision.value
+                        let current = await revision(session.package)
+                        guard session.question === question, question.visible?.id == reply.id else { throw expired }
+                        guard before != "unreadable", before == current,
+                              (try? NoodletPackage(url: session.package.url).manifest) == session.package.manifest else {
+                            session.stop()
+                            throw AppletError("The noodlet changed. Ask the bot to open it again.")
+                        }
+                    }
+                    guard question.answer(reply) else { throw expired }
+                }
+                var response = AppletResponse()
+                response.permissionQuestions = pending.compactMap { $0.question?.visible }.sorted { $0.id.uuidString < $1.id.uuidString }
+                return response
+            }
             if request.operation == .idle {
                 var response = AppletResponse()
                 let results = answers.removeValue(forKey: identity) ?? []
@@ -725,7 +766,7 @@ import NoodletWeb
 
         // Only the reply has a deadline. The session owns the single question and the lock until
         // the person answers or the session stops. A task group would wait for the dialog on exit.
-        let question = PermissionQuestion(agent: agent, caller: caller)
+        let question = PermissionQuestion(agent: agent, caller: caller, title: package.manifest.title)
         session.question = question
         return await withCheckedContinuation { reply in
             question.reply = reply
@@ -735,6 +776,9 @@ import NoodletWeb
                 question.respond(self.pending(session, for: request, caller: caller))
             }
             question.ask = Task { [weak self, weak session, weak question, authorize] in
+                guard !Task.isCancelled else { return }
+                // Bind the sheet to the revision as opened, before it becomes actionable.
+                _ = await session?.revision.value
                 guard !Task.isCancelled else { return }
                 let refusal = await Self.$permissionQuestion.withValue(question) { await authorize(package) }
                 guard let self, let session, let question, session.question === question, !Task.isCancelled else { return }

@@ -199,7 +199,8 @@ extension AppBadge {
     // Both on the main actor: iOS requires their answers there, and aborts the app otherwise.
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        notification.request.content.categoryIdentifier == HeldCallNotification.category ? [.banner, .list, .sound] : []
+        [HeldCallNotification.category, HeldCallNotification.permissionCategory].contains(notification.request.content.categoryIdentifier)
+            ? [.banner, .list, .sound] : []
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

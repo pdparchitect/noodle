@@ -529,7 +529,11 @@ import ProductIdentity
             let changed = offers.symmetricDifference(before[user] ?? offers)
             if computers != nil, changed.contains(.computers) { push(.computersChanged, to: user) }
             if browsers != nil, changed.contains(.browsers) { push(.browsersChanged, to: user) }
-            if noodlets != nil, changed.contains(.noodlets) { push(.noodletsChanged, to: user) }
+            if noodlets != nil, changed.contains(.noodlets) {
+                push(.noodletsChanged, to: user)
+                push(.botsChanged, to: user)
+                pushApprovals(of: user)
+            }
         }
     }
 
@@ -901,6 +905,9 @@ import ProductIdentity
             return .done
         case .stop(let botID):
             try hubBots().stop(botID, for: try user(key))
+            return .done
+        case .decideNoodletPermission(let bot, let question, let allow):
+            try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
             return .done
         case .decideApproval(let decision):
             try await hubBots().decideApproval(decision, for: try user(key))

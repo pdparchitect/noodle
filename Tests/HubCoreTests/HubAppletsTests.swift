@@ -19,6 +19,8 @@ import XCTest
     final class FakeApplet: @unchecked Sendable {
         private let lock = NSLock()
         let session = UUID()
+        var questions: [AppletPermissionQuestion] = []
+        var decisions: [Bool] = []
         var controls: Gamepad?
         /// Each noodlet's manifest category.
         var categories: [UUID: String] = [:]
@@ -47,6 +49,15 @@ import XCTest
                 if request.forPerson == true, let id = request.noodletID { openedByPeople.append(id) }
                 var response = AppletResponse()
                 switch request.operation {
+                case .permissionQuestions:
+                    if let answer = request.permissionAnswer {
+                        guard let i = questions.firstIndex(where: { $0.agentID == request.agentID && $0.id == answer.id }) else {
+                            return AppletResponse(error: "Expired")
+                        }
+                        questions.remove(at: i)
+                        decisions.append(answer.allow)
+                    }
+                    response.permissionQuestions = questions
                 case .archive:
                     response.artifactID = session
                     response.revision = "r1"
@@ -135,6 +146,39 @@ import XCTest
         item.manifest = NoodletManifest(title: title)
         item.bot = bot?.uuidString.lowercased()
         return item
+    }
+
+    func testOnlyTheOwnerCanSeeAndDecideALiveAppletPermission() async throws {
+        let f = try await fixture()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let grace = try f.hub.access.addUser(named: "Grace")
+        _ = try f.hub.bots.share(bot.id, with: [grace.id], for: f.ada)
+        let guest = HubPairing(directory: f.root.appendingPathComponent("Guest"), deviceName: "Guest")
+        await guest.join(try f.link.invite(grace).url().absoluteString)
+        let id = UUID()
+        f.applet.questions = [.init(id: id, agentID: bot.id, title: "Clouds", text: "Camera", macOnly: false)]
+        await f.hub.applets.refreshPermissionQuestions()
+        guard case .bots(let owned) = try await f.device.request(.bots), case .bots(let shared) = try await guest.request(.bots) else {
+            return XCTFail("Missing bots")
+        }
+        XCTAssertEqual(owned.first?.permissionQuestions?.first?.id, id)
+        XCTAssertNil(shared.first?.permissionQuestions)
+        XCTAssertTrue(f.hub.bots.pendingApprovalIDs(of: f.ada.id).contains(id))
+        XCTAssertFalse(f.hub.bots.pendingApprovalIDs(of: grace.id).contains(id))
+        let reply = LinkRequest.decideNoodletPermission(botID: bot.id, questionID: id, allow: true)
+        let attack = try? await guest.request(reply)
+        XCTAssertNil(attack)
+        f.hub.access.setOffers(.noodlets, false)
+        let disabled = try? await f.device.request(reply)
+        XCTAssertNil(disabled)
+        XCTAssertFalse(f.hub.bots.pendingApprovalIDs(of: f.ada.id).contains(id))
+        f.hub.access.setOffers(.noodlets, true)
+        let answer = try await f.device.request(reply)
+        XCTAssertEqual(answer, .done)
+        XCTAssertFalse(f.hub.bots.pendingApprovalIDs(of: f.ada.id).contains(id))
+        let replay = try? await f.device.request(reply)
+        XCTAssertNil(replay)
+        XCTAssertEqual(f.applet.decisions, [true])
     }
 
     /// Someone's own noodlets are listed and opened with no card: those their bots made, never another person's, nor what

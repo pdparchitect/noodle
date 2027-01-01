@@ -74,6 +74,12 @@ import NoodletRuntime
         parent.orderFront(nil)
         window.makeKeyAndOrderFront(nil)
       }
+      AppletDispatcher.showPermission(alert.messageText) { [weak window = alert.window] allow in
+        guard let window, let parent = window.sheetParent, parent.attachedSheet === window else { return false }
+        parent.endSheet(window, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        return true
+      }
+      defer { AppletDispatcher.hidePermission() }
       NSApp.activate(ignoringOtherApps: true)
       guard await PlayAlert.ask(alert, permission: true, cancellable: AppletDispatcher.askingForBot),
             !Task.isCancelled else {
@@ -93,6 +99,8 @@ import NoodletRuntime
       var status = await checker.currentStatus(of: permission)
       if status == .notRequested, !Task.isCancelled {
         if permission == .bluetooth { continue }
+        AppletDispatcher.showPermission("Noodle Applet needs access to " + permission.name + ".", answer: nil)
+        defer { AppletDispatcher.hidePermission() }
         await checker.request(permission)
         status = await checker.currentStatus(of: permission)
       }

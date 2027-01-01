@@ -10,6 +10,26 @@ import XCTest
 /// since key order and number formatting differ between Foundations. Run with HUBLINK_RECORD_WIRE=1 to
 /// record the fixture again after a deliberate change.
 final class LinkWireGoldenTests: XCTestCase {
+    func testNoodletDecisionAndNotificationLifetime() throws {
+        var bot = LinkWireSamples.minimalBot
+        let id = UUID()
+        let ask = LinkNoodletPermission(id: id, title: "Clouds", text: "Clouds wants the camera.", macOnly: false)
+        bot.permissionQuestions = [ask]
+        let sent = LinkProtocol.encode(LinkResponse.bot(bot))
+        XCTAssertEqual(try LinkProtocol.decodeResponse(sent), .bot(bot))
+        XCTAssertTrue(bot.permissionQuestions == [ask])
+        let posted = LinkApproval.changes(listed: [], known: [], questions: [ask])
+        XCTAssertEqual(posted.pending, [id])
+        let same = LinkApproval.changes(listed: [], known: posted.pending, questions: [ask])
+        XCTAssertTrue(same.gone.isEmpty)
+        let removed = LinkApproval.changes(listed: [], known: same.pending, questions: [])
+        XCTAssertEqual(removed.gone, [id])
+        let os = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "Camera", macOnly: true)
+        XCTAssertTrue(LinkApproval.changes(listed: [], known: [], questions: [os]).pending.isEmpty)
+        let old = LinkProtocol.encode(LinkResponse.bot(LinkWireSamples.minimalBot))
+        guard case .bot(let older) = try LinkProtocol.decodeResponse(old) else { return XCTFail() }
+        XCTAssertNil(older.permissionQuestions)
+    }
     private static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("Fixtures/wire-golden.json")
 

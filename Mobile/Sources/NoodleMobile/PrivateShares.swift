@@ -153,3 +153,28 @@ struct PrivateShareCard: View {
         }
     }
 }
+
+/// The sheet belongs to Applet. Other devices, Stop and Close all remove the same question.
+struct NoodletPermissionCard: View {
+    let chats: HubChats
+    let botID: UUID
+    let question: LinkNoodletPermission
+    @State private var deciding = false
+    @State private var problem: String?
+
+    var body: some View {
+        NoodletPermissionMessage(question: question, deciding: deciding, problem: problem) { allow in
+            guard !deciding else { return }
+            deciding = true
+            Task {
+                do {
+                    _ = try await chats.pairing.request(.decideNoodletPermission(botID: botID, questionID: question.id, allow: allow))
+                } catch {
+                    problem = error.localizedDescription
+                    deciding = false
+                }
+                try? await chats.reload()
+            }
+        }
+    }
+}

@@ -93,7 +93,7 @@ public enum AppletGuidance {
         case .restart: "Stop the old session and reload the package at the same location; returns a new sessionID."
         case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next moments, filmed after this returns: 2.5 seconds of it in slow motion, lasting 5. You choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. With --script FILE the video is what the noodlet does while it runs that script, as record films it, for at most 5 seconds shown as 10; prefer it for anything that has to move at the right time, as commands sent one by one land late. If the script fails there is no video, and logs says why. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
         // Never a bot's command: Noodle and Noodle Hub show noodlets to people and read captures with these.
-        case .show, .artifact, .surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle: ""
+        case .show, .artifact, .surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle, .permissionQuestions: ""
         }
     }
     /// The same package and delivery protocol when an app runs its own offline library.
