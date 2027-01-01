@@ -10,6 +10,10 @@ All notable changes to Noodle are documented here, following
 
 - Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
 
+### Fixed
+
+- Bots can keep working while a noodlet waits for permission. They hear the answer later, and Stop withdraws the question.
+
 ## [0.121.0] - 2027-01-01
 
 ### Added

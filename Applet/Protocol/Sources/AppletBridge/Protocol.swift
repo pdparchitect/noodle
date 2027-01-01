@@ -140,6 +140,8 @@ public struct AppletRequest: Codable, Sendable {
     public var playDisplay: UInt32?
     /// A close for this one Play launch, even if it has not returned a session yet.
     public var cancelPlay: UUID?
+    /// A person stopped this bot. Withdraw only its outstanding permission questions on this host.
+    public var cancelPermissionsFor: UUID?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
     /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
@@ -197,6 +199,10 @@ public struct AppletRequest: Codable, Sendable {
         if previewRevision != nil, includePreview != true { throw AppletError("A video needs a preview request.") }
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
+        }
+        if cancelPermissionsFor != nil, operation != .close || owner != nil || sessionID != nil || path != nil
+            || noodletID != nil || agentID != nil || cancelPlay != nil {
+            throw AppletError("Only the host can withdraw a stopped bot’s permission questions.")
         }
         if cancelPlay != nil, operation != .close || sessionID != nil || owner != nil {
             throw AppletError("Cancel only the requested Play launch.")
@@ -312,7 +318,7 @@ public struct AppletResponse: Codable, Sendable {
     /// Where a session's page and its window are while on screen, in screen coordinates.
     public var screenFrame: CGRect?
     public var windowFrame: CGRect?
-    /// On `idle`, sessions the caller's bots opened and then left running unused.
+    /// On `idle`, late permission results and reminders about sessions the caller's bots left unused.
     public var idle: [AppletIdleNotice]?
     public init(error: String? = nil, errorCode: String? = nil) {
         self.error = error
@@ -326,7 +332,7 @@ public struct AppletResponse: Codable, Sendable {
     public var preview: Data? { mediaType == "image/png" ? data : nil }
 }
 
-/// A session a bot opened and then left running unused, with the note the bot is given.
+/// A one-time notice for a bot about a session it opened.
 public struct AppletIdleNotice: Codable, Equatable, Sendable {
     public var sessionID: UUID
     public var agentID: UUID

@@ -299,6 +299,8 @@ public final class AgentRuntimeCoordinator {
     public let subscriptionUsage: SubscriptionUsageStore
     /// What the usage ledger holds for a session, so resumed totals are not counted twice.
     @ObservationIgnored public var recordedUsage: (@MainActor (String) -> [String: UsageTotal])?
+    /// Lets a host withdraw outstanding questions when the person stops a bot.
+    @ObservationIgnored public var onStopTurn: (@MainActor (UUID) -> Void)?
     /// Called once when a bot's harness needs the person to sign in again.
     @ObservationIgnored public var onSignInRequired: (@MainActor (UUID) -> Void)?
     /// Called once each time a bot pauses until Kick for a reported failure other than sign-in.
@@ -1495,6 +1497,7 @@ public final class AgentRuntimeCoordinator {
     @discardableResult
     public func stopTurn(agent: AgentRecord, repository: WorkspaceRepository) -> Bool {
         guard canStopTurn(agent.id), let process = processes[agent.id] else { return false }
+        onStopTurn?(agent.id)
         messageDelivery.cancel(for: agent.id)
         // Until a message arrives, which still wakes it.
         quietStarts.insert(agent.id)

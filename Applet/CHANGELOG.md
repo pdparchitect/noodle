@@ -10,6 +10,10 @@
 
 - Reopening large noodlets is faster. The Hub remembers unchanged files’ checksums, even after a restart.
 
+### Fixed
+
+- If you need time to answer a permission request, the bot can continue other work. Open the noodlet in Library to bring the same question forward. Allow then opens the noodlet in front of you. Closing the session withdraws the request.
+
 ## [0.42.0] - 2027-01-01
 
 ### Added
