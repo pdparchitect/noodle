@@ -3,8 +3,9 @@ name: Build Noodle Server Computer's runtime
 # pinned releases, and the firmware Windows starts on, on Arm edk2's ArmVirtQemu with our framebuffer patch beside Cloud
 # Hypervisor (Server/Computer/Runtime, Server/Computer/Firmware), and on Arm reims-vgpu's QEMU for macOS, with the source
 # of all it carries. It takes hours, so it is built once for what it is built from and published to GHCR, where the
-# Server release fetches it (scripts/prebuilt.py): on main whenever what builds it changes, or when run by hand after
-# a revision bump in build-runtime.sh. A pull request that changes it builds it without publishing.
+# Server release fetches it (scripts/prebuilt.py): on main whenever what builds it changes, or by choosing publish after
+# a revision bump in build-runtime.sh. A pull request builds it without publishing. Manual preflight and boot-release
+# skip the runtime build. The latter uses the published Linux archives for Server/VERSION on the selected ref.
 on:
   push:
     branches: [main]
@@ -20,10 +21,18 @@ on:
       - 'scripts/bundle-libraries.sh'
       - '.github/workflows/server-computer-runtime.yml'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Check this runner, boot the released Server/VERSION, or publish the runtime"
+        type: choice
+        required: true
+        default: preflight
+        options: [preflight, boot-release, publish]
 permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'publish'
     strategy:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
@@ -174,7 +183,11 @@ jobs:
           retention-days: 2
 
   ubuntu-kvm:
-    if: github.event_name == 'pull_request'
+    # The two manual checks skip the build and packaging jobs. A PR needs its own successful trial.
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'pull_request' && needs.trial.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.mode == 'preflight' || inputs.mode == 'boot-release')))
     needs: trial
     runs-on: ubuntu-24.04
     timeout-minutes: 65
@@ -185,6 +198,10 @@ jobs:
           if [[ -c /dev/kvm ]]; then
             echo 'available=true' >> "$GITHUB_OUTPUT"
           else
+            if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+              echo '::error::This runner has no /dev/kvm.'
+              exit 1
+            fi
             echo '::notice::No /dev/kvm. Ubuntu guest check skipped.'
             echo 'Ubuntu guest **not tested**. This runner has no /dev/kvm.' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -193,32 +210,53 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
-      - uses: actions/download-artifact@v7
-        if: steps.host.outputs.available == 'true'
-        with:
-          name: server-pr-x86_64
-          path: ${{ runner.temp }}/server-pr
-      - name: Run the packaged Computer service and boot Ubuntu twice
+      - name: Prepare KVM on the hosted runner
         if: steps.host.outputs.available == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends acl curl libcurl4t64 libxml2 e2fsprogs xorriso gpgv ubuntu-keyring
-          # A one-time ACL may disappear between installing the base and starting the guest.
-          # Keep KVM group access across device events and give only this test the group.
-          getent group kvm >/dev/null || sudo groupadd --system kvm
+          # Keep access across device events on this disposable runner. Only the runner
+          # account needs the device. Run the service directly with its existing identity.
           sudo mkdir -p /run/udev/rules.d
-          echo 'SUBSYSTEM=="misc", KERNEL=="kvm", GROUP:="kvm", MODE:="0660"' |
+          printf 'SUBSYSTEM=="misc", KERNEL=="kvm", OWNER:="%s", MODE:="0600"\n' "$(id -u)" |
             sudo tee /run/udev/rules.d/99-noodle-kvm.rules >/dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm
           sudo udevadm settle --timeout=30
-          sudo -H -u "$(id -un)" -g kvm -- bash scripts/test-server-ubuntu.sh "$RUNNER_TEMP/server-pr"
+      - name: Check KVM access across another device event
+        if: steps.host.outputs.available == 'true'
+        run: |
+          bash scripts/test-server-ubuntu.sh --preflight
+          sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm
+          sudo udevadm settle --timeout=30
+          bash scripts/test-server-ubuntu.sh --preflight
+          echo 'KVM opened before and after a device event. This check alone does not boot Ubuntu.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v7
+        if: steps.host.outputs.available == 'true' && github.event_name == 'pull_request'
+        with:
+          name: server-pr-x86_64
+          path: ${{ runner.temp }}/server-pr
+      - name: Download the versioned Linux release and checksums
+        if: steps.host.outputs.available == 'true' && inputs.mode == 'boot-release'
+        run: |
+          version=$(tr -d '[:space:]' < Server/VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir "$RUNNER_TEMP/server-pr"
+          cd "$RUNNER_TEMP/server-pr"
+          for file in Noodle-Server{,-Computer}-linux-x86_64.tar.gz{,.sha256}; do
+            curl --proto '=https' --proto-redir '=https' -fsSL -o "$file" \
+              "https://github.com/pdparchitect/noodle/releases/download/server-v$version/$file"
+          done
+      - name: Run the packaged Computer service and boot Ubuntu twice
+        if: steps.host.outputs.available == 'true' && (github.event_name == 'pull_request' || inputs.mode == 'boot-release')
+        run: |
+          bash scripts/test-server-ubuntu.sh "$RUNNER_TEMP/server-pr"
           echo 'Ubuntu 24.04 on x86_64 KVM passed initial boot, DNS, HTTPS, blocked host loopback, and restart.' >> "$GITHUB_STEP_SUMMARY"
 
   # As an image of one layer from scratch, tagged with what it is built from.
   publish:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || inputs.mode == 'publish'
     strategy:
       matrix:
         arch: [arm64, x86_64]
