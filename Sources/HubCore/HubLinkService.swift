@@ -259,6 +259,7 @@ import ProductIdentity
         widgetUpdates.removeAll()
         widgetDue.removeAll()
         streams.values.forEach { $0.close() }
+        noodlets?.closeViewers(all: true)
         views.forEach { $0.stream.close() }
         views.removeAll()
         streams.removeAll()
@@ -491,8 +492,8 @@ import ProductIdentity
             let noodlets = try hubNoodlets(for: user)
             guard access.streamsNoodlets(for: user) else { throw LinkError(Self.noNoodlets) }
             let ownsPage = noodlets.keeps(noodletOf: bot, for: user)
-            let permitted: @MainActor () -> Bool = { [weak self] in
-                guard let self, let current = self.access.users.first(where: { $0.id == user.id }),
+            let permitted: @MainActor () -> Bool = { [weak self, weak noodlets] in
+                guard let self, let noodlets, let current = self.access.users.first(where: { $0.id == user.id }),
                       !current.isSuspended, self.access.streamsNoodlets(for: current),
                       ownsPage == noodlets.keeps(noodletOf: bot, for: current) else { return false }
                 if case .card(let conversation, _) = source {

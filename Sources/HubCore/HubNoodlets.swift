@@ -57,6 +57,12 @@ struct HubSharedNoodlet {
     private let index: URL
     private var stores: [Store]?
     private var maintenance: Task<Void, Never>?
+    private var following: Task<Void, Never>?
+    private struct Viewer {
+        let store: UUID
+        let permitted: @MainActor () -> Bool
+    }
+    private var viewers: [UUID: Viewer] = [:]
     private var purging = Set<UUID>()
 
     init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) throws -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
@@ -76,7 +82,68 @@ struct HubSharedNoodlet {
         }
     }
 
-    deinit { maintenance?.cancel() }
+    deinit {
+        maintenance?.cancel()
+        following?.cancel()
+    }
+
+    /// One outstanding call per Hub. The companion wakes it when a local page commits a save.
+    private func follow(_ initial: UUID?) {
+        guard let initial, following == nil else { return }
+        following = Task { [weak self, applets] in
+            var token = initial
+            defer { self?.following = nil }
+            while !Task.isCancelled {
+                guard let snapshot = self?.watching() else { return }
+                var request = AppletRequest(.idle)
+                request.changesAfter = token
+                do {
+                    let reply = try await applets.companion(request)
+                    guard !Task.isCancelled, let cursor = reply.changeCursor else { return }
+                    token = cursor
+                    if let current = reply.activeViewers {
+                        for id in snapshot.subtracting(current) { self?.viewers[id] = nil }
+                    }
+                    self?.receive(reply.changes)
+                } catch {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                }
+            }
+        }
+    }
+
+    private func watching() -> Set<UUID>? {
+        guard !viewers.isEmpty || grants.values.contains(where: { now().timeIntervalSince($0.used) < Self.lifetime }) else { return nil }
+        return Set(viewers.keys)
+    }
+
+    func receive(_ changes: [AppletDataChange]?) {
+        guard let changes else {
+            var refreshed = Set<UUID>()
+            for grant in grants.values where refreshed.insert(grant.noodlet).inserted {
+                announce(grant.noodlet, bot: grant.bot, path: "", personalTo: nil)
+            }
+            return
+        }
+        for change in changes {
+            guard let grant = grants.values.first(where: { $0.noodlet == change.noodlet }) else { continue }
+            var person: UUID?
+            if change.personal {
+                if let slot = change.storeID {
+                    person = stores?.first { $0.noodlet == change.noodlet && $0.id == slot && $0.expires == nil }?.user
+                } else if access.isPersonal { person = access.users.first?.id }
+                guard person != nil else { continue }
+            }
+            announce(change.noodlet, bot: grant.bot, path: change.path, personalTo: person)
+        }
+    }
+
+    func closeViewers(all: Bool = false) {
+        for (id, viewer) in viewers where all || !viewer.permitted() {
+            viewers[id] = nil
+            Task { [applets] in _ = try? await applets.companion(AppletRequest(.close, sessionID: id)) }
+        }
+    }
 
     private func save(_ next: [Store]) throws {
         try FileManager.default.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -98,6 +165,7 @@ struct HubSharedNoodlet {
     }
 
     func accessChanged() {
+        closeViewers()
         grants = grants.filter { _, grant in
             guard let user = access.users.first(where: { $0.id == grant.user }), !user.isSuspended,
                   access.offers(.noodlets, to: user) else { return false }
@@ -161,7 +229,7 @@ struct HubSharedNoodlet {
     private func items(of user: HubUser) async throws -> [AppletItem] {
         let listed = try await applets.currentNoodlets(), shared = try shared(user)
         return listed.filter { item in
-            guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return access.isPersonal && item.bot == nil }
+            guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return keeps(noodletOf: nil, for: user) && item.bot == nil }
             return owns(bot, user) || item.noodletID.flatMap { shared[$0] }?.bot == bot
         }
     }
@@ -224,7 +292,7 @@ struct HubSharedNoodlet {
 
     /// Starts a noodlet for the user to watch live, with the keys it plays with.
     func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser, supportsViewer: Bool,
-                  mayOpen: @MainActor () -> Bool) async throws -> (any HubLiveView, Gamepad?) {
+                  mayOpen: @escaping @MainActor () -> Bool) async throws -> (any HubLiveView, Gamepad?) {
         guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
@@ -237,6 +305,9 @@ struct HubSharedNoodlet {
             let limit = access.plans.first { $0.id == plan }?.noodletByteLimit
             let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
             start.viewer = try .init(storeID: storeID(for: user.id, bot: bot, noodlet: noodlet), limit: limit, bots: bots)
+            start.resumeViewers = viewers.compactMap { id, viewer in
+                viewer.store == start.viewer?.storeID && viewer.permitted() ? id : nil
+            }
             start.streamed = !ownsPage
         } else {
             start.streamed = true
@@ -251,9 +322,16 @@ struct HubSharedNoodlet {
             guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
             let view = try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session))
             guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
+            if let slot = start.viewer?.storeID {
+                viewers[session] = Viewer(store: slot, permitted: mayOpen)
+                follow(started.changeCursor)
+            }
             return (view, started.controls)
         } catch {
-            if isolated { _ = try? await applets.companion(AppletRequest(.close, sessionID: session)) }
+            if isolated {
+                viewers[session] = nil
+                _ = try? await applets.companion(AppletRequest(.close, sessionID: session))
+            }
             throw error
         }
     }
@@ -302,6 +380,7 @@ struct HubSharedNoodlet {
         var opened = LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
                                  manifest: try JSONEncoder().encode(manifest), indexDigest: response.indexDigest,
                                  archiveBytes: response.archiveBytes, indexPending: response.indexPending)
+        follow(response.changeCursor)
         opened.personalStore = personal ? true : nil
         opened.replaySafeWrites = replay ? true : nil
         return opened
@@ -381,7 +460,7 @@ struct HubSharedNoodlet {
         request.owner = grant.bot
         var call = try JSONDecoder().decode(NoodletStoreCall.self, from: sofar.data)
         let bot = grant.bot.flatMap(UUID.init(uuidString:))
-        let owner = bot.flatMap(access.owner(ofBot:)) ?? (access.isPersonal ? user : nil)
+        let owner = bot.flatMap(access.owner(ofBot:)) ?? (access.isPersonal ? access.users.first?.id : nil)
         guard NoodletStoreCall.operations.contains(call.operation) else { throw LinkError("This operation is unavailable.") }
         if call.operation == "secret", owner != user { return try JSONEncoder().encode(call.withoutSecrets()) }
         guard !call.isPersonal || grant.personal else { throw LinkError("Update Applet for personal storage.") }

@@ -14,6 +14,7 @@ import XCTest
         var capabilities: [String]?
         var repeated = false, overtaken = false
         var saves: [AppletRequest] = []
+        var nextChange: AppletDataChange?
         var starts: [AppletRequest] = []
         var closed: [UUID] = []
         var revision: String?
@@ -38,7 +39,13 @@ import XCTest
                 response.sessionID = artifact
             }
             if request.operation == .close, let id = request.sessionID { closed.append(id) }
+            if request.changesAfter == artifact, let nextChange {
+                response.changeCursor = UUID()
+                response.changes = [nextChange]
+                self.nextChange = nil
+            }
             if request.operation == .archive {
+                if nextChange != nil { response.changeCursor = artifact }
                 response.features = capabilities
                 response.artifactID = artifact
                 response.revision = "r1"
@@ -82,7 +89,12 @@ import XCTest
             response.controls = item.manifest?.controls
             return response
         }
-        func liveView(_ request: AppletRequest) async throws -> any HubLiveView { throw LinkError("No live view") }
+        struct View: HubLiveView { func relay(to stream: any LinkServerStream) {} }
+        var video = false
+        func liveView(_ request: AppletRequest) async throws -> any HubLiveView {
+            guard video else { throw LinkError("No live view") }
+            return View()
+        }
     }
 
     func testPersonalGrantAcrossDevicesRestartAndLossOfAccess() async throws {
@@ -191,6 +203,26 @@ import XCTest
         _ = try? await mac.liveView(id, of: bot, for: guest, supportsViewer: true, mayOpen: { true })
         XCTAssertEqual(runner.starts.last?.owner, bot.uuidString.lowercased())
         XCTAssertEqual(runner.starts.last?.streamed, true)
+        recipients.removeAll()
+        events.removeAll()
+        stores.receive([.init(noodlet: id, path: "guest", personal: true, storeID: first),
+                        .init(noodlet: id, path: "missing", personal: true, storeID: UUID()),
+                        .init(noodlet: id, path: "mac", personal: true, storeID: nil)])
+        XCTAssertEqual(recipients, [guest.id])
+        XCTAssertEqual(events, [.noodletDataChanged(noodletID: id, path: "guest", personal: true)])
+        recipients.removeAll()
+        stores.receive([.init(noodlet: id, path: "shared", personal: false, storeID: nil)])
+        XCTAssertEqual(Set(recipients), [owner.id, guest.id])
+        runner.video = true
+        runner.closed.removeAll()
+        var allowed = true
+        _ = try await stores.liveView(id, of: bot, for: guest, supportsViewer: true, mayOpen: { allowed })
+        _ = try await stores.liveView(id, of: bot, for: guest, supportsViewer: true, mayOpen: { allowed })
+        XCTAssertEqual(runner.starts.last?.resumeViewers, [runner.artifact])
+        allowed = false
+        stores.accessChanged()
+        for _ in 0..<20 where runner.closed.isEmpty { await Task.yield() }
+        XCTAssertEqual(runner.closed, [runner.artifact])
         let second = try await ask(laptop, guest, "personalRead")
         XCTAssertEqual(first, second)
         do { _ = try await ask(phone, owner); XCTFail("Owner used guest grant") } catch {}
@@ -234,6 +266,25 @@ import XCTest
         XCTAssertNotEqual(first, fresh)
         for _ in 0..<10 { await Task.yield() }
         XCTAssertTrue(runner.saves.contains { $0.store?.operation == "forgetPersonal" && $0.storeContext?.storeID == first })
+    }
+
+    func testHostedWriteWakesTheHubThroughTheArchiveCursor() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        let owner = try hub.access.addUser(named: "Ada")
+        let id = UUID(), bot = UUID()
+        hub.access.setOwner(owner, ofBot: bot)
+        runner.item.noodletID = id
+        runner.item.manifest = NoodletManifest(title: "Chess")
+        runner.nextChange = .init(noodlet: id, path: "book", personal: false, storeID: nil)
+        let stores = HubNoodlets(applets: runner, access: hub.access, directory: hub.root, shared: { _ in [:] }, now: Date.init)
+        var notices = [LinkEvent]()
+        stores.changed = { user, event in
+            XCTAssertEqual(user, owner.id)
+            notices.append(event)
+        }
+        _ = try await stores.open(id, of: bot, for: owner) { true }
+        for _ in 0..<100 where notices.isEmpty { await Task.yield() }
+        XCTAssertEqual(notices, [.noodletDataChanged(noodletID: id, path: "book", personal: false)])
     }
 
     func testLibraryKeepsLastResultThroughRestartButClearsAfterRemovalOrDisable() async throws {

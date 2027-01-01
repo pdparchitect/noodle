@@ -172,6 +172,8 @@ public struct AppletRequest: Codable, Sendable {
     /// A stream can have multiple viewers. It cannot expose one viewer's or a bot's private store.
     public var streamed: Bool?
     public var viewer: AppletStoreContext?
+    public var resumeViewers: [UUID]?
+    public var changesAfter: UUID?
     public init(_ operation: AppletOperation, sessionID: UUID? = nil) {
         self.operation = operation
         self.sessionID = sessionID
@@ -210,6 +212,8 @@ public struct AppletRequest: Codable, Sendable {
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
         if [.archive, .store, .reveal].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
+        if changesAfter != nil && (operation != .idle || owner != nil) { throw AppletError("Unexpected change request.") }
+        if resumeViewers != nil && viewer == nil { throw AppletError("Unexpected viewer list.") }
         if viewer != nil && (operation != .open || mode != "background" || noodletID == nil || streamed == nil || agentID != nil) {
             throw AppletError("Unexpected viewer.")
         }
@@ -363,6 +367,9 @@ public struct AppletResponse: Codable, Sendable {
     public var windowFrame: CGRect?
     /// On `idle`, late permission results and reminders about sessions the caller's bots left unused.
     public var idle: [AppletIdleNotice]?
+    public var changeCursor: UUID?
+    public var changes: [AppletDataChange]?
+    public var activeViewers: [UUID]?
     public init(error: String? = nil, errorCode: String? = nil) {
         self.error = error
         self.errorCode = errorCode
@@ -422,6 +429,21 @@ public struct AppletItem: Codable, Sendable, Identifiable, Equatable {
         self.runtime = runtime
         self.sessionID = sessionID
         self.state = state
+    }
+}
+
+/// A committed edit in an Applet page. A personal change without a store ID belongs to the local user.
+public struct AppletDataChange: Codable, Sendable {
+    public let noodlet: UUID
+    public let path: String
+    public let personal: Bool
+    public let storeID: UUID?
+
+    public init(noodlet: UUID, path: String, personal: Bool, storeID: UUID?) {
+        self.noodlet = noodlet
+        self.path = path
+        self.personal = personal
+        self.storeID = storeID
     }
 }
 

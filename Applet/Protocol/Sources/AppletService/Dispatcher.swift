@@ -9,7 +9,7 @@ import NoodletWeb
 /// nappletd on a server both answer with it.
 @MainActor public final class AppletDispatcher {
     public let library: any NoodletLibrary
-    private var viewers: [UUID: NoodletSession] = [:]
+    private(set) var viewers: [UUID: NoodletSession] = [:]
     public internal(set) var sessions: [UUID: NoodletSession] = [:]
     /// Told whenever a session starts, changes or stops.
     public var changed: (() -> Void)?
@@ -115,6 +115,51 @@ import NoodletWeb
         }
     }
 
+    // Each host reads from its own cursor. An overflow or Applet restart asks for a full refresh.
+    private var cursor = UUID()
+    private var recent: [(before: UUID, change: AppletDataChange)] = []
+    private var waiting: [UUID: Task<Void, Never>] = [:]
+
+    private func changes(after token: UUID) async -> AppletResponse {
+        if token == cursor {
+            let id = UUID()
+            let delay = Task<Void, Never> { try? await Task.sleep(for: .seconds(10)) }
+            waiting[id] = delay
+            await delay.value
+            waiting[id] = nil
+        }
+        var reply = AppletResponse()
+        reply.activeViewers = Array(viewers.keys)
+        reply.changeCursor = cursor
+        if token == cursor {
+            reply.changes = []
+        } else if let index = recent.firstIndex(where: { $0.before == token }) {
+            reply.changes = recent[index...].map(\.change)
+        }
+        return reply
+    }
+
+    private func notify(_ package: NoodletPackage, edit: NoodletStoreCall, local: Bool, storeID: UUID?,
+                        source: NoodletSession? = nil) {
+        guard let path = edit.path, source?.isTest != true, !edit.isPersonal || local || storeID != nil else { return }
+        if source != nil, let id = try? library.linkID(for: package) {
+            recent.append((cursor, AppletDataChange(noodlet: id, path: path, personal: edit.isPersonal,
+                                                    storeID: edit.isPersonal ? storeID : nil)))
+            if recent.count > 128 { recent.removeFirst() }
+            cursor = UUID()
+            for delay in waiting.values { delay.cancel() }
+        }
+        guard let script = try? NoodletBridge.dataChangeScript(path: path, personal: edit.isPersonal) else { return }
+        for target in Array(sessions.values) + viewers.values where target !== source && target.isActive &&
+            !target.isTest && target.package.key == package.key {
+            if edit.isPersonal {
+                guard local ? target.openedLocally && target.viewer == nil : target.viewer?.storeID == storeID else { continue }
+                target.usedPersonal = true
+            }
+            Task { [weak target] in _ = try? await target?.evaluate(script) }
+        }
+    }
+
     private var sweep: Task<Void, Never>?
     deinit { sweep?.cancel() }
 
@@ -173,6 +218,10 @@ import NoodletWeb
                 return response
             }
             if request.operation == .idle {
+                if let token = request.changesAfter {
+                    guard identity == callers.hub || identity == callers.noodle else { throw AppletError("Only the host can follow changes.") }
+                    return await changes(after: token)
+                }
                 var response = AppletResponse()
                 let results = answers.removeValue(forKey: identity) ?? []
                 let due = results.filter { sessions[$0.sessionID]?.state != "stopped" } + idleNotices(for: identity)
@@ -244,6 +293,9 @@ import NoodletWeb
                     let result = try await store.answer(edit, context: context, now: now(), usage: roots)
                     response.stored = result.value
                     if result.repeated { response.repeatedWrite = true }
+                    if edit.isWrite && !result.repeated && result.value == .bool(true) {
+                        notify(package, edit: edit, local: context?.localOwner == true, storeID: context?.storeID)
+                    }
                 } else {
                     // Opening only grants access. The device may already have every file it needs.
                     let checked = try await checksums.snapshot(package)
@@ -258,6 +310,7 @@ import NoodletWeb
                         response.archiveBytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
                     }
                     response.features = [AppletResponse.personalFeature, AppletResponse.replayFeature]
+                    response.changeCursor = cursor
                     response.revision = checked.revision
                     response.byteCount = checked.byteCount
                     response.manifest = package.manifest
@@ -416,7 +469,16 @@ import NoodletWeb
                     response.state = "valid"
                     return response
                 }
-                if request.viewer != nil {
+                if let viewer = request.viewer {
+                    if let waiting = request.resumeViewers?.compactMap({ viewers[$0] }).first(where: {
+                        $0.awaitingReturn && $0.isActive && $0.package.key == package.key && $0.owner == owner
+                            && $0.viewer?.storeID == viewer.storeID && $0.viewer?.limit == viewer.limit
+                            && $0.streamed == request.streamed
+                    }) {
+                        waiting.awaitingReturn = false
+                        waiting.expireUnwatched(after: .seconds(30))
+                        return status(waiting)
+                    }
                     return try await launch(package, request: request, caller: identity, owner: owner)
                 }
                 // Only the user opens a noodlet in the foreground. A test session cannot become the one they
@@ -696,6 +758,7 @@ import NoodletWeb
 
     /// Ends every session, as the host stops.
     public func shutdown() {
+        for delay in waiting.values { delay.cancel() }
         for session in Array(sessions.values) + viewers.values {
             session.stop()
             _ = status(session)
@@ -836,6 +899,10 @@ import NoodletWeb
             package: package, owner: owner, mode: request.mode ?? "background",
             size: (package.manifest.window ?? NoodletWindowOptions()).size(width: request.width, height: request.height),
             root: library.root, testClock: request.testClock ?? false, viewer: request.viewer, revision: revision)
+        session.saved = { [weak self, weak session] call in
+            guard let session else { return }
+            self?.notify(package, edit: call, local: session.openedLocally, storeID: session.viewer?.storeID, source: session)
+        }
         session.streamed = request.streamed == true
         session.openedLocally = request.owner == "local"
         if let viewer = request.viewer {
@@ -938,12 +1005,7 @@ import NoodletWeb
             try await page.load(replacing: old)
             guard session.state == "starting" else { throw session.notRunning }
             session.state = "running"
-            if session.viewer != nil {
-                session.attachmentDeadline = Task { [weak session] in
-                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                    if session?.liveView?.isWatched != true { session?.stop() }
-                }
-            }
+            if session.viewer != nil { session.expireUnwatched(after: .seconds(30)) }
             log.append("lifecycle", "Ready.")
             session.watchForFreezes()
             if foreground { library.remember(package, at: now()) }
@@ -1007,6 +1069,7 @@ import NoodletWeb
         if session.testClock { response.capabilities?.append("step") }
         if session.viewer != nil {
             response.features = [AppletResponse.viewerFeature]
+            response.changeCursor = cursor
             return response
         }
         let directory = library.root.appendingPathComponent("Sessions")

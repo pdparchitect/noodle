@@ -71,8 +71,11 @@ import NoodletWeb
     var streamed = false
     let viewer: AppletStoreContext?
     var usageRoots = [URL]()
+    var saved: ((NoodletStoreCall) -> Void)?
     var ended: (() -> Void)?
     var attachmentDeadline: Task<Void, Never>?
+    var awaitingReturn = false
+    var gracePeriod: Duration = .seconds(120)
     var openedLocally = false
     var usedPersonal = false
     var lock: InstanceLock?
@@ -181,7 +184,16 @@ import NoodletWeb
         updateWatched()
         if viewer != nil && isActive {
             attachmentDeadline?.cancel()
-            if liveView?.isWatched != true { stop() }
+            awaitingReturn = liveView?.isWatched != true
+            if awaitingReturn { expireUnwatched(after: gracePeriod) }
+        }
+    }
+
+    func expireUnwatched(after duration: Duration) {
+        attachmentDeadline?.cancel()
+        attachmentDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            if !Task.isCancelled, self?.liveView?.isWatched != true { self?.stop() }
         }
     }
 
@@ -343,6 +355,8 @@ public struct NoodletFilm {
             account: AppletSecrets.account(session.package, dataRoot: session.dataRoot), secrets: secrets,
             personalRoot: supportsPersonalStore ? base.appendingPathComponent(slot) : nil,
             allowsSecrets: !session.streamed)
-        return try await store.answer(call, context: session.viewer, usage: session.usageRoots).value
+        let answer = try await store.answer(call, context: session.viewer, usage: session.usageRoots)
+        if call.isWrite, answer.value == .bool(true), !answer.repeated { session.saved?(call) }
+        return answer.value
     }
 }

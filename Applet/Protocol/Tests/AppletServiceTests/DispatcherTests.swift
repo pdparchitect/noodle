@@ -451,6 +451,109 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertNotNil(blocked.error)
     }
 
+    func testHostedChangesReachOtherPagesAndHostWithoutEchoes() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = try service.library.linkID(for: package)
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "background"
+        open.owner = bot
+        let slot = UUID()
+        open.viewer = .init(storeID: slot)
+        open.streamed = true
+        let first = await service.perform(open, caller: hub)
+        let from = try XCTUnwrap(engine.pages.last)
+        _ = await service.perform(open, caller: hub)
+        let sibling = try XCTUnwrap(engine.pages.last)
+        open.viewer = .init(storeID: UUID())
+        _ = await service.perform(open, caller: hub)
+        let guest = try XCTUnwrap(engine.pages.last)
+        var wait = AppletRequest(.idle)
+        wait.changesAfter = try XCTUnwrap(first.changeCursor)
+        let notice = Task { await service.perform(wait, caller: hub) }
+        await Task.yield()
+        func save(_ page: StandInPage, _ kind: String, _ path: String) async {
+            let result = await page.setup.bridge.handle(operation: kind, body: ["path": path, "data": "YQ=="])
+            XCTAssertNil(result.1)
+        }
+        await save(from, "personalWrite", "private")
+        let privateChange = await notice.value
+        XCTAssertEqual(privateChange.changes?.first?.storeID, slot)
+        XCTAssertEqual(privateChange.changes?.first?.path, "private")
+        XCTAssertEqual(privateChange.activeViewers?.count, 3)
+        await save(from, "write", "shared")
+        var local = AppletRequest(.open)
+        local.noodletID = id
+        local.owner = bot
+        local.mode = "background"
+        _ = await service.perform(local, caller: hub)
+        let botPage = try XCTUnwrap(engine.pages.last)
+        await save(botPage, "write", "bot")
+        await save(botPage, "personalWrite", "sandbox")
+        local.owner = nil
+        _ = await service.perform(local, caller: "library")
+        let mac = try XCTUnwrap(engine.pages.last)
+        await save(mac, "write", "Mac")
+        await save(mac, "personalWrite", "local")
+        wait.changesAfter = privateChange.changeCursor
+        let next = await service.perform(wait, caller: hub)
+        XCTAssertEqual(next.changes?.map(\.path), ["shared", "bot", "Mac", "local"])
+        XCTAssertEqual(next.changes?.last?.personal, true)
+        XCTAssertNil(next.changes?.last?.storeID)
+        XCTAssertTrue(sibling.evaluated.contains { $0.contains("private") })
+        XCTAssertFalse(guest.evaluated.contains { $0.contains("private") })
+        XCTAssertFalse(from.evaluated.contains { $0.contains("private") || $0.contains("shared") })
+        XCTAssertTrue(guest.evaluated.contains { $0.contains("shared") })
+        XCTAssertFalse(guest.evaluated.contains { $0.contains("local") || $0.contains("sandbox") })
+        var remote = AppletRequest(.store)
+        remote.noodletID = id
+        remote.owner = bot
+        remote.storeContext = .init(storeID: slot)
+        remote.store = .init(operation: "personalWrite", path: "phone", data: "YQ==", writeID: UUID())
+        _ = await service.perform(remote, caller: hub)
+        _ = await service.perform(remote, caller: hub)
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertEqual(sibling.evaluated.filter { $0.contains("phone") }.count, 1)
+        XCTAssertFalse(guest.evaluated.contains { $0.contains("phone") })
+        service.shutdown()
+    }
+
+    func testViewerResumesOnlyItsOwnPageAndExpiresAfterTwoMinutes() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        var start = AppletRequest(.open)
+        start.noodletID = try service.library.linkID(for: package)
+        start.owner = bot
+        start.mode = "background"
+        start.viewer = .init(storeID: UUID())
+        start.streamed = true
+        let first = await service.perform(start, caller: hub)
+        let id = try XCTUnwrap(first.sessionID)
+        let session = try XCTUnwrap(service.viewers[id])
+        XCTAssertEqual(session.gracePeriod, .seconds(120))
+        session.watchingChanged()
+        XCTAssertTrue(session.awaitingReturn)
+        start.resumeViewers = [id]
+        var other = start
+        other.viewer = .init(storeID: UUID())
+        let stranger = await service.perform(other, caller: hub)
+        XCTAssertNotEqual(stranger.sessionID, id)
+        XCTAssertTrue(session.awaitingReturn)
+        let resumed = await service.perform(start, caller: hub)
+        XCTAssertEqual(resumed.sessionID, id)
+        XCTAssertFalse(session.awaitingReturn)
+        XCTAssertEqual(engine.pages.count, 2)
+        session.gracePeriod = .zero
+        session.watchingChanged()
+        for _ in 0..<100 where session.isActive { await Task.yield() }
+        XCTAssertFalse(session.isActive)
+        XCTAssertNil(service.viewers[id])
+        let afterExpiry = await service.perform(start, caller: hub)
+        XCTAssertNotEqual(afterExpiry.sessionID, id)
+        service.shutdown()
+    }
+
     func testViewerSavesAreOnPhoneAndIndependentOfOtherViewersAndBot() async throws {
         let service = try dispatcher()
         let package = try NoodletPackage(url: noodlet())
