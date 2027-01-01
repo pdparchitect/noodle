@@ -164,6 +164,115 @@ final class FakeHub: @unchecked Sendable {
         return try XCTUnwrap(hubs.chats.first)
     }
 
+    func testReconnectRepairsAnOlderMessageOnceAcrossPages() async throws {
+        let first = hub.reply("Older", at: .distantPast)
+        hub.messages = [first, hub.reply("Last", at: Date())]
+        let before = LinkReactionCursor(sequence: 0, changeID: nil)
+        let after = LinkReactionCursor(sequence: 2, changeID: UUID())
+        var bot = hub.bot()
+        bot.reactionCursor = before
+        hub.answering = { [bot] request in
+            if case .bots = request { return .bots([bot]) }
+            return nil
+        }
+        let chats = try await joinedChats()
+        try await chats.reload()
+        try await chats.reload()
+        let a = LinkReaction(author: .you, emoji: "👍")
+        let b = LinkReaction(author: .bot(bot.id), emoji: "🎉")
+        bot.reactionCursor = after
+        hub.answering = { [bot] request in
+            if case .bots = request { return .bots([bot]) }
+            guard case .reactionSync(let query) = request else { return nil }
+            let start = query.continuation == nil
+            return .reactionPage(.init(cursor: after, reset: false, items: [.init(messageID: first.id, reactions: [start ? a : b])],
+                                       continuation: start ? "more" : nil))
+        }
+        try await chats.reload()
+        try await chats.reload()
+        XCTAssertEqual(chats.conversations[bot.conversationID]?.first?.reactions, [a, b])
+        XCTAssertEqual(hub.requests.compactMap { request -> LinkReactionSync? in
+            if case .reactionSync(let sync) = request { return sync }
+            return nil
+        }, [.init(conversationID: bot.conversationID, after: before),
+            .init(conversationID: bot.conversationID, after: before, continuation: "more")])
+    }
+
+    func testGroupRelistAfterPrewarmClearsMissingBadges() async throws {
+        var group = LinkGroup(id: hub.conversationID, draft: .init(name: "Team", botIDs: []), createdAt: Date())
+        var old = hub.reply("Older", at: Date())
+        old.reactions = [.init(author: .you, emoji: "👍")]
+        hub.messages = [old]
+        hub.answering = { [group] request in
+            if case .bots = request { return .bots([]) }
+            if case .groups = request { return .groups([group]) }
+            return nil
+        }
+        let chats = try await joinedChats()
+        try await chats.reload()
+        XCTAssertEqual(chats.conversations[group.id]?.first?.reactions, old.reactions)
+        let cursor = LinkReactionCursor(sequence: 0, changeID: nil)
+        group.reactionCursor = cursor
+        hub.answering = { [group] request in
+            if case .groups = request { return .groups([group]) }
+            if case .reactionSync = request { return .reactionPage(.init(cursor: cursor, reset: true, items: [])) }
+            return nil
+        }
+        try await chats.apply(.groupsChanged)
+        try await chats.apply(.groupsChanged)
+        XCTAssertEqual(chats.conversations[group.id]?.first?.reactions, [])
+        XCTAssertEqual(hub.requests.filter { if case .reactionSync = $0 { return true }; return false }.count, 1)
+    }
+
+    func testLiveChangeRetriesOnceToRepairAnotherMessageWithoutRelisting() async throws {
+        let seed = LinkReactionCursor(sequence: 0, changeID: nil)
+        let sync = HubReactionSync(cursors: [hub.conversationID: seed])
+        var bot = hub.bot()
+        let cursor = LinkReactionCursor(sequence: 2, changeID: UUID())
+        bot.reactionCursor = cursor
+        var rows = [hub.reply("Offline", at: .distantPast), hub.reply("Live", at: Date())]
+        let offline = LinkReaction(author: .you, emoji: "👍")
+        let live = LinkReaction(author: .you, emoji: "🎉")
+        var requests = 0
+        let failure = await sync.load(bots: [bot], groups: [], messages: { _ in rows }, loadPages: { _ in nil },
+                                      request: { request in
+            XCTAssertEqual(request, .reactionSync(.init(conversationID: bot.conversationID, after: seed)))
+            requests += 1
+            if requests == 1 {
+                rows[1].reactions = [live]
+                sync.changed(bot.conversationID)
+                return .reactionPage(.init(cursor: seed, reset: true, items: []))
+            }
+            return .reactionPage(.init(cursor: cursor, reset: true, items: [
+                .init(messageID: rows[0].id, reactions: [offline]), .init(messageID: rows[1].id, reactions: [live])
+            ]))
+        }, replace: { updated, _ in rows = updated })
+        XCTAssertNil(failure)
+        XCTAssertEqual(requests, 2)
+        XCTAssertEqual(rows.map(\.reactions), [[offline], [live]])
+        XCTAssertEqual(sync.cursors[bot.conversationID], cursor)
+    }
+
+    func testBusyChatRetriesOnlyOnceAndRemovedOrSupersededChatNeverRetries() async throws {
+        let comparisons = HubReactionComparisons()
+        let id = hub.conversationID
+        let page = LinkResponse.reactionPage(.init(cursor: .init(sequence: 0, changeID: nil), reset: true, items: []))
+        for action in ["busy", "removed", "superseded"] {
+            var requests = 0
+            try await comparisons.sync(in: id, after: nil, using: { _ in
+                requests += 1
+                return page
+            }, read: {
+                comparisons.changed(id)
+                if action == "removed" { comparisons.forget(id) }
+                if action == "superseded" {
+                    try await comparisons.sync(in: id, after: nil, using: { _ in page }, read: {}) { _, _ in }
+                }
+            }) { _, _ in XCTFail("An obsolete answer must never be published.") }
+            XCTAssertEqual(requests, action == "busy" ? 2 : 1)
+        }
+    }
+
     func testJoiningAHubListsItsBotsWithTheirLatestMessages() async throws {
         hub.messages = [hub.reply("Morning", at: Date(timeIntervalSince1970: 10)), hub.reply("Ready when you are", at: Date(timeIntervalSince1970: 20))]
         let hubs = try await joined()

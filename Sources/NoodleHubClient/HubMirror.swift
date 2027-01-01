@@ -373,6 +373,7 @@ import Observation
         } catch let failure as LinkError where failure.message == "There is no such group." {
             // Gone already.
         }
+        comparingReactions.forget(entry.remote)
         groups.removeAll { $0.remote == entry.remote }
         saveGroups()
     }
@@ -1343,6 +1344,7 @@ import Observation
         for entry in groups where !listed.contains(where: { $0.id == entry.remote }) {
             // A copy of a group kept here went on the Hub; the group stays, and gets a copy again.
             if entry.keptHere == true {
+                comparingReactions.forget(entry.remote)
                 groups.removeAll { $0.remote == entry.remote }
                 saveGroups()
                 continue
@@ -1553,53 +1555,25 @@ import Observation
 
     /// A live update or a successful send can change the transcript without advancing
     /// the cursor. Invalidate an older comparison before it can overwrite that badge.
-    @ObservationIgnored private var comparingReactions: [UUID: UUID] = [:]
+    @ObservationIgnored private let comparingReactions = HubReactionComparisons()
 
     /// Only a complete comparison advances the cursor. Replaying a page after a lost
     /// connection is harmless, and a reset never clears badges from an incomplete list.
     func syncReactions(in remote: UUID, advertised: LinkReactionCursor?,
                        using request: @MainActor (LinkRequest) async throws -> LinkResponse) async throws {
         guard let advertised, let original = thread(remote: remote), original.reactionCursor != advertised else { return }
-        let token = UUID()
-        comparingReactions[remote] = token
-        defer { if comparingReactions[remote] == token { comparingReactions[remote] = nil } }
-        let after = original.reactionCursor
-        var restarted = false
-        var next: String?
-        var seen = Set<String>()
-        var states = [UUID: [LinkReaction]]()
-        var cursor: LinkReactionCursor?
-        var reset = false
-        while true {
-            try Task.checkCancellation()
-            let query = LinkReactionSync(conversationID: remote, after: after, continuation: next)
-            guard case .reactionPage(let page) = try await request(.reactionSync(query)) else {
-                throw LinkError("The Hub sent an unexpected answer.")
-            }
-            guard comparingReactions[remote] == token else { return }
-            if let previous = cursor, previous != page.cursor || reset != page.reset {
-                // A restore during paging can invalidate the snapshot. Restart once
-                // from the saved position without combining two different histories.
-                guard !restarted else { throw LinkError("The Hub changed the reaction history. Try again.") }
-                restarted = true
-                states.removeAll()
-                seen.removeAll()
-                cursor = nil
-                next = nil
-                continue
-            }
-            cursor = page.cursor
-            reset = page.reset
-            for item in page.items { states[item.messageID, default: []].append(contentsOf: item.reactions) }
-            guard let continuation = page.continuation else { break }
-            guard seen.insert(continuation).inserted else { throw LinkError("The Hub repeated a reaction page.") }
-            next = continuation
+        try await comparingReactions.sync(in: remote, after: original.reactionCursor, using: request, read: {
+            try await repository.readMessages(conversationID: original.local)
+        }) { batch, messages in
+            guard let current = thread(remote: remote), current.local == original.local,
+                  current.reactionCursor == original.reactionCursor else { return }
+            try applyReactions(batch, messages: messages, to: original)
         }
+    }
 
-        let messages = try await repository.readMessages(conversationID: original.local)
-        guard comparingReactions[remote] == token, let cursor,
-              let current = thread(remote: remote), current.local == original.local,
-              current.reactionCursor == after else { return }
+    private func applyReactions(_ batch: HubReactionBatch, messages: [ChatMessage], to original: Thread) throws {
+        let remote = original.remote
+        let (cursor, states, reset) = (batch.cursor, batch.states, batch.reset)
         var changes = [UUID: [MessageReaction]]()
         for message in messages {
             guard states[message.id] != nil || (reset && message.reactions?.isEmpty == false) else { continue }
@@ -1887,8 +1861,8 @@ import Observation
 
     /// Copy decisions and reactions in place. This Mac's own bots' reactions are made here.
     func copyChanges(of message: LinkMessage) async throws {
-        comparingReactions[message.conversationID] = nil
-        defer { comparingReactions[message.conversationID] = nil }
+        // Invalidate once on receipt. The retry sees this change on the Hub even if the local write is still finishing.
+        comparingReactions.changed(message.conversationID)
         guard let thread = thread(remote: message.conversationID),
               let copy = try await repository.readMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
         if let card = mirroredRequest(message, in: thread), copy.toolRequest?.state == .waiting, card.state != .waiting {
@@ -2139,6 +2113,7 @@ import Observation
         if let agent = try repository.loadAgents().first(where: { $0.id == entry.agent }) {
             try repository.deleteAgent(agent)
         }
+        comparingReactions.forget(entry.remoteConversation)
         entries.removeAll { $0.remote == entry.remote }
         save()
     }
@@ -2186,6 +2161,7 @@ import Observation
         if FileManager.default.fileExists(atPath: repository.conversationDirectory(id: group.conversation).path) {
             try repository.deleteConversation(id: group.conversation)
         }
+        comparingReactions.forget(group.remote)
         groups.removeAll { $0.remote == group.remote }
         saveGroups()
     }

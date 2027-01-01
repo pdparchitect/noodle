@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, reactions on older messages now catch up when you reconnect to your Hub.
 - Reactions you add on Mac now reach bots on a paired Hub, including reactions you made while offline.
 - In longer noodlet recordings, sound no longer drifts out of sync with the picture after the page freezes.
 

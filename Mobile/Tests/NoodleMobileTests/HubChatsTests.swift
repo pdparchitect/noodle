@@ -33,6 +33,14 @@ private actor FakeHub {
         toolOptions = .init(choices: [.init(id: savedTool.id, name: savedTool.draft.name)])
     }
 
+    var comparisons: [LinkReactionSync] = []
+    func appendForComparison(_ message: LinkMessage) { messages.append(message) }
+
+    func setReactions(_ reactions: [LinkReaction], at cursor: LinkReactionCursor, index: Int = 0) {
+        bot.reactionCursor = cursor
+        messages[index].reactions = reactions
+    }
+
     func setToolOwner(_ name: String?) { bot.owner = name }
     func offer(_ options: LinkToolRequestOptions) { toolOptions = options }
 
@@ -232,11 +240,21 @@ private actor FakeHub {
         mostPagesInFlight = 0
     }
 
+    private var compared: (@MainActor @Sendable () async throws -> Void)?
+
+    func afterNextComparison(_ action: @escaping @MainActor @Sendable () async throws -> Void) { compared = action }
+
     private var uploaded: (@MainActor @Sendable () async throws -> Void)?
 
     func afterNextUpload(_ action: @escaping @MainActor @Sendable () async throws -> Void) { uploaded = action }
 
     func answer(_ data: Data) async -> LinkResponse {
+        if let compared, case .success(.reactionSync) = LinkProtocol.decode(data) {
+            self.compared = nil
+            let response = reply(to: data)
+            do { try await compared() } catch { Issue.record(error) }
+            return response
+        }
         if let uploaded, case .success(.upload) = LinkProtocol.decode(data) {
             self.uploaded = nil
             let response = reply(to: data)
@@ -352,6 +370,11 @@ private actor FakeHub {
             guard let message = messages.first(where: { $0.id == mark.messageID }) else { return .failure("No such message.") }
             bot.readUpTo = max(bot.readUpTo ?? .distantPast, message.createdAt)
             return .done
+        case .success(.reactionSync(let query)):
+            comparisons.append(query)
+            guard let cursor = bot.reactionCursor else { return .failure("Not ready") }
+            return .reactionPage(.init(cursor: cursor, reset: false,
+                                       items: messages.map { .init(messageID: $0.id, reactions: $0.reactions) }))
         case .success(.react(let change)):
             guard let index = messages.firstIndex(where: { $0.id == change.messageID }) else { return .failure("No such message.") }
             let reaction = LinkReaction(author: .you, emoji: change.emoji, part: change.part)
@@ -3175,6 +3198,51 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(!MessageFolding.isLong(Array(repeating: "line", count: 12).joined(separator: "\n")))
         #expect(MessageFolding.isLong(Array(repeating: "line", count: 13).joined(separator: "\n")))
         #expect(MessageFolding.isLong(String(repeating: "a", count: 1201)))
+    }
+
+    @Test func liveReactionDuringComparisonStillRepairsAnOfflineChange() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let bot = await hub.bot
+        let seed = LinkReactionCursor(sequence: 0, changeID: nil)
+        let newer = LinkMessage(id: UUID(), conversationID: bot.conversationID, author: .bot(bot.id), body: "Later",
+                                createdAt: Date(timeIntervalSince1970: 20), delivered: true)
+        await hub.appendForComparison(newer)
+        await hub.setReactions([], at: seed)
+        try await chats.reload()
+        let offline = LinkReaction(author: .you, emoji: "👍")
+        let live = LinkReaction(author: .you, emoji: "🎉")
+        await hub.setReactions([offline], at: .init(sequence: 1, changeID: UUID()))
+        await hub.afterNextComparison {
+            var changed = newer
+            changed.reactions = [live]
+            await hub.setReactions([live], at: .init(sequence: 2, changeID: UUID()), index: 1)
+            try await chats.apply(.messageChanged(changed))
+        }
+        try await chats.reload()
+        #expect(chats.messages(of: bot).map(\.reactions) == [[offline], [live]])
+        let query = LinkReactionSync(conversationID: bot.conversationID, after: seed)
+        #expect(await hub.comparisons == [query, query])
+    }
+
+    @Test func reopeningKeepsTheAppliedReactionPositionWithItsMessages() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let first = LinkReactionCursor(sequence: 1, changeID: UUID())
+        await hub.setReactions([.init(author: .you, emoji: "👍")], at: first)
+        try await chats.reload()
+        let scout = try #require(chats.agents.first)
+        chats.flushCache()
+        let reopened = HubChats(pairing: chats.pairing)
+        #expect(reopened.messages(of: scout).first?.reactions.count == 1)
+        await hub.setReactions([], at: .init(sequence: 2, changeID: UUID()))
+        try await reopened.reload()
+        #expect(reopened.messages(of: scout).first?.reactions == [])
+        reopened.flushCache()
+        try await HubChats(pairing: chats.pairing).reload()
+        #expect(await hub.comparisons == [.init(conversationID: scout.conversationID, after: first)])
     }
 
     @Test func myReactionReachesTheHubAndComesBack() async throws {
