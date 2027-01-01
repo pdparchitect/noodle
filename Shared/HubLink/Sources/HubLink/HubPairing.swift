@@ -51,7 +51,10 @@ import Observation
     @ObservationIgnored public let directory: URL
     @ObservationIgnored private let deviceName: String
 
-    public init(directory: URL, deviceName: String) {
+    @ObservationIgnored private let lookup: HubAddressLookup
+
+    public init(directory: URL, deviceName: String, addressTransport: any LinkPushTransport = LinkPushHTTPS()) {
+        lookup = HubAddressLookup(directory: directory, transport: addressTransport)
         self.directory = directory
         self.deviceName = deviceName
         hub = try? JSONDecoder().decode(Hub.self, from: Data(contentsOf: hubURL))
@@ -78,6 +81,8 @@ import Observation
             try self.save(Hub(name: status.hubName, key: invitation.hubKey, endpoints: status.endpoints, userName: status.userName,
                               deviceEndpoints: local))
             self.remember(status)
+            self.lookup.forget()
+            await self.prepareLookup()
         }
     }
 
@@ -113,6 +118,7 @@ import Observation
             try self.save(Hub(name: status.hubName, key: hub.key, endpoints: status.endpoints, userName: status.userName,
                               deviceEndpoints: self.hub?.deviceEndpoints ?? hub.deviceEndpoints))
             self.remember(status)
+            await self.prepareLookup()
             if let me = self.me {
                 await self.fetchPictures([me])
                 self.avatar = self.keptAvatar
@@ -280,6 +286,7 @@ import Observation
         returning?.cancel()
         for opening in openings.values { opening.invalidate() }
         trial?.cancel()
+        lookup.forget()
         routeHistory.clear()
         pathRevision &+= 1
         for task in followers.values { task.cancel() }
@@ -764,18 +771,37 @@ import Observation
         return response
     }
 
+    private func prepareLookup() async {
+        guard let hub, status?.addressLookup == true else { lookup.forget(); return }
+        guard !lookup.enabled(for: hub.key),
+              case .addressReader(let reader) = try? await request(.addressReader),
+              self.hub?.key == hub.key, status?.addressLookup == true else { return }
+        lookup.install(reader, for: hub.key)
+    }
+
     /// Requests, subscriptions and channels all retry at the same boundary. Only the transport
     /// knows that no bytes were handed to QUIC, and only then can it throw HubOpening.Moved.
     private func opening<Value: Sendable>(key: LinkPublicKey, endpoints: [LinkEndpoint],
                                          _ start: ([LinkEndpoint]) async throws -> Value) async throws -> (Value, Int) {
         var addresses = endpoints
+        var triedLookup = false
         while true {
             try Task.checkCancellation()
             let revision = pathRevision
             let id = UUID()
             let opening = HubOpening()
             openings[id] = opening
-            defer { openings[id] = nil }
+            let canLookup = !triedLookup && status?.addressLookup == true && hub?.key == key && lookup.enabled(for: key)
+            let saved = addresses
+            let hint: Task<[LinkEndpoint], Never>? = canLookup ? Task {
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return [] }
+                guard opening.canTryHint else { return [] }
+                let extra = await lookup.hints(for: key).filter { !saved.contains($0) && Self.allowsEndpoint($0) }
+                guard !extra.isEmpty, opening.canTryHint, !Task.isCancelled else { return [] }
+                opening.invalidate()
+                return extra
+            } : nil
+            defer { hint?.cancel(); openings[id] = nil }
             do {
                 let value = try await HubRouteHistory.$current.withValue(routeHistory) {
                     try await HubOpening.$current.withValue(opening) {
@@ -784,8 +810,22 @@ import Observation
                 }
                 return (value, revision)
             } catch is HubOpening.Moved {
-                guard revision != pathRevision, let hub, hub.key == key else { throw CancellationError() }
-                addresses = hub.reachableEndpoints
+                guard let hub, hub.key == key else { throw CancellationError() }
+                if revision != pathRevision {
+                    addresses = hub.reachableEndpoints
+                    triedLookup = false
+                } else {
+                    guard let extra = await hint?.value, !extra.isEmpty else { throw CancellationError() }
+                    addresses += extra
+                    triedLookup = true
+                }
+            } catch {
+                // A refused handshake can finish before the delay. Never repeat a write.
+                guard let hint, opening.canTryHint, let failure = error as? LinkError, failure.isUnreachable else { throw error }
+                let extra = await hint.value
+                guard !extra.isEmpty, revision == pathRevision, hub?.key == key else { throw error }
+                addresses += extra
+                triedLookup = true
             }
         }
     }

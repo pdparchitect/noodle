@@ -147,6 +147,7 @@ public struct HubDevice: Identifiable, Codable, Hashable, Sendable {
     /// Not a paired device. Removing the phone removes both the reader and push grant.
     public var widgetKey: LinkPublicKey?
     public var widgetGrant: CallGrant?
+    var addressPublisher: LinkAddressPublisher?
 
     public init(id: UUID = UUID(), user: UUID, name: String, key: LinkPublicKey, paired: Date, lastSeen: Date? = nil,
                 pushTopic: String? = nil, callPush: HubCallPush? = nil) {
@@ -623,6 +624,15 @@ public struct HubSharing: Codable, Equatable, Sendable {
         guard let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].pushTopic != topic else { return }
         devices[index].pushTopic = topic
         save()
+    }
+
+    func addressPublisher(for device: HubDevice) throws -> LinkAddressPublisher {
+        guard let index = devices.firstIndex(where: { $0.id == device.id }) else { throw LinkError("Device unpaired.") }
+        if let existing = devices[index].addressPublisher { return existing }
+        let publisher = LinkAddressPublisher()
+        devices[index].addressPublisher = publisher
+        save()
+        return publisher
     }
 
     func setWidgetAccess(_ key: LinkPublicKey?, grant: CallGrant?, for device: HubDevice) {
