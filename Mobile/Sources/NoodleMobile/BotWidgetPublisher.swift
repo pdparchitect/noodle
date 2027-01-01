@@ -92,7 +92,7 @@ import WidgetKit
         source.artwork = library.compactMap { entry in
             let listing = entry.listing
             guard listing.kind == .noodlet, let key = listing.hub,
-                  let kept = manifests[ObjectIdentifier(entry.chats)]?[listing.id] else { return nil }
+                  let kept = manifests[ObjectIdentifier(entry.chats)]?[listing.id], kept.streamOnly != true else { return nil }
             let digest = SHA256.hash(data: kept.manifest + Data((key + listing.id.uuidString + (kept.pictureRevision ?? "")).utf8))
             let art = digest.map { String(format: "%02x", $0) }.joined()
             let item = WidgetNoodlet(hub: key, uuid: listing.id, title: listing.title, category: listing.category,
@@ -174,7 +174,7 @@ extension BotWidgetPublisher {
     /// Publishing widgets never starts a download. Pick up a still as soon
     /// as the Library has it, even if the list itself did not change.
     func previewReady(_ file: URL, in library: HubLibrary, id: UUID) {
-        guard let shelf, let entry = published?.artwork.first(where: { $0.library === library && $0.item.uuid == id }) else { return }
+        guard !library.streamsOnly(id), let shelf, let entry = published?.artwork.first(where: { $0.library === library && $0.item.uuid == id }) else { return }
         let cover = shelf.art.appendingPathComponent(entry.item.artwork + ".jpg")
         guard !FileManager.default.fileExists(atPath: cover.path), !Task.isCancelled,
               let source = CGImageSourceCreateWithURL(file as CFURL, nil),

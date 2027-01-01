@@ -112,7 +112,8 @@ struct OpenNoodletIntent: OpenIntent {
             item.pictureRevision.map { (item.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         return HubSearchItem.items(hub: CurrentHub.space(of: pairing), hubName: pairing.hubName, bots: bots, groups: groups,
-                                   library: library.listings(computers: [], browsers: []) { $0 }, pictureRevisions: revisions)
+                                   library: library.listings(computers: [], browsers: []) { $0 }.filter { !library.streamsOnly($0.id) },
+                                   pictureRevisions: revisions)
     }
 
     static func snapshot(_ chats: [HubChats], enabled: Bool) -> HubSearchIndex {
@@ -166,7 +167,7 @@ struct OpenNoodletIntent: OpenIntent {
                     let picture = thumbnail(ThreadAvatar(chats: hub, thread: thread, size: 64))
                     conversations.append(ConversationEntity(item, picture: picture))
                 case .noodlet:
-                    guard let entry = library[item.target] else { continue }
+                    guard !hub.library.streamsOnly(item.target), let entry = library[item.target] else { continue }
                     let file = await hub.library.pictureFile(of: item.target, allowDownload: false)
                     let picture = file.flatMap { UIImage(contentsOfFile: $0.path) }?
                         .preparingThumbnail(of: CGSize(width: 128, height: 128))?.pngData()

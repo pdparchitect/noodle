@@ -185,6 +185,14 @@ extension HubChats {
 
     /// Shared links use the same metadata as their cards, without starting their live views.
     func sharedAttachment(_ attachment: LinkAttachment, in conversation: some HubConversation) async -> LinkAttachment {
+        if attachment.streamsOnly(in: library) {
+            var live = attachment
+            live.card?.image = nil
+            live.card?.icon = nil
+            live.card?.previewRevision = nil
+            live.card?.streamOnly = true
+            return live
+        }
         if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL), known.isFresh {
             var resolved = attachment
             resolved.card = known.card
@@ -192,6 +200,13 @@ extension HubChats {
         }
         let pairing = pairing
         var resolved = await attachment.resolvingCard(in: conversation.conversationID) { try await pairing.request($0) }
+        if resolved.streamsOnly(in: library) {
+            resolved.card?.image = nil
+            resolved.card?.icon = nil
+            resolved.card?.previewRevision = nil
+            if let card = resolved.card { keep(card, for: resolved, in: conversation) }
+            return resolved
+        }
         if resolved.card?.image == nil, let image = try? await picture(for: attachment, in: conversation) {
             if resolved.card == nil { resolved.card = LinkCardInfo(title: attachment.liveTitle) }
             resolved.card?.previewRevision = nil
@@ -207,6 +222,7 @@ extension HubChats {
     /// The card as this phone last had it, kept across launches, so its picture shows at once while it
     /// is asked for again.
     func keptCard(for attachment: LinkAttachment, in conversation: some HubConversation) -> LinkCardInfo? {
+        guard !attachment.streamsOnly(in: library) else { return nil }
         if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL) { return known.card }
         let card = (try? Data(contentsOf: cardURL(for: attachment, in: conversation))).flatMap { try? JSONDecoder().decode(LinkCardInfo.self, from: $0) }
         remember(KnownCard(card, isFresh: false), for: attachment, in: conversation)
@@ -1002,6 +1018,13 @@ struct LiveItem: Identifiable, Equatable {
     var image: Data?
     /// The card URL can suggest a local folder to look in while its attachment is authorised.
     var cardNoodletID: UUID?
+    var streamOnly = false
+    static let needsPion = "Connect to Pion on your Mac to open this applet."
+
+    @MainActor func streamsOnly(in library: HubLibrary) -> Bool {
+        kind == .noodlet && (streamOnly || library.streamsOnly(cacheHint))
+    }
+
     var cacheHint: UUID? {
         if case .own(.noodlet(let id)) = source { return id }
         return cardNoodletID
@@ -1011,12 +1034,18 @@ struct LiveItem: Identifiable, Equatable {
 }
 
 extension LinkAttachment {
+    var cardNoodletID: UUID? { liveKind == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil }
+
+    @MainActor func streamsOnly(in library: HubLibrary) -> Bool {
+        liveKind == .noodlet && (card?.streamOnly == true || library.streamsOnly(cardNoodletID))
+    }
+
     /// What its card opens; nil for what is not live.
     func live(in conversation: some HubConversation) -> LiveItem? {
         liveKind.map {
             LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
-                     title: liveTitle, symbol: liveSymbol, image: card?.image,
-                     cardNoodletID: $0 == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil)
+                     title: liveTitle, symbol: liveSymbol, image: card?.streamOnly == true ? nil : card?.image,
+                     cardNoodletID: cardNoodletID, streamOnly: card?.streamOnly == true)
         }
     }
 }
@@ -1043,6 +1072,25 @@ struct LiveSurfaceScreen: View {
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
+    @State private var hinted = false
+    @State private var viewport = PionViewport()
+    @State private var wide = false
+    @State private var viewSize: CGSize = .zero
+    private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
+
+    private func layoutApplet() {
+        guard streamOnly, let channel, !small,
+              let request = viewport.request(size: viewSize, wide: wide || onTV, streamOnly: streamOnly) else { return }
+        feed.fitToView()
+        hinted = false
+        channel.send(LinkSurface.control(request))
+    }
+
+    private func send(_ control: SurfaceControl) {
+        guard viewport.allows(control, streamOnly: streamOnly) else { return }
+        channel?.send(LinkSurface.control(control))
+    }
+
     @State private var failure: String?
     /// The keys a game declared: shown as a controller in place of the keyboard.
     @State private var controls: Gamepad?
@@ -1095,6 +1143,13 @@ struct LiveSurfaceScreen: View {
             TVButton(onTV: onTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
         }
         if !onTV {
+            if streamOnly {
+                Button(wide ? "Phone View" : "Wide View", systemImage: wide ? "iphone" : "rectangle.expand.diagonal") {
+                    wide.toggle()
+                    layoutApplet()
+                }
+                .disabled(channel == nil)
+            }
             if controls != nil {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
@@ -1166,11 +1221,30 @@ struct LiveSurfaceScreen: View {
                     Color.black.ignoresSafeArea()
                     if screenControls == nil, showing { ConnectedControllersView() }
                 } else {
-                    SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
+                    SurfaceView(feed: feed, send: send)
+                        .allowsHitTesting(!streamOnly || viewport.ready)
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                            guard streamOnly, !small else { return }
+                            viewSize = size
+                            layoutApplet()
+                        }
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
                 if let screenControls, showing, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
+                if !hinted, showing, streamOnly, viewport.wide, !small, !onTV, verticalSize == .regular {
+                    VStack {
+                        Text(wide ? "Pinch to zoom or turn your phone sideways." : "This applet needs a wide view. Pinch to zoom or turn your phone sideways.")
+                            .font(.footnote).foregroundStyle(.white).padding(10)
+                            .background(.black.opacity(0.7), in: Capsule())
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(5))
+                        if !Task.isCancelled { hinted = true }
+                    }
+                }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
                     else { ProgressView().tint(.white) }
@@ -1227,7 +1301,7 @@ struct LiveSurfaceScreen: View {
         }
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
         .externalScreen(enabled: Binding(get: { controls != nil && !onPhone && !small }, set: { onPhone = !$0 }), available: $tvAvailable) {
-            SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
+            SurfaceView(feed: feed, send: send)
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
         .tvConnectionAlert(isPresented: $connectingTV)
@@ -1258,9 +1332,13 @@ struct LiveSurfaceScreen: View {
         // The phone turns sideways as a controller does.
         .onChange(of: small) {
             if small { hardware.detach() }
-            else if item.kind == .noodlet { hardware.attach(controls ?? Gamepad(), onKey: hold) }
+            else if item.kind == .noodlet {
+                hardware.attach(controls ?? Gamepad(), onKey: hold)
+                layoutApplet()
+            }
         }
         .onChange(of: onTV, initial: true) {
+            layoutApplet()
             player?.onTV = onTV
             ScreenOrientation.hold(onTV ? .landscape : nil)
         }
@@ -1272,6 +1350,7 @@ struct LiveSurfaceScreen: View {
             feed.paste.disconnect()
             pip.stop()
             feed.onFirstPicture = nil
+            feed.onDisplayed = nil
             hardware.detach()
             channel?.cancel()
             guard player?.owns(owner) != false else { return }
@@ -1323,8 +1402,20 @@ struct LiveSurfaceScreen: View {
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             self.channel = channel
+            if streamOnly {
+                viewport = PionViewport()
+                feed.onDisplayed = { packet in
+                    guard !viewport.ready else { return }
+                    viewport.display(sequence: packet.sequence, size: packet.size)
+                }
+                layoutApplet()
+            }
             for try await frame in channel.frames {
                 guard !Task.isCancelled, streamID == id else { return }
+                if streamOnly, frame.first != SurfacePacket.formatByte, let reply = SurfaceViewportApplied(frame) {
+                    viewport.acknowledge(reply)
+                    continue
+                }
                 switch LinkSurface.message(frame) {
                 case .paste(let reply)?: feed.paste.receive(reply)
                 case .packets(let packets)?:
@@ -1340,10 +1431,11 @@ struct LiveSurfaceScreen: View {
                 }
             }
             guard streamID == id else { return }
-            failure = LinkSurface.ending(reason: failure, showing: showing) ?? "The live view ended."
+            failure = LinkSurface.ending(reason: failure, showing: showing) ?? (streamOnly ? LiveItem.needsPion : "The live view ended.")
         } catch {
             guard streamID == id else { return }
-            failure = error.localizedDescription
+            failure = item.streamsOnly(in: chats.library) && (error as? LinkError)?.isUnreachable == true
+                ? LiveItem.needsPion : error.localizedDescription
         }
     }
 }
@@ -1353,6 +1445,7 @@ extension LinkAttachment {
 
     /// What a link to something live a bot shared points at: a browser, a computer or a noodlet.
     var liveKind: LiveKind? {
+        if card?.streamOnly == true { return .noodlet }
         guard let scheme = url?.scheme?.lowercased() else { return nil }
         let kinds: [(String, LiveKind)] = [("noodlebrowser", .browser), ("noodlecomputer", .computer), ("noodlet", .noodlet)]
         return kinds.first { scheme == $0.0 || scheme.hasPrefix($0.0 + "-") }?.1

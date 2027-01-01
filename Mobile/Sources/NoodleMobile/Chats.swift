@@ -393,6 +393,7 @@ enum WidgetLibraryState {
         try? refreshUnsent()
         indexThreads()
         dropOldFiles()
+        discardLocalCopies(library.streamedIDs)
         Task { [weak self] in await self?.recoverSaves(reconnected: false) }
     }
 
@@ -424,6 +425,7 @@ enum WidgetLibraryState {
     func refreshNoodlets(reconnecting: Bool = false, force: Bool = false) async throws {
         guard pairing.status?.hasLibrary == true else { return }
         let known = Set(library.noodlets.map(\.id))
+        let streamed = library.streamedIDs
         let resuming = library.unavailable == true || library.disabled == true
         if force {
             try await library.refresh()
@@ -437,15 +439,52 @@ enum WidgetLibraryState {
         }
         let listed = Set(library.noodlets.map(\.id))
         guard offersNoodlets, NoodletSaves.authoritative(unavailable: library.unavailable, disabled: library.disabled, empty: listed.isEmpty) else { return }
+        let newlyStreamed = library.streamedIDs.subtracting(streamed)
+        discardLocalCopies(newlyStreamed)
         // Opening a grant also sends noodletsChanged. Do not let it trigger an
         // endless cycle of grant requests if a save was refused for quota.
-        if reconnecting || resuming || known != listed {
+        if reconnecting || resuming || known != listed || !newlyStreamed.isEmpty {
             Task { await recoverSaves(reconnected: true) }
         }
         let cache = NoodletCache(root: noodletCache)
         for id in known.subtracting(listed) {
             Task { try? await NoodletDownload.discard(id, from: cache) }
         }
+    }
+
+    private func discardLocalCopies(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let cache = NoodletCache(root: noodletCache)
+        Task {
+            for id in ids where library.streamsOnly(id) {
+                try? await NoodletDownload.discard(id, from: cache)
+            }
+        }
+        var changed = false
+        for (conversation, messages) in conversations {
+            var clips = Set<UUID>()
+            var cleaned = messages
+            for (index, message) in messages.enumerated() {
+                for (offset, attachment) in message.attachments.enumerated() {
+                    guard let id = attachment.cardNoodletID, ids.contains(id) else { continue }
+                    let url = cacheFolder(for: attachment, in: conversation).appendingPathComponent(".card.json")
+                    knownCards.removeObject(forKey: url as NSURL)
+                    try? FileManager.default.removeItem(at: url)
+                    clips.insert(attachment.id)
+                    guard var card = attachment.card else { continue }
+                    card.image = nil
+                    card.icon = nil
+                    card.previewRevision = nil
+                    card.streamOnly = true
+                    cleaned[index].attachments[offset].card = card
+                }
+            }
+            if !clips.isEmpty {
+                library.discardCardPreviews(clips, conversationID: conversation)
+                if cleaned != messages { setMessages(cleaned, of: conversation); changed = true }
+            }
+        }
+        if changed { saveCache() }
     }
 
     private var seenURL: URL { pairing.directory.appendingPathComponent("read.json") }
@@ -1992,6 +2031,12 @@ enum WidgetLibraryState {
 
     func keep(_ card: LinkCardInfo, for attachment: LinkAttachment, in conversation: some HubConversation) {
         let url = cardURL(for: attachment, in: conversation)
+        if card.streamOnly == true || attachment.streamsOnly(in: library) {
+            knownCards.removeObject(forKey: url as NSURL)
+            try? FileManager.default.removeItem(at: url)
+            library.discardCardPreviews([attachment.id], conversationID: conversation.conversationID)
+            return
+        }
         guard (try? prepareFolder(for: url)) != nil else { return }
         try? JSONEncoder().encode(card).write(to: url, options: .atomic)
         leaveOutOfBackups(url.deletingLastPathComponent())

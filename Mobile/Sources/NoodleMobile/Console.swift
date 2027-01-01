@@ -145,7 +145,7 @@ enum ConsolePad {
     /// The card a title shows: with its picture once fetched.
     func shown(_ title: ConsoleTitle) -> LiveItem {
         var item = title.item
-        item.image = pictures[title.gridID]
+        item.image = item.streamsOnly(in: title.hub.library) ? nil : pictures[title.gridID]
         return item
     }
 

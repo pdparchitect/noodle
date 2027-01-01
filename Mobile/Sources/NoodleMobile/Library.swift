@@ -34,13 +34,15 @@ struct LibraryItem: Identifiable {
     }
 
     /// What opens it.
-    var live: LiveItem {
+    @MainActor var streamOnly: Bool { listing.kind == .noodlet && chats.library.streamsOnly(listing.id) }
+
+    @MainActor var live: LiveItem {
         let (item, kind): (LinkItem, LinkAttachment.LiveKind) = switch listing.kind {
         case .noodlet: (.noodlet(listing.id), .noodlet)
         case .computer: (.computer(listing.id), .computer)
         case .browser: (.browser(listing.id), .browser)
         }
-        return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol)
+        return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol, streamOnly: streamOnly)
     }
 
     /// The Library's rows that hold any of `items`, in order.
@@ -158,7 +160,7 @@ struct LibraryItemScreen: View {
         case .noodlet:
             // The menu over it switches among noodlets of the same Hub.
             let others = beside.filter { $0.listing.kind == .noodlet && $0.chats === item.chats }
-            NoodletPlayer(chats: item.chats, choices: (others.contains { $0.id == item.id } ? others : [item]).map(\.live), playing: item.live) {
+            NoodletPlayer(chats: item.chats, choices: (others.contains { $0.id == item.id } ? others : [item]).map { $0.live }, playing: item.live) {
                 await item.chats.fetched($0)
             }
         case .computer: ComputerScreen(chats: item.chats, id: item.listing.id, name: item.listing.title)
@@ -431,7 +433,7 @@ private struct LibraryCard: View {
     let open: () -> Void
     @State private var picture: Data?
 
-    private var image: UIImage? { picture.flatMap { DecodedImages.picture($0) } }
+    private var image: UIImage? { item.streamOnly ? nil : picture.flatMap { DecodedImages.picture($0) } }
 
     var body: some View {
         let bots = item.chats.agents.filter { item.listing.bots.contains($0.id) }
@@ -499,9 +501,9 @@ struct LibraryPeek: View {
             Color(.secondarySystemBackground)
                 .frame(width: size.width, height: size.height)
                 .overlay {
-                    if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
+                    if !item.streamOnly, let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
                 }
-                .overlay { if let clip { ClipView(url: clip) } }
+                .overlay { if !item.streamOnly, let clip { ClipView(url: clip) } }
                 .clipped()
             if let note = item.controllerNote {
                 Text(note).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)

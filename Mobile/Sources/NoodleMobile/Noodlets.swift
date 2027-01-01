@@ -72,23 +72,25 @@ struct NoodletScreen: View {
     @State private var place: NoodletManifest.Placement?
     @State private var failure: String?
 
+    private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
+
     var body: some View {
-        switch place {
+        switch streamOnly ? .hub : place {
         case .hub?:
             if chats.pairing.isUnreachable {
                 NavigationStack {
                     ContentUnavailableView {
-                        Label("Hub Unreachable", systemImage: "wifi.slash")
+                        Label(streamOnly ? "Pion Unreachable" : "Hub Unreachable", systemImage: "wifi.slash")
                     } description: {
-                        Text("Running this noodlet on the Hub needs a connection.")
+                        Text(streamOnly ? LiveItem.needsPion : "Running this noodlet on the Hub needs a connection.")
                     } actions: {
-                        if readied?.installed != nil { Button("Run on This Device") { choose(.device) } }
+                        if !streamOnly, readied?.installed != nil { Button("Run on This Device") { choose(.device) } }
                     }
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
                 }
             } else {
                 LiveSurfaceScreen(chats: chats, item: item,
-                                  runHere: readied.map { _ in { choose(.device) } })
+                                  runHere: streamOnly ? nil : readied.map { _ in { choose(.device) } })
             }
         case .device?:
             if let readied {
@@ -113,6 +115,7 @@ struct NoodletScreen: View {
     private func close() { if let closeNoodlet { closeNoodlet() } else { dismiss() } }
 
     private func ready() async {
+        guard !streamOnly else { return }
         do {
             let cache = NoodletCache(root: chats.noodletCache)
             let pairing = chats.pairing, source = item.source

@@ -159,8 +159,12 @@ struct AttachmentView: View {
     /// A browser tab, computer or noodlet a bot shared: its last picture, opening live on the Hub's Mac.
     private var live: some View {
         let card = shownCard
-        let revision = attachment.liveKind == .noodlet ? card?.previewRevision : nil
-        let button = Button { watchLive(attachment, nil) } label: {
+        let revision = attachment.liveKind == .noodlet && !streamOnly ? card?.previewRevision : nil
+        let button = Button {
+            var source = attachment
+            if streamOnly { source.card = card }
+            watchLive(source, nil)
+        } label: {
             liveLabel(card, revision: revision, playing: hovering)
         }
         .buttonStyle(.plain)
@@ -182,8 +186,12 @@ struct AttachmentView: View {
         }
     }
 
+    private var streamOnly: Bool {
+        attachment.streamsOnly(in: chats.library) || shownCard?.streamOnly == true
+    }
+
     @ViewBuilder private var liveActions: some View {
-        if attachment.liveKind == .noodlet, chats.offersNoodlets {
+        if attachment.liveKind == .noodlet, chats.offersNoodlets, !streamOnly {
             Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
             if chats.streamsNoodlets {
                 Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
@@ -195,7 +203,7 @@ struct AttachmentView: View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
                 Color(.secondarySystemBackground)
-                if let data = card?.image, let image = DecodedImages.picture(data) {
+                if !streamOnly, let data = card?.image, let image = DecodedImages.picture(data) {
                     Image(uiImage: image).resizable().scaledToFit()
                         .overlay {
                             if let revision {

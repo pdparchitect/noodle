@@ -28,6 +28,7 @@ import SurfaceWire
         noodlets = (try? JSONDecoder().decode([LinkKeptNoodlet].self,
                                               from: Data(contentsOf: pairing.directory.appendingPathComponent("noodlets.json")))) ?? []
         about = Self.about(noodlets)
+        keep(noodlets)
     }
 
     /// Asks the Hub for them again. A Hub from before it listed them has none.
@@ -47,11 +48,47 @@ import SurfaceWire
         keep(updated)
     }
 
-    private func keep(_ listed: [LinkKeptNoodlet]) {
+    public private(set) var streamedIDs: Set<UUID> = []
+
+    public func streamsOnly(_ id: UUID?) -> Bool {
+        guard let id else { return false }
+        return streamedIDs.contains(id)
+    }
+
+    private func keep(_ items: [LinkKeptNoodlet]) {
+        // Even a stale listing with preview revisions must not restore a Pion picture.
+        var listed = items
+        var live = Set<UUID>()
+        for index in listed.indices where listed[index].streamOnly == true {
+            let id = listed[index].id
+            live.insert(id)
+            listed[index].pictureRevision = nil
+            listed[index].clipRevision = nil
+        }
+        if live != streamedIDs {
+            let purge = live.subtracting(streamedIDs)
+            streamedIDs = live
+            if !purge.isEmpty { Self.removePreviews(purge, in: folder) }
+        }
         guard listed != noodlets else { return }
         about = Self.about(listed)
         noodlets = listed
         try? JSONEncoder().encode(listed).write(to: url, options: .atomic)
+    }
+
+    private static func removePreviews(_ ids: Set<UUID>, in folder: URL) {
+        let files = FileManager.default
+        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            guard let id = UUID(uuidString: String(name.prefix(36))), ids.contains(id) else { continue }
+            try? files.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    public func discardCardPreviews(_ ids: Set<UUID>, conversationID: UUID) {
+        guard let hub = pairing.hub?.key, let user = pairing.status?.userID else { return }
+        let scope = "\(pairing.directory.path)|\(hub.spaceKey)|\(user)|\(conversationID)"
+        let directory = NoodletPreview.folder.appendingPathComponent(NoodletPreview.cacheKey(scope), isDirectory: true)
+        Self.removePreviews(ids, in: directory)
     }
 
     /// A noodlet's preview picture, fetched once for as long as it stays the same; nil without one.
@@ -65,7 +102,7 @@ import SurfaceWire
         guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.pictureRevision else { return nil }
         let pairing = pairing
         return try? await NoodletPreview.file(id, revision: revision, kind: "png", in: folder) { _ in
-            guard allowDownload, case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))) else { return nil }
+            guard allowDownload, case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))), !self.streamsOnly(id) else { return nil }
             return (data, true)
         }
     }
@@ -77,7 +114,7 @@ import SurfaceWire
         let pairing = pairing
         return try await NoodletPreview.file(id, revision: revision, kind: "mp4", in: folder) { offset in
             guard allowDownload, !Task.isCancelled else { return nil }
-            guard case .chunk(let data, let total) = try await pairing.request(.noodletClip(id: id, offset: offset)) else { return nil }
+            guard case .chunk(let data, let total) = try await pairing.request(.noodletClip(id: id, offset: offset)), !self.streamsOnly(id) else { return nil }
             return (data, offset + data.count >= total)
         }
     }

@@ -53,7 +53,7 @@ extension HubChats {
                       session: @escaping @Sendable () async throws -> LinkNoodletSession) -> NoodletDataLink {
         NoodletDataLink(id: id, connected: { [weak self] in
             guard let self, self.pairing.hub != nil, self.saveRoot == root, self.offersNoodlets,
-                  !listed || self.library.noodlets.contains(where: { $0.id == id }) else {
+                  !self.library.streamsOnly(id), !listed || self.library.noodlets.contains(where: { $0.id == id }) else {
                 throw AppletError("Access to this noodlet ended.")
             }
             return !listed || (self.isConnected && self.library.unavailable != true)
@@ -62,6 +62,7 @@ extension HubChats {
 
     func phoneStore(_ opening: NoodletOpening) async throws -> PhoneNoodletStore {
         let id = opening.id, root = saveRoot
+        guard !library.streamsOnly(id) else { throw AppletError(LiveItem.needsPion) }
         let listed = library.noodlets.contains { $0.id == id }
         let link = link(id, root: root, listed: listed) { try await opening.session() }
         let local = listed ? root.map { saves(at: $0.appendingPathComponent(id.uuidString, isDirectory: true)) } : nil
@@ -92,6 +93,11 @@ extension HubChats {
             guard root == saveRoot else { return }
             let folder = root.appendingPathComponent(id.uuidString, isDirectory: true)
             let local = saves(at: folder)
+            if library.streamsOnly(id) {
+                localStores.removeValue(forKey: folder)
+                await local.revoke()
+                continue
+            }
             try? await local.expire()
             guard reconnected, offersNoodlets, root == saveRoot,
                   NoodletSaves.authoritative(unavailable: library.unavailable, disabled: library.disabled, empty: library.noodlets.isEmpty) else { continue }

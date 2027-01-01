@@ -477,6 +477,13 @@ private actor FakeHub {
         return id
     }
 
+    func requireStream(_ id: UUID) {
+        guard let i = noodlets.firstIndex(where: { $0.id == id }) else { return }
+        noodlets[i].streamOnly = true
+        noodlets[i].pictureRevision = "old"
+        noodlets[i].clipRevision = "old"
+    }
+
     func keep(_ computer: LinkComputer, _ browser: LinkBrowser) {
         computers.append(computer)
         browsers.append(browser)
@@ -818,6 +825,46 @@ private actor RecordedSubscriptions: PushSubscriptions {
         console.board.intro.skip()
         console.respond(.choose)
         #expect(console.playing?.item.source == card.source)
+    }
+
+    @Test func pionUsesLiveViewsAcrossLibraryPlayChatAndRelaunch() async throws {
+        let hub = FakeHub(), bot = await hub.bot
+        let id = await hub.keepNoodlet(#"{"title":"Pion Game","category":"games","controls":{}}"#, by: bot.id)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (chats, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        try await chats.reload()
+        let folder = NoodletPreview.folder.appendingPathComponent(directory.lastPathComponent)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appendingPathComponent("\(id)-old.png")
+        let clip = folder.appendingPathComponent("\(id)-old.mp4")
+        for file in [image, clip] { try Data([1, 2, 3]).write(to: file) }
+        let thread = try #require(chats.listedThreads.first)
+        let attachment = LinkAttachment(id: UUID(), filename: "Game", mediaType: "application/x-noodlet",
+                                        byteCount: 0, url: URL(string: "pion-applet://\(id)"),
+                                        card: LinkCardInfo(title: "Game", streamOnly: true))
+        let shared = try #require(attachment.live(in: thread))
+        #expect(shared.streamsOnly(in: chats.library))
+        #expect(!chats.library.streamsOnly(id))
+        await hub.requireStream(id)
+        try await chats.apply(.noodletsChanged)
+        let entry = try #require(HubChats.library(of: [chats]).first { $0.listing.id == id })
+        #expect(entry.live.streamOnly)
+        let console = Console()
+        await console.show([chats])
+        #expect(console.selected?.item.streamOnly == true)
+        #expect(BotWidgetPublisher.source(chats: [chats], spaces: []).artwork.isEmpty)
+        #expect(PhoneSearch.items(chats.pairing, library: chats.library, bots: [], groups: []).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: image.path))
+        #expect(!FileManager.default.fileExists(atPath: clip.path))
+        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        #expect(relaunched.library.streamsOnly(id))
+        #expect(relaunched.library.noodlets.first?.pictureRevision == nil)
+        #expect(relaunched.library.noodlets.first?.clipRevision == nil)
+        let preview = await relaunched.library.pictureFile(of: id)
+        let movie = try await relaunched.library.clip(of: id)
+        #expect(preview == nil && movie == nil)
     }
 
     /// Play lists controller-ready titles in each category by recency then name. Other games stay in the Library.
