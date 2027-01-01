@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- See which bots use a computer or browser in Hub settings and when choosing one for a bot. The first three pictures appear together, with a count for the rest.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

@@ -163,19 +163,19 @@ struct NewBotSheet: View {
                     }
                 case .browsers:
                     if let mirror = store.hubMirror(forHarness: selectedHarnessIdentifier) {
-                        HubBrowserPicker(mirror: mirror, bot: name, selectedIDs: $browserIDs)
+                        HubBrowserPicker(mirror: mirror, bot: name, selectedIDs: $browserIDs, agents: store.agents)
                     } else if !OrganisationStatus.shared.allows(.browsers) {
                         Text(Organisation.managedText).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        BrowserAssignmentPicker(controller: store.browsers, bot: name, selectedIDs: $browserIDs)
+                        BrowserAssignmentPicker(controller: store.browsers, bot: name, selectedIDs: $browserIDs, agents: store.agents)
                     }
                 case .computers:
                     if let mirror = store.hubMirror(forHarness: selectedHarnessIdentifier) {
-                        HubComputerPicker(mirror: mirror, bot: name, selectedIDs: $computerIDs)
+                        HubComputerPicker(mirror: mirror, bot: name, selectedIDs: $computerIDs, agents: store.agents)
                     } else if !OrganisationStatus.shared.allows(.computers) {
                         Text(Organisation.managedText).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        ComputerAssignmentPicker(controller: store.computers, bot: name, selectedIDs: $computerIDs)
+                        ComputerAssignmentPicker(controller: store.computers, bot: name, selectedIDs: $computerIDs, agents: store.agents)
                     }
                 }
                 if selectedTab != .runtime {
@@ -424,19 +424,19 @@ struct EditBotSheet: View {
                     }
                 case .browsers:
                     if let mirror = store.hubMirror(forHarness: selectedHarnessIdentifier) {
-                        HubBrowserPicker(mirror: mirror, bot: name, selectedIDs: $browserIDs)
+                        HubBrowserPicker(mirror: mirror, bot: name, selectedIDs: $browserIDs, agents: store.agents, editing: agent.id)
                     } else if !OrganisationStatus.shared.allows(.browsers) {
                         Text(Organisation.managedText).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        BrowserAssignmentPicker(controller: store.browsers, bot: name, selectedIDs: $browserIDs)
+                        BrowserAssignmentPicker(controller: store.browsers, bot: name, selectedIDs: $browserIDs, agents: store.agents, editing: agent.id)
                     }
                 case .computers:
                     if let mirror = store.hubMirror(forHarness: selectedHarnessIdentifier) {
-                        HubComputerPicker(mirror: mirror, bot: name, selectedIDs: $computerIDs)
+                        HubComputerPicker(mirror: mirror, bot: name, selectedIDs: $computerIDs, agents: store.agents, editing: agent.id)
                     } else if !OrganisationStatus.shared.allows(.computers) {
                         Text(Organisation.managedText).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        ComputerAssignmentPicker(controller: store.computers, bot: name, selectedIDs: $computerIDs)
+                        ComputerAssignmentPicker(controller: store.computers, bot: name, selectedIDs: $computerIDs, agents: store.agents, editing: agent.id)
                     }
                 }
             }

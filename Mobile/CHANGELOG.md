@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Computers and browsers show the pictures of the bots that use them, with a count for any others.
+
+### What to Test
+
+- Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

@@ -37,3 +37,41 @@ public struct CompanionUsers: Equatable, Sendable {
         return people.isEmpty ? nil : "Used by \(people.formatted(.list(type: .and)))"
     }
 }
+
+#if canImport(SwiftUI)
+import SwiftUI
+
+/// The leading picture is the bot being edited, when it already uses the item.
+public struct CompanionPictures<Picture: View>: View {
+    private let users: CompanionUsers
+    private let size: CGFloat
+    private let picture: (UUID, CGFloat) -> Picture
+
+    public init(_ users: CompanionUsers, size: CGFloat = 26, @ViewBuilder picture: @escaping (UUID, CGFloat) -> Picture) {
+        self.users = users
+        self.size = size
+        self.picture = picture
+    }
+
+    public var body: some View {
+        if let usage = users.usage {
+            HStack(spacing: 4) {
+                HStack(spacing: -size * 0.28) {
+                    ForEach(users.pictureIDs, id: \.self) { id in
+                        picture(id, size)
+                            .clipShape(Circle())
+                            .overlay { Circle().strokeBorder(.background, lineWidth: 1.5) }
+                    }
+                }
+                if users.otherCount > 0 {
+                    Text("+\(users.otherCount)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(usage)
+            .help(usage)
+        }
+    }
+}
+#endif

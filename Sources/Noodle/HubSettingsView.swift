@@ -396,6 +396,7 @@ private struct HubCompanionsSheet: View {
                 }
             }
             Spacer(minLength: 8)
+            bots(for: item)
             Menu {
                 if item.kind == .computers, !HubComputerPart.offered(card: false, kept: mirror.computers.first { $0.id == item.id },
                                                                     status: mirror.pairing.status).isEmpty {
@@ -430,10 +431,12 @@ private struct HubCompanionsSheet: View {
         problem = listed.isEmpty ? failure?.localizedDescription : nil
     }
 
+    private func bots(for item: Item) -> CompanionBots {
+        CompanionBots(ids: item.botIDs, agents: store.agents, local: mirror.localAgentID(remote:))
+    }
+
     private func deletionSummary(_ item: Item) -> String {
-        let bots = item.botIDs.compactMap { id in
-            mirror.localAgentID(remote: id).flatMap { local in store.agents.first { $0.id == local }?.displayName }
-        }
+        let bots = bots(for: item).users.names
         return item.kind == .computers ? LinkComputer.deletionSummary(bots: bots) : LinkBrowser.deletionSummary(bots: bots)
     }
 
