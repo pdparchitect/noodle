@@ -33,6 +33,11 @@ final class QUICListenerTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
+    func testUnwritableKeyStopsListenerCreation() throws {
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("link-key.pem"), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try QUICListener.listen(certificates: folder)(hub, 0, { _ in false }) { _, _ in .response(Data()) })
+    }
+
     private func listen(_ handler: @escaping @Sendable (LinkPublicKey, Data) async -> LinkReply) async throws -> any LinkListening {
         let admitted = admitted
         let listener = try QUICListener.listen(certificates: folder.appendingPathComponent("hub"))(hub, 0, { admitted.contains($0) }, handler)
