@@ -173,6 +173,40 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  ubuntu-kvm:
+    if: github.event_name == 'pull_request'
+    needs: trial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - name: Check whether the runner offers KVM
+        id: host
+        run: |
+          if [[ -c /dev/kvm ]]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::No /dev/kvm. Ubuntu guest check skipped.'
+            echo 'Ubuntu guest **not tested**. This runner has no /dev/kvm.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.host.outputs.available == 'true'
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/download-artifact@v7
+        if: steps.host.outputs.available == 'true'
+        with:
+          name: server-pr-x86_64
+          path: ${{ runner.temp }}/server-pr
+      - name: Run the packaged Computer service and boot Ubuntu twice
+        if: steps.host.outputs.available == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends acl curl libcurl4t64 libxml2 e2fsprogs xorriso gpgv ubuntu-keyring
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          bash scripts/test-server-ubuntu.sh "$RUNNER_TEMP/server-pr"
+          echo 'Ubuntu 24.04 on x86_64 KVM passed initial boot, DNS, HTTPS and restart.' >> "$GITHUB_STEP_SUMMARY"
+
   # As an image of one layer from scratch, tagged with what it is built from.
   publish:
     needs: build
