@@ -21,27 +21,12 @@ import Foundation
 /// the destination even while someone reads it, where MoveFileEx refuses.
 public enum AtomicFile {
     public static func write(_ data: Data, to destination: URL) throws {
+        #if os(Windows)
+        try WindowsAtomicFile.write(data, to: destination)
+        #else
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".noodle-write-" + UUID().uuidString)
         do {
             try data.write(to: temporary)
-            #if os(Windows)
-            // Windows' own code, which errno blurs: 5 and 32 are both EACCES. Read at once, before anything resets it.
-            func rename() -> DWORD? {
-                temporary.path.withCString { from in
-                    destination.path.withCString { to in noodle_renameat(AT_FDCWD, from, AT_FDCWD, to) == 0 ? nil : GetLastError() }
-                }
-            }
-            // Something that opens a new file for a moment, such as an antivirus scanning it, can refuse the rename
-            // with a sharing violation (32), so try again every 20 ms for up to 300 ms. A program that inherited the
-            // file would hold it until it ended, far longer; access denied (5) fails at once.
-            var failure = rename()
-            let start = GetTickCount64()
-            while failure == DWORD(ERROR_SHARING_VIOLATION), GetTickCount64() - start < 300 {
-                Sleep(20)
-                failure = rename()
-            }
-            if let failure { throw saveFailure(failure, destination) }
-            #else
             // A file replaced keeps its permissions, as with `.atomic`.
             var status = stat()
             if lstat(destination.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG {
@@ -50,12 +35,12 @@ public enum AtomicFile {
             guard renameFile(temporary.path, destination.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            #endif
         } catch {
             // Only then is it still there: once renamed, it is the destination.
             try? FileManager.default.removeItem(at: temporary)
             throw error
         }
+        #endif
     }
 
     /// Adds the elements of an array to the one a file holds, both as a pretty printing `JSONEncoder` writes them, and gives
@@ -89,28 +74,6 @@ public enum AtomicFile {
     }
 }
 
-#if os(Windows)
-/// Windows' code, kept, with its own words for it, such as “Couldn’t save “bot.json”: Access is denied.”
-private func saveFailure(_ code: DWORD, _ destination: URL) -> NSError {
-    var reason = "Windows error \(code)."
-    var text: LPWSTR?
-    let length = withUnsafeMutablePointer(to: &text) { place in
-        FormatMessageW(DWORD(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS),
-                       nil, code, 0, UnsafeMutableRawPointer(place).assumingMemoryBound(to: WCHAR.self), 0, nil)
-    }
-    if let text {
-        if length > 0 {
-            let words = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF16.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !words.isEmpty { reason = words }
-        }
-        LocalFree(text)
-    }
-    return NSError(domain: "Windows", code: Int(code), userInfo: [
-        NSFilePathErrorKey: destination.path,
-        NSLocalizedDescriptionKey: "Couldn’t save “\(destination.lastPathComponent)”: \(reason)",
-    ])
-}
-#else
+#if !os(Windows)
 private func renameFile(_ source: String, _ destination: String) -> Int32 { rename(source, destination) }
 #endif

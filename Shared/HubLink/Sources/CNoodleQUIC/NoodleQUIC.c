@@ -318,7 +318,9 @@ static QUIC_STATUS QUIC_API listener_callback(HQUIC handle, void *context, QUIC_
     return status;
 }
 
-static HQUIC configuration(const char *certificate, const char *key, uint16_t idle_seconds, int client, int supports_mldsa) {
+static HQUIC configuration(const char *certificate, const char *key, uint16_t idle_seconds, int client, int supports_mldsa,
+                            QUIC_STATUS *failure, int *loading) {
+    *loading = 0;
     QUIC_SETTINGS settings = {0};
     settings.IdleTimeoutMs = (uint64_t)idle_seconds * 1000;
     settings.IsSet.IdleTimeoutMs = 1;
@@ -327,8 +329,9 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
     settings.IsSet.PeerBidiStreamCount = 1;
     HQUIC handle = NULL;
     const QUIC_BUFFER *offered = supports_mldsa ? protocols : &protocols[1];
-    if (QUIC_FAILED(api->ConfigurationOpen(registration, offered, supports_mldsa ? 2 : 1,
-                                           &settings, sizeof settings, NULL, &handle))) return NULL;
+    *failure = api->ConfigurationOpen(registration, offered, supports_mldsa ? 2 : 1, &settings, sizeof settings, NULL, &handle);
+    if (QUIC_FAILED(*failure)) return NULL;
+    *loading = 1;
     QUIC_CERTIFICATE_FILE files = {key, certificate};
     QUIC_CREDENTIAL_CONFIG credential = {0};
     credential.Type = QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE;
@@ -337,7 +340,8 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
     credential.Flags = QUIC_CREDENTIAL_FLAG_NO_CERTIFICATE_VALIDATION | QUIC_CREDENTIAL_FLAG_INDICATE_CERTIFICATE_RECEIVED |
                        QUIC_CREDENTIAL_FLAG_USE_PORTABLE_CERTIFICATES |
                        (client ? QUIC_CREDENTIAL_FLAG_CLIENT : QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION);
-    if (QUIC_FAILED(api->ConfigurationLoadCredential(handle, &credential))) {
+    *failure = api->ConfigurationLoadCredential(handle, &credential);
+    if (QUIC_FAILED(*failure)) {
         api->ConfigurationClose(handle);
         return NULL;
     }
@@ -369,9 +373,26 @@ nq_listener *nq_listen_at(const char *certificate, const char *key, const char *
     listener->callbacks = callbacks;
     pthread_mutex_init(&listener->lock, NULL);
     pthread_cond_init(&listener->changed, NULL);
-    listener->configuration = configuration(certificate, key, idle_seconds, 0, callbacks.supports_mldsa);
+    QUIC_STATUS failure;
+    int loading;
+#ifdef _WIN32
+    ULONGLONG started = GetTickCount64();
+#endif
+    for (;;) {
+        listener->configuration = configuration(certificate, key, idle_seconds, 0, callbacks.supports_mldsa, &failure, &loading);
+#ifdef _WIN32
+        // A scanner may briefly deny a read of either new file. The TLS backend reports only TLS_ERROR.
+        // Start with a fresh configuration each time, never retry configuration or port errors.
+        if (!listener->configuration && loading && failure == QUIC_STATUS_TLS_ERROR && GetTickCount64() - started < 300) {
+            Sleep(20);
+            continue;
+        }
+#endif
+        break;
+    }
     if (!listener->configuration) {
-        snprintf(error, error_length, "The link certificate could not be loaded.");
+        snprintf(error, error_length, "%s (0x%lx).", loading ? "The link certificate could not be loaded" :
+                 "The link configuration could not be opened", (unsigned long)failure);
         free(listener);
         return NULL;
     }
@@ -554,7 +575,9 @@ static HQUIC client_configuration(const char *certificate_pem, const char *key_p
     snprintf(key, sizeof key, "%s/key.pem", folder);
     HQUIC handle = NULL;
     if (write_private(certificate, certificate_pem) == 0 && write_private(key, key_pem) == 0) {
-        handle = configuration(certificate, key, 30, 1, supports_mldsa);
+        QUIC_STATUS failure;
+        int loading;
+        handle = configuration(certificate, key, 30, 1, supports_mldsa, &failure, &loading);
     }
     remove_file(key);
     remove_file(certificate);

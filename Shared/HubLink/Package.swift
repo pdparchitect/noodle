@@ -23,6 +23,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
         .package(path: "../Surface"),
+        .package(path: "../WindowsPOSIX"),
         // The wire types Noodle Push takes, which need nothing but swift-crypto.
         .package(path: "../../Push/Wire"),
         // CryptoKit's API where there is no CryptoKit; Push/Wire already takes it.
@@ -48,6 +49,7 @@ let package = Package(
                                                 .product(name: "SurfaceWire", package: "Surface"),
                                                 .product(name: "PushWire", package: "Wire"),
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+                                                .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
                                                 .target(name: "CNoodleQUIC", condition: .when(platforms: [.linux, .windows]))]),
         // Written for the Swift 6 language mode, as the apps that show it are.
         .target(name: "HubClient", dependencies: ["HubLink"], swiftSettings: [.swiftLanguageMode(.v6)],
