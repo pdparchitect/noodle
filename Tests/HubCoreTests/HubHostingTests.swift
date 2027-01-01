@@ -203,6 +203,33 @@ import XCTest
         XCTAssertEqual(try f.local.loadMessages(conversationID: graces.conversationID).first { $0.id == reply.id }?.reactions?.count, 1)
     }
 
+    func testTwoIdenticalReactionsReachTheHostedBotWithTheWordsTheyAnswered() async throws {
+        let f = try await fixture()
+        let hosting = f.hosting()
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        await hosting.sync()
+        guard let id = try await bots(of: f.gracesPhone).first?.conversationID else { return XCTFail("not shared") }
+        let reply = try f.local.sendAgentMessage(agentID: f.alfred.id, conversationID: id, body: "Tea?\n\nCoffee?")
+        await hosting.step()
+        let tea = ReactionPart(text: "Tea?"), coffee = ReactionPart(text: "Coffee?")
+        for part in [tea, coffee] {
+            _ = try await f.gracesPhone.request(.react(LinkReactionChange(conversationID: id, messageID: reply.id,
+                                                                          emoji: "👍", present: true, part: part)))
+        }
+        await hosting.sync()
+        let changes = try f.local.latestMessages(for: f.alfred.id).compactMap(\.reactionChange)
+        XCTAssertEqual(Set(changes.compactMap(\.part)), [tea, coffee])
+        _ = try await f.gracesPhone.request(.react(LinkReactionChange(conversationID: id, messageID: reply.id,
+                                                                      emoji: "👍", present: false, part: tea)))
+        await hosting.sync()
+        let local = try XCTUnwrap(f.local.loadMessages(conversationID: id).first { $0.id == reply.id })
+        XCTAssertEqual(local.reactions?.compactMap(\.part), [coffee])
+        let removal = try f.local.latestMessages(for: f.alfred.id).compactMap(\.reactionChange)
+        XCTAssertEqual(removal.count, 1)
+        XCTAssertEqual(removal.first?.part, tea)
+        XCTAssertEqual(removal.first?.removed, true)
+    }
+
     /// A step runs each second; with nothing new here or on the Hub it reads no transcript, also while a message waits for the bot.
     func testAStepWithNothingNewReadsNoTranscript() async throws {
         let f = try await fixture()

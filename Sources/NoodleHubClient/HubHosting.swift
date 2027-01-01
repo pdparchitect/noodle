@@ -408,17 +408,19 @@ import Observation
             var changed: Set<UUID> = []
             for (conversation, messages) in Dictionary(grouping: messages, by: \.conversationID) {
                 // The person's reactions to each message here, kept up to date: one may be told of twice.
-                var present = Dictionary(try repository.loadMessages(conversationID: conversation).map { copy in
-                    (copy.id, Set((copy.reactions ?? []).filter { $0.author == .user }.map(\.emoji)))
-                }, uniquingKeysWith: { first, _ in first })
+                var copies = Dictionary(try repository.loadMessages(conversationID: conversation).map { ($0.id, $0) },
+                                        uniquingKeysWith: { first, _ in first })
                 for message in messages {
-                    let wanted = Set(message.reactions.filter { $0.author == .you }.map(\.emoji))
-                    guard let had = present[message.id], had != wanted else { continue }
-                    for emoji in wanted.symmetricDifference(had).sorted() {
-                        _ = try repository.setReaction(conversationID: conversation, messageID: message.id, author: .user,
-                                                       emoji: emoji, present: wanted.contains(emoji))
+                    guard let copy = copies[message.id] else { continue }
+                    let had = Set((copy.reactions ?? []).filter { $0.author == .user }.map {
+                        LinkReaction(author: .you, emoji: $0.emoji, part: $0.part)
+                    })
+                    let wanted = Set(message.reactions.filter { $0.author == .you }.map { $0.matched(to: copy) })
+                    guard had != wanted else { continue }
+                    for reaction in wanted.symmetricDifference(had).sorted(by: { $0.emoji < $1.emoji }) {
+                        copies[message.id] = try repository.setReaction(conversationID: conversation, messageID: message.id, author: .user,
+                                                                        emoji: reaction.emoji, present: wanted.contains(reaction), part: reaction.part)
                     }
-                    present[message.id] = wanted
                     changed.insert(conversation)
                 }
             }
@@ -449,9 +451,11 @@ import Observation
         for change in changes {
             do {
                 _ = try await pairing.request(.host(.react(LinkReactionChange(
-                    conversationID: thread.conversation, messageID: change.messageID, emoji: change.emoji, present: !change.removed))))
-            } catch let failure as LinkError where failure.message == "There is no such message." {
-                // A message the Hub never had.
+                    conversationID: thread.conversation, messageID: change.messageID, emoji: change.emoji, present: !change.removed,
+                    part: change.part))))
+            } catch let failure as LinkError where failure.message == "There is no such message."
+                || failure.message == WorkspaceError.invalidReactionPart.localizedDescription {
+                // A message or attachment the Hub never had.
             }
             setThread(thread.conversation) { $0.reactionsSent = change.sequence }
         }
@@ -608,5 +612,14 @@ import Observation
     private func save() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(entries).write(to: url, options: .atomic)
+    }
+}
+
+extension LinkReaction {
+    /// A hosted reply may keep a live link on its Mac and describe it in words on the Hub.
+    /// Preserve the reaction on the whole message when the target exists only in the other copy.
+    func matched(to copy: ChatMessage) -> LinkReaction {
+        guard let part, !part.isValid(in: copy.body, attachmentIDs: copy.attachments) else { return self }
+        return LinkReaction(author: author, emoji: emoji)
     }
 }

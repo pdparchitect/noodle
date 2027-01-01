@@ -8,7 +8,7 @@ import HubCore
 import HubLink
 import HubMac
 @testable import NoodleCore
-import NoodleHubClient
+@testable import NoodleHubClient
 import Observation
 import XCTest
 
@@ -562,6 +562,93 @@ import XCTest
         let messages = try f.local.loadMessages(conversationID: local.id)
         XCTAssertEqual(messages.map(\.body), (0..<250).map { "\($0)" })
         XCTAssertTrue(messages.allSatisfy { $0.createdAt <= local.createdAt })
+    }
+
+    func testBubbleReactionsSurviveOfflineChangesAndDoNotEcho() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?\n\nCoffee?")
+        let tea = ReactionPart(text: "Tea?"), coffee = ReactionPart(text: "Coffee?")
+        _ = try f.hub.repository.setReaction(conversationID: id, messageID: reply.id, author: .user, emoji: "👍", present: true, part: tea)
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        let copy = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        XCTAssertEqual(copy.reactions?.compactMap(\.part), [tea])
+        XCTAssertNil(copy.reactionChanges)
+
+        try f.local.togglePersonReaction("👍", on: copy, part: coffee)
+        try mirror.queueReaction("👍", on: copy, part: coffee)
+        try f.local.changePersonReaction("👍", to: "🎉", on: copy, part: coffee)
+        try mirror.queueReaction("🎉", on: copy, part: coffee)
+        try mirror.queueReaction("👍", on: copy, part: coffee)
+        let relaunched = f.mirror()
+        await relaunched.sync()
+        XCTAssertNil(relaunched.error)
+        let remote = try XCTUnwrap(f.hub.repository.loadMessages(conversationID: id).first { $0.id == reply.id })
+        XCTAssertEqual(remote.reactions?.compactMap(\.part), [tea, coffee])
+        XCTAssertEqual(remote.reactions?.map(\.emoji), ["👍", "🎉"])
+        _ = try f.hub.repository.setReaction(conversationID: id, messageID: reply.id, author: .user, emoji: "👍", present: false, part: tea)
+        await relaunched.sync()
+        await relaunched.pushPending()
+        let updated = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        XCTAssertEqual(updated.reactions?.compactMap(\.part), [coffee])
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: id).first { $0.id == reply.id }?.reactionChanges?.count, 3)
+    }
+
+    func testMissingReactionTargetsDoNotBlockOtherChangesOrRemoval() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Ready?")
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        let ready = ReactionPart(text: "Ready?")
+        var remote = LinkMessage(id: reply.id, conversationID: id, author: .bot(bot.id), body: "Ready?\n\nOnly on the Mac.",
+                                 createdAt: reply.createdAt, delivered: true,
+                                 reactions: [.init(author: .you, emoji: "👍", part: .init(text: "Only on the Mac.")),
+                                             .init(author: .you, emoji: "👍", part: .init(attachmentID: UUID())),
+                                             .init(author: .you, emoji: "👍", part: ready)])
+        try await mirror.copyChanges(of: remote)
+        try await mirror.copyChanges(of: remote)
+        let copy = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        XCTAssertEqual(Set(copy.reactions?.map(\.part) ?? []), [nil, ready])
+        XCTAssertEqual(copy.reactionChanges?.count, 2)
+        remote.reactions.removeFirst(2)
+        try await mirror.copyChanges(of: remote)
+        let latest = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        XCTAssertEqual(latest.reactions?.map(\.part), [ready])
+        XCTAssertEqual(latest.reactionChanges?.count, 3)
+    }
+
+    func testChangingAReactionWhileTheFirstReplyIsInFlight() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?\n\nCoffee?")
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        let copy = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        let tea = ReactionPart(text: "Tea?")
+        try f.local.togglePersonReaction("👍", on: copy, part: tea)
+        try mirror.queueReaction("👍", on: copy, part: tea)
+        var sent: [Bool] = []
+        try await mirror.sendPersonReactions { request in
+            guard case .react(let change) = request else { throw LinkError("Expected a reaction.") }
+            sent.append(change.present)
+            let answer = try await f.device.request(request)
+            if sent.count == 1 {
+                try f.local.togglePersonReaction("👍", on: copy, part: tea)
+                try mirror.queueReaction("👍", on: copy, part: tea)
+            }
+            return answer
+        }
+        XCTAssertEqual(sent, [true, false])
+        let latest = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+        XCTAssertEqual(latest.reactions, [])
+        XCTAssertEqual(latest.reactionChanges?.count, 2)
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: id).first { $0.id == reply.id }?.reactions, [])
     }
 
     func testTheMirrorSurvivesARelaunchWithoutDoubling() async throws {

@@ -9,17 +9,22 @@ public enum MessageSegment: Equatable, Sendable {
     case table(MessageTable)
 
     public static func split(_ body: String) -> [MessageSegment] {
+        pieces(body).map(\.segment)
+    }
+
+    // Retain the original table Markdown alongside its rendered cells for reactions.
+    static func pieces(_ body: String) -> [(segment: MessageSegment, source: String)] {
         // Most messages have no table; keep them exactly as written.
-        guard body.contains("|"), body.contains("-") else { return body.isEmpty ? [] : [.text(body)] }
+        guard body.contains("|"), body.contains("-") else { return body.isEmpty ? [] : [(.text(body), body)] }
         let lines = body.components(separatedBy: "\n")
-        var segments: [MessageSegment] = []
+        var segments: [(segment: MessageSegment, source: String)] = []
         var prose: [String] = []
         var inFence = false
         var index = 0
 
         func flushProse() {
             let text = prose.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            if !text.isEmpty { segments.append(.text(text)) }
+            if !text.isEmpty { segments.append((.text(text), text)) }
             prose = []
         }
 
@@ -30,6 +35,7 @@ public enum MessageSegment: Equatable, Sendable {
                let alignments = MessageTable.alignments(lines[index + 1]) {
                 let header = MessageTable.cells(line)
                 if header.count == alignments.count {
+                    let start = index
                     var rows: [[String]] = []
                     index += 2
                     while index < lines.count, lines[index].contains("|"),
@@ -39,7 +45,8 @@ public enum MessageSegment: Equatable, Sendable {
                         index += 1
                     }
                     flushProse()
-                    segments.append(.table(MessageTable(header: header, alignments: alignments, rows: rows)))
+                    let table = MessageTable(header: header, alignments: alignments, rows: rows)
+                    segments.append((.table(table), lines[start..<index].joined(separator: "\n")))
                     continue
                 }
             }
@@ -48,7 +55,7 @@ public enum MessageSegment: Equatable, Sendable {
         }
         flushProse()
         // A body that only looked like it might hold a table stays untouched, whitespace included.
-        return segments.contains { if case .table = $0 { true } else { false } } ? segments : [.text(body)]
+        return segments.contains { if case .table = $0.segment { true } else { false } } ? segments : [(.text(body), body)]
     }
 }
 
@@ -115,9 +122,13 @@ public enum MessageTextLayout: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public func parts(_ text: String) -> [String] {
+        groups(text).map { $0.joined(separator: "\n\n") }
+    }
+
+    func groups(_ text: String) -> [[String]] {
         switch self {
-        case .together: return [text]
-        case .paragraphs: return Self.paragraphs(text)
+        case .together: return [[text]]
+        case .paragraphs: return Self.paragraphs(text).map { [$0] }
         case .chunks:
             var chunks: [[String]] = []
             for paragraph in Self.paragraphs(text) {
@@ -128,7 +139,7 @@ public enum MessageTextLayout: String, CaseIterable, Identifiable, Sendable {
                     chunks.append([paragraph])
                 }
             }
-            return chunks.map { $0.joined(separator: "\n\n") }
+            return chunks
         }
     }
 

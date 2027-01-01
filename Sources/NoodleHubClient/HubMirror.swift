@@ -137,6 +137,9 @@ import Observation
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let url: URL
     private var entries: [Entry] = []
+    @ObservationIgnored private let reactionsURL: URL
+    @ObservationIgnored private var pendingReactions: [LinkReactionChange] = []
+    @ObservationIgnored private var sendingReactions = false
     @ObservationIgnored private let groupsURL: URL
     private var groups: [GroupEntry] = []
     @ObservationIgnored private let elsewhereURL: URL
@@ -159,6 +162,8 @@ import Observation
         hosting = HubHosting(pairing: pairing, repository: repository, directory: directory)
         url = directory.appendingPathComponent("mirror.json")
         groupsURL = directory.appendingPathComponent("groups.json")
+        reactionsURL = directory.appendingPathComponent("pending-reactions.json")
+        pendingReactions = (try? JSONDecoder().decode([LinkReactionChange].self, from: Data(contentsOf: reactionsURL))) ?? []
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))) ?? []
         groups = (try? JSONDecoder().decode([GroupEntry].self, from: Data(contentsOf: groupsURL))) ?? []
         elsewhereURL = directory.appendingPathComponent("elsewhere.json")
@@ -475,6 +480,8 @@ import Observation
         try? keepElsewhere([])
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: groupsURL)
+        pendingReactions = []
+        try? FileManager.default.removeItem(at: reactionsURL)
         hosting.forgetLocalCopies()
         onChange?()
     }
@@ -1099,6 +1106,7 @@ import Observation
             await dropOldFiles()
             try await sendPending()
             try await sendOwnReplies()
+            try await sendPersonReactions(using: pairing.request)
             try await sendOwnReactionsAndEffects()
             try await sendOwnDeliveries()
             error = nil
@@ -1119,6 +1127,7 @@ import Observation
         do {
             try await sendPending()
             try await sendOwnReplies()
+            try await sendPersonReactions(using: pairing.request)
             try await sendOwnReactionsAndEffects()
             try await sendOwnDeliveries()
             error = nil
@@ -1420,15 +1429,33 @@ import Observation
     }
 
     private func syncPage(_ thread: Thread, revisitCards: Bool) async throws -> LinkMessages {
-        guard case .messages(let page) = try await pairing.request(.messagePage(LinkMessagePage(
-            conversationID: thread.remote, after: thread.synced, limit: 100))) else {
+        // Revisit the latest page on reconnect for reactions changed while away. If it
+        // cannot reach the cursor, fall back to normal paging without skipping a message.
+        let revisit = revisitCards && thread.synced > 0
+        guard case .messages(var page) = try await pairing.request(.messagePage(LinkMessagePage(
+            conversationID: thread.remote, after: revisit ? nil : thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
+        }
+        if revisit, (page.start ?? Int.max) > thread.synced {
+            guard case .messages(let next) = try await pairing.request(.messagePage(LinkMessagePage(
+                conversationID: thread.remote, after: thread.synced, limit: 100))) else {
+                throw LinkError("The Hub sent an unexpected answer.")
+            }
+            page = next
         }
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
         let existing = try await repository.readMessages(conversationID: local)
-        if revisitCards { try await refreshToolRequests(in: thread, messages: existing) }
+        if revisitCards {
+            try await refreshToolRequests(in: thread, messages: existing)
+            let copies = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            for message in page.messages {
+                guard let copy = copies[message.id], !message.reactions.isEmpty || copy.reactions?.isEmpty == false else { continue }
+                try await copyReactions(of: message, to: copy, in: thread)
+            }
+            page.messages = Array(page.messages.dropFirst(max(0, thread.synced - (page.start ?? thread.synced))))
+        }
         var known = Set(existing.map(\.id))
         var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
@@ -1489,6 +1516,12 @@ import Observation
             }
             copy.share = message.share
             copy.toolRequest = mirroredRequest(message, in: thread)
+            // A new mirror gets existing badges without manufacturing new reaction events.
+            if !message.reactions.isEmpty {
+                copy.reactions = mirroredReactions(of: message, in: copy).map {
+                    MessageReaction(id: UUID(), author: $0.author, emoji: $0.emoji, createdAt: message.createdAt, part: $0.part)
+                }
+            }
             copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
@@ -1592,6 +1625,48 @@ import Observation
         }
     }
 
+    /// Called only after a local user action. A reaction copied from another device is never sent back.
+    /// Keep only the latest choice per target while offline, including across relaunches.
+    public func queueReaction(_ emoji: String, on message: ChatMessage, part: ReactionPart? = nil) throws {
+        guard let thread = thread(local: message.conversationID),
+              let latest = try repository.loadMessages(conversationID: thread.local).last(where: { $0.id == message.id }) else { return }
+        let present = latest.reactions?.contains { $0.author == .user && $0.emoji == emoji && $0.part == part } == true
+        var queue = pendingReactions.filter {
+            !($0.conversationID == thread.remote && $0.messageID == message.id && $0.emoji == emoji && $0.part == part)
+        }
+        queue.append(LinkReactionChange(conversationID: thread.remote, messageID: message.id, emoji: emoji, present: present, part: part))
+        try saveReactions(queue)
+    }
+
+    private func saveReactions(_ queue: [LinkReactionChange]) throws {
+        try AtomicFile.write(JSONEncoder().encode(queue), to: reactionsURL)
+        pendingReactions = queue
+    }
+
+    func sendPersonReactions(using request: @MainActor (LinkRequest) async throws -> LinkResponse) async throws {
+        guard !sendingReactions else { return }
+        sendingReactions = true
+        defer { sendingReactions = false }
+        while let change = pendingReactions.first {
+            var reply: LinkMessage?
+            if thread(remote: change.conversationID) != nil {
+                do {
+                    guard case .message(let updated) = try await request(.react(change)) else {
+                        throw LinkError("The Hub sent an unexpected answer.")
+                    }
+                    reply = updated
+                } catch let failure as LinkError where failure.message == "There is no such message."
+                    || failure.message == WorkspaceError.invalidReactionPart.localizedDescription {
+                    // A group kept here may include earlier messages or live links that never went to the Hub.
+                }
+            }
+            // The person can change their mind while the previous request is in flight.
+            guard pendingReactions.first == change else { continue }
+            try saveReactions(Array(pendingReactions.dropFirst()))
+            if let reply { try await copyChanges(of: reply) }
+        }
+    }
+
     /// Sends what this Mac's own bots reacted with, or took back, in groups here, and the chat effects they sent there,
     /// each under the bot's name and in order.
     private func sendOwnReactionsAndEffects() async throws {
@@ -1609,9 +1684,11 @@ import Observation
                 guard case .agent(let bot) = change.author else { continue }
                 do {
                     _ = try await pairing.request(.host(.react(LinkReactionChange(
-                        conversationID: thread.remote, messageID: change.messageID, emoji: change.emoji, present: !change.removed, botID: bot))))
-                } catch let failure as LinkError where failure.message == "There is no such message." {
-                    // A message the Hub never had.
+                        conversationID: thread.remote, messageID: change.messageID, emoji: change.emoji, present: !change.removed,
+                        botID: bot, part: change.part))))
+                } catch let failure as LinkError where failure.message == "There is no such message."
+                    || failure.message == WorkspaceError.invalidReactionPart.localizedDescription {
+                    // A message or attachment the Hub never had.
                 }
                 setGroup(thread.local) { $0.reactionsSent = change.sequence }
             }
@@ -1710,37 +1787,56 @@ import Observation
         }
     }
 
+    private struct Reaction: Hashable, Sendable {
+        let author: MessageAuthor
+        let emoji: String
+        let part: ReactionPart?
+    }
+
+    private func mirroredReactions(of message: LinkMessage, in copy: ChatMessage) -> [Reaction] {
+        var seen = Set<Reaction>()
+        return message.reactions.compactMap { reaction in
+            let author: MessageAuthor
+            switch reaction.author {
+            case .you: author = .user
+            case .bot(let bot):
+                if let id = localAgentID(remote: bot) { author = .agent(id) }
+                else if elsewhere[bot] != nil { author = .agent(bot) }
+                else { return nil }
+            case .system: return nil
+            }
+            let matched = Reaction(author: author, emoji: reaction.emoji, part: reaction.matched(to: copy).part)
+            return seen.insert(matched).inserted ? matched : nil
+        }
+    }
+
     /// Copy decisions and reactions in place. This Mac's own bots' reactions are made here.
-    private func copyChanges(of message: LinkMessage) async throws {
+    func copyChanges(of message: LinkMessage) async throws {
         guard let thread = thread(remote: message.conversationID),
               let copy = try await repository.readMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
         if let card = mirroredRequest(message, in: thread), copy.toolRequest?.state == .waiting, card.state != .waiting {
             try repository.updateToolRequestCard(card, in: thread.local)
         }
-        struct Reaction: Hashable { let author: MessageAuthor, emoji: String }
+        try await copyReactions(of: message, to: copy, in: thread)
+    }
+
+    private func copyReactions(of message: LinkMessage, to copy: ChatMessage, in thread: Thread) async throws {
         let standIns = localAgentIDs
-        let wanted = Set(message.reactions.compactMap { reaction -> Reaction? in
-            switch reaction.author {
-            case .you: Reaction(author: .user, emoji: reaction.emoji)
-            case .bot(let bot):
-                entries.first { $0.remote == bot }.map { Reaction(author: .agent($0.agent), emoji: reaction.emoji) }
-                    ?? (elsewhere[bot] != nil ? Reaction(author: .agent(bot), emoji: reaction.emoji) : nil)
-            case .system: nil
-            }
-        })
+        let wanted = Set(mirroredReactions(of: message, in: copy))
         let present = Set((copy.reactions ?? []).compactMap { reaction -> Reaction? in
             switch reaction.author {
-            case .user: Reaction(author: .user, emoji: reaction.emoji)
-            case .agent(let id): standIns.contains(id) || elsewhere[id] != nil ? Reaction(author: reaction.author, emoji: reaction.emoji) : nil
+            case .user: Reaction(author: .user, emoji: reaction.emoji, part: reaction.part)
+            case .agent(let id): standIns.contains(id) || elsewhere[id] != nil ? Reaction(author: reaction.author, emoji: reaction.emoji, part: reaction.part) : nil
             case .system: nil
             }
         })
-        let changed = wanted.symmetricDifference(present).map { (author: $0.author, emoji: $0.emoji, present: wanted.contains($0)) }
+        let pending = pendingReactions.contains { $0.conversationID == thread.remote && $0.messageID == message.id }
+        let changed = wanted.symmetricDifference(present).filter { !pending || $0.author != .user }
         guard !changed.isEmpty else { return }
         try await Task.detached { [repository] in
             for reaction in changed {
                 _ = try repository.setReaction(conversationID: thread.local, messageID: message.id, author: reaction.author,
-                                               emoji: reaction.emoji, present: reaction.present)
+                                               emoji: reaction.emoji, present: wanted.contains(reaction), part: reaction.part)
             }
         }.value
     }

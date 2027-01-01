@@ -234,6 +234,109 @@ final class MessengerIntegrityTests: XCTestCase {
         }
     }
 
+    func testBrokerKeepsLegacyAndTargetedReactionsSeparate() throws {
+        let sent = try repository.sendUserMessage(conversationID: group.id, body: "First\n\nSecond")
+        let legacy = """
+        {"react":{"conversationID":"\(group.id)","messageID":"\(sent.id)","emoji":"✅","present":true}}
+        """
+        let targeted = MessengerAction.react(conversationID: group.id, messageID: sent.id, emoji: "✅", present: true,
+                                              part: .init(text: "Second"))
+        for data in [Data(legacy.utf8), try JSONEncoder().encode(targeted)] {
+            let command = try JSONDecoder().decode(MessengerAction.self, from: data)
+            let result = MessengerCLI.perform(command, repository: repository, agentID: sender.id, brokered: true)
+            XCTAssertEqual(result.exitCode, 0, result.standardError)
+        }
+        let history = try inbox(.listMessages(conversationID: group.id), for: recipient)
+        XCTAssertEqual(history.first?.reactions?.map(\.quote), [nil, "Second"])
+    }
+
+    func testRemovingAStaleReactionTwiceWritesOnlyOneChangeAndCannotRestoreIt() throws {
+        var message = ChatMessage(conversationID: group.id, author: .agent(sender.id), body: "Updated", delivery: .delivered)
+        message.reactions = [
+            .init(id: UUID(), author: .user, emoji: "👍", createdAt: Date()),
+            .init(id: UUID(), author: .user, emoji: "👍", createdAt: Date(), part: .init(text: "Original"))
+        ]
+        try repository.importMessages([message], into: group.id)
+
+        for _ in 0..<2 {
+            try repository.removePersonReaction("👍", on: message, part: .init(text: "Original"))
+        }
+        XCTAssertThrowsError(try repository.togglePersonReaction("👍", on: message, part: .init(text: "Original"))) {
+            XCTAssertEqual($0 as? WorkspaceError, .invalidReactionPart)
+        }
+        let saved = try XCTUnwrap(repository.loadMessages(conversationID: group.id).first)
+        XCTAssertEqual(saved.reactions?.map(\.id), message.reactions?.prefix(1).map(\.id))
+        XCTAssertEqual(saved.reactionChanges?.count, 1)
+        XCTAssertEqual(saved.reactionChanges?.first?.removed, true)
+        XCTAssertEqual(saved.reactionChanges?.first?.part?.text, "Original")
+    }
+
+    func testSameEmojiOnSeveralBubblesAndTheWholeMessageStaysIndependent() throws {
+        let sent = try repository.sendUserMessage(conversationID: group.id, body: "Ready?\n\nReady?")
+        try repository.togglePersonReaction("👍", on: sent)
+        let legacy = try XCTUnwrap(repository.loadMessages(conversationID: group.id).first)
+        let encoded = try JSONEncoder().encode(legacy)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("\"part\""))
+        XCTAssertEqual(try JSONDecoder().decode(ChatMessage.self, from: encoded), legacy)
+
+        try repository.togglePersonReaction("👍", on: sent, part: .init(text: "Ready?"))
+        try repository.togglePersonReaction("👍", on: sent, part: .init(text: "Ready?", occurrence: 2))
+        let updated = try repository.setReaction(conversationID: group.id, messageID: sent.id, author: .agent(sender.id),
+                                                  emoji: "👍", present: true, part: .init(text: "Ready?"))
+        XCTAssertEqual(updated.reactionGroups.map { $0.part?.occurrence }, [nil, 1, 2])
+        XCTAssertEqual(updated.reactionGroups.map { $0.reactions.count }, [1, 2, 1])
+        try repository.changePersonReaction("👍", to: "✅", on: sent, part: .init(text: "Ready?", occurrence: 2))
+        try repository.removePersonReaction("👍", on: sent, part: .init(text: "Ready?"))
+        let saved = try XCTUnwrap(repository.loadMessages(conversationID: group.id).first)
+        XCTAssertEqual(saved.reactionGroups.map(\.emoji), ["👍", "👍", "✅"])
+        XCTAssertEqual(saved.reactionGroups.map(\.isMine), [true, false, true])
+        XCTAssertEqual(saved.reactionGroups.map { $0.part?.occurrence }, [nil, 1, 2])
+    }
+
+    func testMessengerReactionPartsReachHistoryAndFeedbackAndRejectUnknownTargets() throws {
+        let file = try repository.importAttachment(data: Data("report".utf8), originalFilename: "report.txt",
+                                                   into: group.id, mediaType: "text/plain")
+        let tooLong = String(repeating: "x", count: 501)
+        let message = try repository.sendUserMessage(conversationID: group.id, body: "Yes?\n\nYes?\n\n--get-latest\n\n" + tooLong,
+                                                      attachmentIDs: [file.id])
+        _ = try inbox(.getLatest(consumes: true), for: recipient)
+        func run(_ options: [String], remove: Bool = false) -> Int32 {
+            let base = ["messenger", remove ? "--unreact" : "--react", "--conversation", group.id.uuidString,
+                        "--message", message.id.uuidString, "--emoji", "✅"]
+            return MessengerCLI.runDirect(arguments: base + options,
+                                          environment: ["NOODLE_WORKSPACE": repository.directory(for: sender).path]).exitCode
+        }
+        let second = ["--part", "Yes?", "--occurrence", "2"]
+        let attachment = ["--attachment", file.id.uuidString]
+        for invalid in [["--part"], ["--part", "Unknown"], ["--part", tooLong], ["--part", "Yes?", "--occurrence", "3"],
+                        ["--occurrence", "2"], ["--part", "Yes?", "--occurrence", "0"], ["--attachment", UUID().uuidString],
+                        ["--attach", file.id.uuidString], second + attachment] {
+            XCTAssertNotEqual(run(invalid), 0, invalid.description)
+        }
+        XCTAssertTrue(try inbox(.getLatest(consumes: true), for: recipient).isEmpty)
+        for target in [second, second, attachment, ["--part", "--get-latest"]] {
+            XCTAssertEqual(run(target), 0, target.description)
+        }
+        let feedback = try inbox(.getLatest(consumes: true), for: recipient)
+        XCTAssertEqual(feedback.count, 3)
+        XCTAssertEqual(feedback.map { $0.reactionChange?.quote }, ["Yes?", nil, "--get-latest"])
+        XCTAssertEqual(feedback.first?.reactionChange?.part?.text, "Yes?")
+        XCTAssertEqual(feedback.first?.reactionChange?.part?.occurrence, 2)
+        let page = try inbox(.listMessages(conversationID: group.id), for: recipient)
+        let reactions = try XCTUnwrap(page.first?.reactions)
+        XCTAssertEqual(reactions.map(\.part), feedback.map { $0.reactionChange?.part })
+        XCTAssertEqual(reactions.map(\.quote), feedback.map { $0.reactionChange?.quote })
+        XCTAssertEqual(reactions.compactMap { $0.part?.attachmentID }, [file.id])
+        XCTAssertEqual(reactions.last?.part?.text, "--get-latest")
+        XCTAssertEqual(run(second, remove: true), 0)
+        let removal = try inbox(.getLatest(consumes: true), for: recipient)
+        XCTAssertEqual(removal.count, 1)
+        XCTAssertEqual(removal.first?.reactionChange?.removed, true)
+        XCTAssertEqual(removal.first?.reactionChange?.part, reactions.first?.part)
+        XCTAssertEqual(removal.first?.reactionChange?.quote, "Yes?")
+        XCTAssertEqual(removal.first?.reactions, Array(reactions.dropFirst()))
+    }
+
     func testReactingToLiveMessageWithAnOlderImportedCopyUpdatesTheVisibleMessage() throws {
         let id = UUID()
         let history = ChatMessage(id: id, conversationID: group.id, author: .agent(sender.id),

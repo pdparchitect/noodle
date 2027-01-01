@@ -17,6 +17,7 @@ import Crypto
 import ComputerBridge
 import BrowserBridge
 import Foundation
+import struct HubWire.ReactionPart
 import ProductIdentity
 
 public struct CreatedAgentWorkspace: Sendable {
@@ -61,6 +62,7 @@ public enum WorkspaceError: LocalizedError, Equatable {
     case invalidAttachment
     case missingMessage(UUID)
     case invalidReaction
+    case invalidReactionPart
     case invalidStatus
     case archivedBot(String)
     case archivedGroup
@@ -84,6 +86,8 @@ public enum WorkspaceError: LocalizedError, Equatable {
             return "The selected message no longer exists."
         case .invalidReaction:
             return "Choose a single emoji for the reaction."
+        case .invalidReactionPart:
+            return "That reaction doesn’t match any part of this message."
         case .invalidStatus:
             return "A status is one line of at most \(AgentRecord.statusLimit) characters. Use --clear-status to remove it."
         case .archivedBot(let name):
@@ -1891,7 +1895,8 @@ public struct WorkspaceRepository: Sendable {
                         }
                 )
                 delivery.reactions = (message.reactions ?? []).map {
-                    MessengerReaction(emoji: $0.emoji, sender: identity(for: $0.author, in: conversation))
+                    MessengerReaction(emoji: $0.emoji, sender: identity(for: $0.author, in: conversation),
+                                      part: $0.part, quote: $0.part?.text)
                 }
                 return delivery
             }
@@ -1922,7 +1927,8 @@ public struct WorkspaceRepository: Sendable {
                     var item = delivery(for: messages[index])
                     item.reactionChange = MessengerReactionChange(
                         id: change.id, emoji: change.emoji, removed: change.removed,
-                        sender: identity(for: change.author, in: conversation), createdAt: change.createdAt
+                        sender: identity(for: change.author, in: conversation), createdAt: change.createdAt,
+                        part: change.part, quote: change.part?.text
                     )
                     deliveries.append(item)
                 }
@@ -2026,28 +2032,28 @@ public struct WorkspaceRepository: Sendable {
     }
 
     /// The person's reaction, picked again, comes off; otherwise it goes on.
-    public func togglePersonReaction(_ emoji: String, on message: ChatMessage) throws {
+    public func togglePersonReaction(_ emoji: String, on message: ChatMessage, part: ReactionPart? = nil) throws {
         let messages = try loadMessages(conversationID: message.conversationID)
         let latest = Self.messageIndicesByID(messages)[message.id].map { messages[$0] }
-        let present = latest?.reactions?.contains { $0.author == .user && $0.emoji == emoji } ?? false
-        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: !present)
+        let present = latest?.reactions?.contains { $0.author == .user && $0.emoji == emoji && $0.part == part } ?? false
+        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: !present, part: part)
     }
 
     /// Swaps the person's reaction for another, adding first so a failed write cannot lose the one they had.
-    public func changePersonReaction(_ emoji: String, to replacement: String, on message: ChatMessage) throws {
+    public func changePersonReaction(_ emoji: String, to replacement: String, on message: ChatMessage, part: ReactionPart? = nil) throws {
         guard emoji != replacement else { return }
-        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: replacement, present: true)
-        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: false)
+        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: replacement, present: true, part: part)
+        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: false, part: part)
     }
 
-    public func removePersonReaction(_ emoji: String, on message: ChatMessage) throws {
-        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: false)
+    public func removePersonReaction(_ emoji: String, on message: ChatMessage, part: ReactionPart? = nil) throws {
+        try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: false, part: part)
     }
 
     @discardableResult
     public func setReaction(
         conversationID: UUID, messageID: UUID, author: MessageAuthor,
-        emoji: String, present: Bool, now: Date = Date()
+        emoji: String, present: Bool, now: Date = Date(), part: ReactionPart? = nil
     ) throws -> ChatMessage {
         let emoji = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
         guard MessageReaction.isValidEmoji(emoji) else {
@@ -2070,17 +2076,21 @@ public struct WorkspaceRepository: Sendable {
                 throw WorkspaceError.missingMessage(messageID)
             }
             var reactions = messages[index].reactions ?? []
-            let existing = reactions.firstIndex { $0.author == author && $0.emoji == emoji }
+            let existing = reactions.firstIndex { $0.author == author && $0.emoji == emoji && $0.part == part }
             guard present != (existing != nil) else { return messages[index] }
             if present {
-                reactions.append(MessageReaction(id: UUID(), author: author, emoji: emoji, createdAt: now))
+                // Only additions require a live target. A stale reaction can still be removed or its removal replayed.
+                if let part, !part.isValid(in: messages[index].body, attachmentIDs: messages[index].attachments) {
+                    throw WorkspaceError.invalidReactionPart
+                }
+                reactions.append(MessageReaction(id: UUID(), author: author, emoji: emoji, createdAt: now, part: part))
             } else if let existing {
                 reactions.remove(at: existing)
             }
             let sequence = (messages.flatMap { $0.reactionChanges ?? [] }.map(\.sequence).max() ?? 0) + 1
             let change = MessageReactionChange(
                 id: UUID(), conversationID: conversationID, messageID: messageID,
-                sequence: sequence, author: author, emoji: emoji, removed: !present, createdAt: now
+                sequence: sequence, author: author, emoji: emoji, removed: !present, createdAt: now, part: part
             )
             messages[index].reactions = reactions
             messages[index].reactionChanges = (messages[index].reactionChanges ?? []) + [change]
