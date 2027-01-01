@@ -18,6 +18,34 @@ import UniformTypeIdentifiers
 private actor FakeHub {
     var bot = LinkBot(id: UUID(), conversationID: UUID(),
                       draft: LinkBotDraft(name: "Scout", provider: "claude"), createdAt: Date(timeIntervalSince1970: 0))
+    var toolOptions = LinkToolRequestOptions(choices: [])
+    var toolLookups = 0
+    var toolAnswers: [UUID?] = []
+    var savedTool: LinkConnection?
+    var deletedTools: [UUID] = []
+    enum ToolOutage { case list, delete }
+    private var toolOutage: ToolOutage?
+    func failTools(_ outage: ToolOutage?) { toolOutage = outage }
+    func editTool(_ connection: LinkConnection) { savedTool = connection }
+    func finishToolSignIn() {
+        guard let savedTool else { return }
+        self.savedTool?.signedIn = true
+        toolOptions = .init(choices: [.init(id: savedTool.id, name: savedTool.draft.name)])
+    }
+
+    func setToolOwner(_ name: String?) { bot.owner = name }
+    func offer(_ options: LinkToolRequestOptions) { toolOptions = options }
+
+    @discardableResult func askForTool(id: UUID = UUID(), state: LinkToolRequest.State = .waiting) -> LinkToolRequest {
+        let request = LinkToolRequest(id: id, botID: bot.id, conversationID: bot.conversationID, catalogueID: "gmail",
+                                      name: "Gmail", summary: "Read email", iconName: "gmail", reason: "Find my receipt",
+                                      createdAt: Date(timeIntervalSince1970: 50), expiresAt: Date(timeIntervalSince1970: 4_000_000_000), state: state)
+        messages.removeAll { $0.id == id }
+        messages.append(LinkMessage(id: id, conversationID: bot.conversationID, author: .bot(bot.id), body: "Please connect Gmail.",
+                                    createdAt: Date(), delivered: true, toolRequest: request))
+        return request
+    }
+
     var created: [LinkBot] = []
     var groups: [LinkGroup] = []
     /// Files by ID, as uploaded or given to the bot's messages.
@@ -230,6 +258,27 @@ private actor FakeHub {
         case .success(.enroll), .success(.status):
             return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
                                       hostsGroupMembers: hostsGroupMembers, hasLibrary: true))
+        case .success(.toolRequestOptions(let id, _)) where id == bot.id:
+            toolLookups += 1
+            return .toolRequestOptions(toolOptions)
+        case .success(.answerToolRequest(let id, let requestID, let account)) where id == bot.id:
+            toolAnswers.append(account)
+            askForTool(id: requestID, state: account == nil ? .declined : .connected)
+            return .done
+        case .success(.saveConnection(let draft)):
+            let connection = LinkConnection(draft: draft)
+            savedTool = connection
+            return .connection(connection)
+        case .success(.deleteConnection(let id)):
+            guard toolOutage != .delete else { return .failure("Unavailable") }
+            deletedTools.append(id)
+            if savedTool?.id == id { savedTool = nil }
+            return .done
+        case .success(.connections):
+            guard toolOutage != .list else { return .failure("Unavailable") }
+            return .connections(savedTool.map { [$0] } ?? [])
+        case .success(.signIn):
+            return .done
         case .success(.bots):
             // As the real Hub answers a device that fetches pictures itself.
             return .bots(([bot] + created).map(\.withoutPicture))
@@ -553,6 +602,174 @@ private actor RecordedSubscriptions: PushSubscriptions {
     }
 
     private func spaces(in directory: URL) -> SpaceList { SpaceList(file: directory.appendingPathComponent("spaces.json")) }
+
+    @Test func toolChoicesArePrivateAndRecheckedBeforeAnswering() async throws {
+        let hub = FakeHub(), request = await hub.askForTool()
+        let work = LinkToolChoice(id: UUID(), name: "Work"), personal = LinkToolChoice(id: UUID(), name: "Personal")
+        await hub.offer(.init(choices: [work, personal]))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let thread = HubThread.bot(await hub.bot)
+        let action = ToolRequestAction(chats: chats, thread: thread, request: request)
+        #expect(try await action.connect()?.choices == [work, personal])
+        await hub.offer(.init(choices: [LinkToolChoice(id: work.id, name: "Renamed")]))
+        await #expect(throws: LinkError.self) { try await action.answer(work) }
+        #expect(await hub.toolAnswers.isEmpty)
+        await hub.offer(.init(choices: [personal]))
+        #expect(try await action.connect()?.choices == [personal])
+        try await action.answer(personal)
+        #expect(await hub.toolAnswers == [personal.id])
+        #expect(chats.messages(of: thread).last?.requestedTool?.state == .connected)
+        #expect(await hub.savedTool == nil)
+        await hub.offer(.init(choices: [], connectionName: personal.name))
+        await hub.setToolOwner("Sam")
+        try await chats.reload()
+        let before = await hub.toolLookups
+        #expect(!action.owner)
+        await #expect(throws: CancellationError.self) { try await action.loadOptions() }
+        #expect(await hub.toolLookups == before)
+    }
+
+    @Test func toolRequestChangesCloseOldDecisions() async throws {
+        let hub = FakeHub(), request = await hub.askForTool()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let bot = await hub.bot, thread = HubThread.bot(bot)
+        let action = ToolRequestAction(chats: chats, thread: thread, request: request)
+        #expect(throws: LinkError.self) { try request.validate(bot: bot, current: request, now: request.expiresAt) }
+        var row = try #require(chats.messages(of: thread).last)
+        let old = row
+        row.toolRequest = await hub.askForTool(id: request.id, state: .withdrawn)
+        #expect(chats.line(for: thread, showing: .latestMessage) == "Wants to Use Gmail")
+        let changed = try await redraws({ _ = chats.line(for: thread, showing: .latestMessage) }) {
+            try await chats.apply(.messageChanged(row))
+        }
+        #expect(changed)
+        try await chats.apply(.messageChanged(old))
+        #expect(chats.line(for: thread, showing: .latestMessage) == "Asked to use Gmail")
+        await #expect(throws: LinkError.self) { try await action.answer(nil) }
+        #expect(await hub.toolAnswers.isEmpty)
+        row.author = .you
+        #expect(row.requestedTool == nil)
+    }
+
+    @Test func toolSetupHintAndNotNowNeverCreateAnAccount() async throws {
+        let hub = FakeHub(), request = await hub.askForTool()
+        let hint = "Connect on the Mac."
+        await hub.offer(.init(choices: [], setupHint: hint))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let thread = HubThread.bot(await hub.bot)
+        let action = ToolRequestAction(chats: chats, thread: thread, request: request)
+        do {
+            _ = try await action.connect()
+            Issue.record("Missing setup hint")
+        } catch { #expect(error.localizedDescription == hint) }
+        try await action.answer(nil)
+        #expect(await hub.toolAnswers == [nil])
+        #expect(await hub.savedTool == nil)
+        #expect(chats.messages(of: thread).last?.requestedTool?.state == .declined)
+    }
+
+    @Test func toolSignInSurvivesLeavingTheCardAndOnlyGrantsItsOwnAccount() async throws {
+        let hub = FakeHub(), request = await hub.askForTool()
+        let preset = LinkToolPreset(id: "gmail", name: "Gmail", summary: "Read email", instructions: "",
+                                    endpoint: URL(string: "https://example.com/tool")!)
+        await hub.offer(.init(choices: [], preset: preset))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let following = Task { await chats.follow() }
+        defer { following.cancel() }
+        let thread = HubThread.bot(await hub.bot)
+        try await Self.waitUntil(within: .seconds(5)) { chats.isConnected && chats.isLoaded }
+        enum Outcome { case cancel, browserCancel, failure, connected }
+        for outcome in [Outcome.cancel, .browserCancel, .failure, .connected] {
+            // The action and the task owned by the card go away before the browser finishes.
+            let tap = Task { try await ToolRequestAction(chats: chats, thread: thread, request: request).connect() }
+            #expect(try await tap.value == nil)
+            tap.cancel()
+            chats.shownConversation = UUID()
+            try await Self.waitUntil(within: .seconds(5)) { !chats.connections.isEmpty }
+            let saved = try #require(await hub.savedTool)
+            #expect(saved.draft.name == "Gmail")
+            #expect(chats.toolCards.signingIn(request.id))
+            let other = LinkConnection(draft: LinkConnectionDraft(preset: preset), signedIn: true)
+            chats.toolCards.updated([other])
+            #expect(await hub.toolAnswers.isEmpty)
+            switch outcome {
+            case .cancel: chats.toolCards.cancel(request.id)
+            case .browserCancel: #expect(chats.toolCards.browserFailed(saved.id, error: CancellationError()))
+            case .failure: #expect(chats.toolCards.browserFailed(saved.id, error: LinkError("Could not sign in.")))
+            case .connected:
+                await hub.finishToolSignIn()
+                try await chats.apply(.connectionsChanged)
+            }
+            try await Self.waitUntil(within: .seconds(5)) { !chats.toolCards.signingIn(request.id) }
+            #expect(!chats.toolCards.signingIn(request.id))
+            if outcome != .connected {
+                #expect(await hub.deletedTools.last == saved.id)
+                #expect(await hub.toolAnswers.isEmpty)
+                #expect(chats.messages(of: thread).last?.requestedTool?.state == .waiting)
+            } else {
+                #expect(await hub.toolAnswers == [saved.id])
+                #expect(await hub.deletedTools.count == 3)
+                #expect(chats.messages(of: thread).last?.requestedTool?.state == .connected)
+            }
+        }
+    }
+
+    enum DraftChange: CaseIterable, Sendable { case edited, signedIn, assigned }
+
+    @Test(arguments: DraftChange.allCases)
+    func cancelledAccountRetriesCleanupOnReconnectOrBeforeAnotherSignIn(change: DraftChange) async throws {
+        let hub = FakeHub(), request = await hub.askForTool()
+        let preset = LinkToolPreset(id: "gmail", name: "Gmail", summary: "Read email", instructions: "",
+                                    endpoint: URL(string: "https://example.com/tool")!)
+        await hub.offer(.init(choices: [], preset: preset))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let following = Task { await chats.follow() }
+        defer { following.cancel() }
+        let action = ToolRequestAction(chats: chats, thread: .bot(await hub.bot), request: request)
+        try await Self.waitUntil(within: .seconds(5)) { chats.isConnected && chats.isLoaded }
+
+        func cancelled(while outage: FakeHub.ToolOutage) async throws -> LinkConnection {
+            #expect(try await action.connect() == nil)
+            try await Self.waitUntil(within: .seconds(5)) { !chats.connections.isEmpty }
+            let saved = try #require(await hub.savedTool)
+            #expect(saved.draft.name == "Gmail")
+            await hub.failTools(outage)
+            chats.toolCards.cancel(request.id)
+            try await Self.waitUntil(within: .seconds(5)) { !chats.toolCards.signingIn(request.id) }
+            #expect(await hub.savedTool == saved)
+            return saved
+        }
+
+        let first = try await cancelled(while: .list)
+        await hub.failTools(nil)
+        try await chats.reload()
+        #expect(await hub.deletedTools == [first.id])
+        let second = try await cancelled(while: .delete)
+        await #expect(throws: LinkError.self) { try await action.connect() }
+        #expect(await hub.savedTool == second)
+        await hub.failTools(nil)
+        var edited = try await cancelled(while: .list)
+        #expect(await hub.deletedTools == [first.id, second.id])
+        switch change {
+        case .edited: edited.draft.name = "Work"
+        case .signedIn: edited.signedIn = true
+        case .assigned: edited.botIDs = [UUID()]
+        }
+        await hub.editTool(edited)
+        await hub.failTools(nil)
+        try await chats.reload()
+        #expect(await hub.savedTool == edited)
+        #expect(await hub.deletedTools == [first.id, second.id])
+        #expect(await hub.toolAnswers.isEmpty)
+    }
 
     /// The live stream opens even when a conversation does not load, as on a lossy link: the rest
     /// still load, the failure is kept, and what the Hub pushes arrives.

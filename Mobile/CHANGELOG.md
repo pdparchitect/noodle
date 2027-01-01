@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- When a bot asks to use a tool in chat, choose a connection, sign in to another account or tap Not Now. Only the bot’s owner can answer.
+
+### What to Test
+
+- On iPhone and iPad, ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, check that only the owner sees account names.
+
 ## [0.76.0] - 2027-01-01
 
 ### Added

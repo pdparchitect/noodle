@@ -19,6 +19,7 @@ extension HubChats {
     func loadConnections() async throws {
         guard case .connections(let listed) = try await pairing.request(.connections) else { throw LinkError("The Hub sent an unexpected answer.") }
         if connections != listed { connections = listed }
+        toolCards.updated(listed)
     }
 
     func loadComputers() async throws {
@@ -54,6 +55,23 @@ extension HubChats {
 
     // MARK: Connections
 
+    func newConnection(_ preset: LinkToolPreset, id: UUID) -> LinkConnectionDraft {
+        LinkConnectionDraft(id: id, name: availableName(preset.name, retrying: id), endpoint: preset.endpoint,
+                            description: preset.summary, instructions: preset.instructions)
+    }
+
+    /// Every addition is its own account, so a second Notion is "Notion 2".
+    private func availableName(_ name: String, retrying id: UUID) -> String {
+        if let saved = connections.first(where: { $0.id == id }) { return saved.draft.name }
+        let taken = connections.map(\.draft.name)
+        var candidate = name, suffix = 2
+        while taken.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
+            candidate = "\(name) \(suffix)"
+            suffix += 1
+        }
+        return candidate
+    }
+
     @discardableResult func saveConnection(_ draft: LinkConnectionDraft) async throws -> LinkConnection {
         guard case .connection(let saved) = try await pairing.request(.saveConnection(draft)) else { throw LinkError("The Hub sent an unexpected answer.") }
         try await loadConnections()
@@ -61,12 +79,15 @@ extension HubChats {
     }
 
     func deleteConnection(_ connection: LinkConnection) async throws {
-        _ = try await pairing.request(.deleteConnection(id: connection.id))
+        guard case .done = try await pairing.request(.deleteConnection(id: connection.id)) else {
+            throw LinkError("The Hub did not confirm the deletion.")
+        }
         try await loadConnections()
     }
 
     /// Asks the Hub to sign a connection in; it sends back the page to open, which `signIn(_:page:)` shows.
     func startSignIn(_ connection: LinkConnection) async throws {
+        toolCards.starting(connection.id)
         try await pairing.signIn(connectionID: connection.id, redirect: URL(string: "\(signInScheme)://mcp/oauth/callback")!)
     }
 
@@ -76,9 +97,12 @@ extension HubChats {
             guard pairing.takeSignInPage(for: id, url: page) else {
                 throw LinkError("Noodle did not open a sign-in page it had not asked for.")
             }
-            let callback = try await SignInBrowser.open(page, scheme: signInScheme)
+            guard !toolCards.cancelledBeforeOpening(id) else { return }
+            let callback = try await SignInBrowser.open(page, scheme: signInScheme, connection: id)
             _ = try await pairing.request(.finishSignIn(connectionID: id, callback: callback))
         } catch {
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            if toolCards.browserFailed(id, error: cancelled ? CancellationError() : error) { return }
             self.error = error.localizedDescription
         }
     }
@@ -258,7 +282,7 @@ final class KnownCard {
 enum HubTool { case connection, computer, browser }
 
 /// The system sign-in sheet, which keeps the browser's own sign-ins and returns on the callback scheme.
-@MainActor private enum SignInBrowser {
+@MainActor enum SignInBrowser {
     private final class Anchor: NSObject, ASWebAuthenticationPresentationContextProviding {
         func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
             UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
@@ -266,9 +290,14 @@ enum HubTool { case connection, computer, browser }
     }
 
     /// The sheet showing now, kept until it finishes.
-    private static var showing: (session: ASWebAuthenticationSession, anchor: Anchor)?
+    private static var showing: (session: ASWebAuthenticationSession, anchor: Anchor, connection: UUID)?
 
-    static func open(_ page: URL, scheme: String) async throws -> URL {
+    static func cancel(_ id: UUID) {
+        if showing?.connection == id { showing?.session.cancel() }
+    }
+
+    static func open(_ page: URL, scheme: String, connection: UUID) async throws -> URL {
+        guard showing == nil else { throw LinkError("Finish the other sign-in first.") }
         let anchor = Anchor()
         return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: page, callback: .customScheme(scheme)) { url, error in
@@ -277,7 +306,7 @@ enum HubTool { case connection, computer, browser }
                 else { continuation.resume(throwing: error ?? LinkError("Sign-in was cancelled.")) }
             }
             session.presentationContextProvider = anchor
-            showing = (session, anchor)
+            showing = (session, anchor, connection)
             if !session.start() {
                 showing = nil
                 continuation.resume(throwing: LinkError("The sign-in page could not open."))
@@ -883,24 +912,11 @@ private struct NewToolSheet: View {
         Task {
             defer { adding = nil }
             do {
-                try await connect(LinkConnectionDraft(id: id, name: availableName(preset.name, retrying: id), endpoint: preset.endpoint,
-                                                      description: preset.summary, instructions: preset.instructions))
+                try await connect(chats.newConnection(preset, id: id))
             } catch {
                 problem = error.localizedDescription
             }
         }
-    }
-
-    /// Every addition is its own account, so a second Notion is "Notion 2".
-    private func availableName(_ name: String, retrying id: UUID) -> String {
-        if let saved = chats.connections.first(where: { $0.id == id }) { return saved.draft.name }
-        let taken = chats.connections.map(\.draft.name)
-        var candidate = name, suffix = 2
-        while taken.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
-            candidate = "\(name) \(suffix)"
-            suffix += 1
-        }
-        return candidate
     }
 
     /// Saves the connection, gives it to the bot and starts signing it in.

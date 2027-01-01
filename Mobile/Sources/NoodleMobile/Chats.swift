@@ -229,7 +229,7 @@ enum WidgetLibraryState {
     @ObservationIgnored var localStores: [URL: NoodletSaves] = [:]
     var saveStatus: [URL: NoodletSaves.Status] = [:]
     @ObservationIgnored let linkPreviews: LinkPreviews
-    private(set) var agents: [LinkBot] = [] { didSet { indexThreads() } }
+    private(set) var agents: [LinkBot] = [] { didSet { indexThreads(); toolCards.ownersChanged(agents) } }
     private(set) var groups: [LinkGroup] = [] { didSet { indexThreads() } }
     /// The user's bots that their devices run and keep on the Hub, which may join their groups there.
     private(set) var hostedMembers: [LinkHostedMember] = []
@@ -263,6 +263,7 @@ enum WidgetLibraryState {
     /// screen is not drawn again when another one changes, as on the Mac. Changed only through `setMessages`.
     @ObservationIgnored private var conversations: [UUID: [LinkMessage]] = [:]
     @ObservationIgnored private var conversationRevisions: [UUID: ObservedRevision] = [:]
+    @ObservationIgnored let toolCards = ToolCardSession()
     /// This user's tool connections, computers and browsers on the Hub, which bots use when assigned.
     var connections: [LinkConnection] = []
     var computers: [LinkComputer] = []
@@ -417,6 +418,8 @@ enum WidgetLibraryState {
         async let games: Void = loadLibrary(reconnecting: true)
         try? await loadTools()
         toolsArrived = true
+        // Reconnect retries a cancelled setup. Loading the connection list alone never triggers cleanup.
+        try? await toolCards.discardAbandonedDrafts(in: self)
         await games
     }
 
@@ -1303,7 +1306,7 @@ enum WidgetLibraryState {
     func note(for thread: HubThread) -> PinnedNote? {
         if let question = permissionNotice(thread) { return .status(question) }
         if isUnread(thread), let reply = messages(of: thread).last(where: { if case .bot = $0.author { true } else { false } }) {
-            let text = MarkdownPlainText.convert(MessageRendering.previewText(reply.body))
+            let text = MarkdownPlainText.convert(reply.requestedTool?.rowPreview ?? MessageRendering.previewText(reply.body))
             if !text.isEmpty { return .unread(text) }
         }
         return thread.bot?.status.flatMap {
@@ -1434,6 +1437,7 @@ enum WidgetLibraryState {
         case .conversationChanged(let id, _):
             try await load(id)
         case .messageChanged(let message):
+            toolCards.changed(message)
             // Only a message already here; a new one arrives with its conversation's change.
             guard conversations[message.conversationID]?.contains(where: { $0.id == message.id }) == true else { return }
             settle([message])
@@ -2227,6 +2231,17 @@ enum WidgetLibraryState {
         try await page(LinkMessagePage(conversationID: conversation.conversationID, before: before, limit: Self.pageSize))
     }
 
+    /// A disconnected phone can miss messageChanged. Fetch only the row we answered and
+    /// check its ID in case the transcript has shifted since this window first loaded it.
+    func refreshToolCard(_ request: LinkToolRequest, in thread: HubThread) async {
+        let id = thread.conversationID
+        guard let index = conversations[id]?.firstIndex(where: { $0.requestedTool == request }),
+              let response = try? await page(LinkMessagePage(conversationID: id, after: (start[id] ?? 0) + index, limit: 1)),
+              let row = response.messages.first, row.id == request.id, row.conversationID == id,
+              let current = row.requestedTool, current.state != .waiting else { return }
+        try? await apply(.messageChanged(row))
+    }
+
     private func page(_ request: LinkMessagePage) async throws -> LinkMessages {
         guard case .messages(let page) = try await pairing.request(.messagePage(request)) else {
             throw LinkError("The Hub sent an unexpected answer.")
@@ -2241,7 +2256,11 @@ enum WidgetLibraryState {
         guard !messages.isEmpty || before == nil else { return }
         var list = before ?? []
         for message in messages {
-            if let index = list.firstIndex(where: { $0.id == message.id }) { list[index] = message } else { list.append(message) }
+            if let index = list.firstIndex(where: { $0.id == message.id }) {
+                // A page requested before messageChanged must not reopen an answered card.
+                if let tool = list[index].requestedTool, tool.state != .waiting, message.requestedTool?.state == .waiting { continue }
+                list[index] = message
+            } else { list.append(message) }
         }
         let merged = list.enumerated()
             .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
@@ -3675,7 +3694,7 @@ private struct ConversationPeek: View {
                     if thread.group != nil, !mine {
                         Text(chats.authorName(of: message, in: thread)).font(.caption2).foregroundStyle(.secondary)
                     }
-                    Text(MessageRendering.previewText(message.body))
+                    Text(message.requestedTool?.rowPreview ?? MessageRendering.previewText(message.body))
                         .font(.subheadline)
                         .lineLimit(4)
                         .padding(.horizontal, 12)
@@ -5139,7 +5158,11 @@ private struct Bubble: View {
     /// The text first, then its link and files, as on the Mac. Reactions are on the message, so
     /// they mark its text, and the files only when there is no text to mark.
     @ViewBuilder private func content(foreground: Color, background: Color) -> some View {
-        if showsText {
+        if let request = message.requestedTool {
+            ToolRequestCard(chats: chats, thread: thread, request: request)
+                .id(request.id)
+                .modifier(Reactions(badges: reactions, shown: !message.reactions.isEmpty))
+        } else if showsText {
             // Tables and the long message layout split the text into separate bubbles, as on the Mac;
             // reactions mark the first.
             let segments = MessageRendering.segments(message.body, layout: MessageTextLayout(rawValue: textLayout) ?? .standard)
@@ -5155,7 +5178,7 @@ private struct Bubble: View {
         if let id = message.share, let bot = thread.bot {
             PrivateShareCard(chats: chats, bot: bot, share: bot.shares.first { $0.id == id })
         }
-        if let url = MessageRendering.firstURL(in: message.body) {
+        if message.requestedTool == nil, let url = MessageRendering.firstURL(in: message.body) {
             LinkPreviewCard(url: url, previews: chats.linkPreviews, conversationID: thread.conversationID)
         }
         if !message.attachments.isEmpty {
