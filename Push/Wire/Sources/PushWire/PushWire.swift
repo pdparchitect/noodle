@@ -27,7 +27,9 @@ public enum PushAPNsEnvironment: String, Codable, Sendable, CaseIterable {
 
 /// `POST /v1/register`, sent by the phone whenever PushKit gives it a token.
 public struct PushRegistration: Codable, Sendable, Equatable {
-    /// The VoIP token's raw bytes, as PushKit gives them.
+    /// True only for WidgetKit. Missing on existing VoIP registrations.
+    public var widgets: Bool?
+    /// The raw bytes from PushKit or WidgetKit.
     public var token: Data
     public var environment: PushAPNsEnvironment
     /// The phone's `LinkIdentity` public key (x9.63).
@@ -37,7 +39,7 @@ public struct PushRegistration: Codable, Sendable, Equatable {
     public var signature: Data
 
     enum CodingKeys: String, CodingKey {
-        case token, environment = "env", deviceKey, timestamp = "ts", signature = "sig"
+        case widgets, token, environment = "env", deviceKey, timestamp = "ts", signature = "sig"
     }
 
     public init(token: Data, environment: PushAPNsEnvironment, deviceKey: Data, timestamp: Int64, signature: Data) {
@@ -50,16 +52,17 @@ public struct PushRegistration: Codable, Sendable, Equatable {
 
     /// A registration signed by the phone's key.
     public static func signed(token: Data, environment: PushAPNsEnvironment, timestamp: Int64,
-                              by key: P256.Signing.PrivateKey) throws -> PushRegistration {
+                              widgets: Bool = false, by key: P256.Signing.PrivateKey) throws -> PushRegistration {
         var registration = PushRegistration(token: token, environment: environment,
                                             deviceKey: key.publicKey.x963Representation, timestamp: timestamp, signature: Data())
+        registration.widgets = widgets ? true : nil
         registration.signature = try key.signature(for: registration.signedBytes).rawRepresentation
         return registration
     }
 
     /// What `signature` covers.
     public var signedBytes: Data {
-        PushSigning.message("noodle-push-register-v1",
+        PushSigning.message(widgets == true ? "noodle-widget-register-v1" : "noodle-push-register-v1",
                             [token, Data(environment.rawValue.utf8), deviceKey, PushSigning.bytes(timestamp)])
     }
 
@@ -77,8 +80,10 @@ public struct PushRegistered: Codable, Sendable, Equatable {
 
 /// The phone's permission for one Hub to ring it through Push until `expiresAt`. The phone sends it to
 /// the Hub over HubLink and renews it on every connect and whenever its token changes.
-public struct CallGrant: Codable, Sendable, Equatable {
-    /// `PushRegistered.sealed`.
+public struct CallGrant: Codable, Sendable, Hashable {
+    /// Signed separately from call grants, so the Hub cannot switch delivery types.
+    public var widgets: Bool?
+    /// The sealed token from Push.
     public var sealed: Data
     /// The phone's key, which signed this grant. Push checks it is the key the token was sealed for.
     public var deviceKey: Data
@@ -89,7 +94,7 @@ public struct CallGrant: Codable, Sendable, Equatable {
     public var signature: Data
 
     enum CodingKeys: String, CodingKey {
-        case sealed, deviceKey, hubKey, expiresAt = "exp", signature = "sig"
+        case widgets, sealed, deviceKey, hubKey, expiresAt = "exp", signature = "sig"
     }
 
     public init(sealed: Data, deviceKey: Data, hubKey: Data, expiresAt: Int64, signature: Data) {
@@ -102,16 +107,17 @@ public struct CallGrant: Codable, Sendable, Equatable {
 
     /// A grant for the Hub with `hubKey`, signed by the phone's key.
     public static func signed(sealed: Data, hubKey: Data, expiresAt: Int64,
-                              by key: P256.Signing.PrivateKey) throws -> CallGrant {
+                              widgets: Bool = false, by key: P256.Signing.PrivateKey) throws -> CallGrant {
         var grant = CallGrant(sealed: sealed, deviceKey: key.publicKey.x963Representation, hubKey: hubKey,
                               expiresAt: expiresAt, signature: Data())
+        grant.widgets = widgets ? true : nil
         grant.signature = try key.signature(for: grant.signedBytes).rawRepresentation
         return grant
     }
 
     /// What `signature` covers.
     public var signedBytes: Data {
-        PushSigning.message("noodle-push-grant-v1", [sealed, deviceKey, hubKey, PushSigning.bytes(expiresAt)])
+        PushSigning.message(widgets == true ? "noodle-widget-grant-v1" : "noodle-push-grant-v1", [sealed, deviceKey, hubKey, PushSigning.bytes(expiresAt)])
     }
 
     public var hasValidSignature: Bool {
