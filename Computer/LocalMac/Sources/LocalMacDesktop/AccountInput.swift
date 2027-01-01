@@ -24,6 +24,23 @@ final class AccountInput {
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             throw LocalMacError(LocalMacStatus.inputPermissionError)
         }
+        if input.kind == .paste {
+            try input.validate()
+            // Use this verified account’s pasteboard only. Keep the text out of Universal Clipboard and history.
+            let board = NSPasteboard.general
+            board.prepareForNewContents(with: .currentHostOnly)
+            let item = NSPasteboardItem()
+            guard item.setString(input.text ?? "", forType: .string),
+                  item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+                  item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")),
+                  board.writeObjects([item]) else { throw LocalMacError("Couldn’t set the account’s clipboard.") }
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down)
+                event?.flags = .maskCommand
+                try send(event)
+            }
+            return
+        }
         if input.kind == .reset {
             for key in keys.sorted() { try send(CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)) }
             keys.removeAll()

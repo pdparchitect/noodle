@@ -10,6 +10,22 @@ import XCTest
 /// Someone watching a browser live sees its tab strip above the page, drawn where nobody clicks
 /// it directly; their clicks on it select, close and open tabs.
 @MainActor final class BrowserLiveViewTests: XCTestCase {
+    func testPasteUsesSelectedEditorWithoutAPasteboard() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = BrowserLibrary(root: root), runtime = BrowserRuntime(library: library)
+        defer { runtime.shutdown() }
+        let browser = try library.create(name: "Work").id
+        let tab = try runtime.makeTab(browserID: browser)
+        tab.watched = true
+        let view = BrowserLiveView(browserID: browser, runtime: runtime)
+        _ = try await tab.evaluate("document.body.innerHTML='<textarea></textarea>'; document.querySelector('textarea').focus()")
+        let text = String(repeating: "é🙂", count: 2000) + "\nAnother line"
+        try await view.apply(.paste(text))
+        let value = try await tab.evaluate("return document.activeElement.value")
+        XCTAssertTrue(value as? String == text)
+    }
+
     func testTheTabStripDrawsOffscreenAndKnowsWhatWasClicked() async throws {
         let first = BrowserTabInfo(title: "DAWO.community"), second = BrowserTabInfo(title: "Service Bus")
         let strip = BrowserTabStripPicture()
@@ -94,8 +110,8 @@ import XCTest
         tab.watched = true
         let view = BrowserLiveView(browserID: browser, runtime: runtime)
         let point = (x: 200.0, y: BrowserLiveChrome.height + 200)
-        try view.apply(.pointer(.down, x: point.x, y: point.y, clickCount: 1))
-        try view.apply(.pointer(.up, x: point.x, y: point.y, clickCount: 1))
+        try await view.apply(.pointer(.down, x: point.x, y: point.y, clickCount: 1))
+        try await view.apply(.pointer(.up, x: point.x, y: point.y, clickCount: 1))
         for _ in 0..<250 where tab.info.error == nil && tab.surface.attachedSheet == nil {
             try await Task.sleep(for: .milliseconds(20))
         }

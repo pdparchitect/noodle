@@ -79,7 +79,7 @@ extension ExternalGate: @retroactive BrowserLending {
         dispatcher.failed = { [weak self] in self?.failure = $0 }
         dispatcher.liveView = { [unowned self] id in
             let view = BrowserLiveView(browserID: id, runtime: self)
-            return SurfaceStreamer(fullSize: true, capture: { try await view.picture() }, apply: { try view.apply($0) })
+            return SurfaceStreamer(fullSize: true, capture: { try await view.picture() }, canPaste: { true }, apply: { try await view.apply($0) })
         }
     }
     public func startServer(socket: URL? = nil) {

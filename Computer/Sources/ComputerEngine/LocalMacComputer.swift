@@ -452,6 +452,25 @@ private final class Once<T>: @unchecked Sendable {
             catch { DispatchQueue.main.async { [weak self] in self?.disconnect(error.localizedDescription) } }
         }
     }
+    var canPaste: Bool { isConnected && !disconnectExpected && status?.canControl == true && status?.canPaste == true }
+    private var pasting = false
+
+    /// Acknowledge this exact input. Never leave clipboard data waiting in the motion queue.
+    func paste(_ text: String, previewID: UUID? = nil, geometryID: UUID? = nil) async throws {
+        guard canPaste, !pasting, inputQueue.isEmpty, previewID.map({ windowPreviews[$0] != nil }) ?? true else {
+            throw ComputerError("Paste is unavailable right now.")
+        }
+        pasting = true
+        defer { pasting = false }
+        var event = LocalMacInput(.paste)
+        event.previewID = previewID
+        event.geometryID = geometryID
+        event.text = text
+        var request = LocalMacRequest(.input)
+        request.input = event
+        _ = try await call(request)
+    }
+
     func send(_ event: LocalMacInput) {
         guard !closed else { return }
         if !inputQueue.append(event) { recordInputFailure("Desktop input fell behind and was released. Try again.") }
@@ -649,9 +668,10 @@ extension LocalMacComputer: ComputerRuntime {
         ComputerLiveScreen(key: "desktop:\(session.id):\(ObjectIdentifier(self).hashValue)", capture: { [weak self] in
             self?.image.flatMap(LocalMacLiveView.picture)
         }, apply: { [weak self] input in
-            guard let self, let size = image?.size else { return }
+            guard let self, let size = image?.size else { throw ComputerError("Desktop closed.") }
+            if case .paste(let text) = input { return try await paste(text) }
             LocalMacLiveView.events(for: input, size: size).forEach(send)
-        }, shown: { [weak self] stream, pixels in self?.showDesktop(in: stream, pixels: pixels) })
+        }, canPaste: { [weak self] in self?.canPaste == true }, shown: { [weak self] stream, pixels in self?.showDesktop(in: stream, pixels: pixels) })
     }
 }
 

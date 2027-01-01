@@ -3,10 +3,30 @@
 
 import Foundation
 import CoreGraphics
+import ComputerBridge
 import XCTest
 @testable import LocalMacCore
 
 final class BoundaryTests: XCTestCase {
+    func testPasteHasItsOwnBoundAndSurvivesTheTargetAccountWire() throws {
+        var request = LocalMacRequest(.input)
+        let text = "é🙂\n" + String(repeating: "\u{1}", count: SurfacePaste.maximumBytes - 7)
+        request.input = LocalMacInput(.paste)
+        request.input?.text = text
+        try request.validate()
+        let sent = try JSONEncoder().encode(request)
+        XCTAssertLessThan(sent.count, LocalMacWire.maximum)
+        let decoded = try LocalMacWire.decode(LocalMacRequest.self, from: sent)
+        XCTAssertEqual(decoded.input?.text, text)
+        for bad in [text + "a", "", "\0"] {
+            request.input?.text = bad
+            XCTAssertThrowsError(try request.validate())
+        }
+        request.input = LocalMacInput(.text)
+        request.input?.text = text
+        XCTAssertThrowsError(try request.validate())
+    }
+
     func testPointerMappingExcludesCapturePadding() {
         let display = LocalMacDisplay()
         let wide = CGRect(x: 0, y: 0, width: 3440, height: 1440)

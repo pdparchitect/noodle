@@ -382,16 +382,17 @@ public enum ComputerExternalPeer {
         guard let screen = runtime.liveScreen(in: session) else {
             throw ComputerBridgeError("The desktop is still starting. Try again in a minute.")
         }
-        let stream = streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply)
+        let stream = streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, canPaste: screen.canPaste, apply: screen.apply)
         stream.fitChanged = { [weak stream] pixels in if let stream { screen.shown(stream, pixels) } }
         stream.attach(socket)
     }
 
     private func streamer(_ key: String, session: ComputerSession, runtime: any ComputerRuntime,
                           capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
+                          canPaste: @escaping @MainActor () -> Bool,
                           apply: @escaping @MainActor (SurfaceInput) async throws -> Void) -> SurfaceStreamer {
         if let existing = surfaces[key] { return existing.streamer }
-        let streamer = SurfaceStreamer(fullSize: true, capture: capture, apply: apply)
+        let streamer = SurfaceStreamer(fullSize: true, capture: capture, canPaste: canPaste, apply: apply)
         // A live view goes with the run it showed, at once and however that ended, as ncomputerd ends its own: one kept
         // would hold bots off, and show the stopped run's screen when the computer started again.
         let end = session.$phase.combineLatest(session.$runtime).sink { [weak self] phase, current in

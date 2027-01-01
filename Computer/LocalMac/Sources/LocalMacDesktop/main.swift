@@ -39,6 +39,7 @@ import Darwin
         var value = LocalMacStatus(screenCapture: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted(),
             postEvents: CGPreflightPostEventAccess(), display: session.account.display,
             setupRunning: apps.contains { $0.bundleIdentifier == "com.apple.SetupAssistant" }, detail: capture.error)
+        value.canPaste = true
         value.displayID = capture.displayID
         value.focusedWindow = focusedWindow
         return value
@@ -186,6 +187,7 @@ import Darwin
                 }
                 let focused = AccountWindowFocus.read(session: session, displayBounds: capture.bounds)
                 if focused?.window.hasSameIdentity(as: target) != true {
+                    if input.kind == .paste { throw LocalMacError("Select the window again before pasting.") }
                     // Hover/release events never steal focus from a different root.
                     guard [.activate, .down, .scroll, .keyDown, .text].contains(input.kind) else {
                         if inputOwner == id { resetInput() }

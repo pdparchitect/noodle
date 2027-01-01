@@ -59,6 +59,17 @@ final class DesktopSurfaceTests: XCTestCase {
         XCTAssertEqual(guest.readData(ofLength: 8), Data([5]) + words([3]) + Data("hé".utf8))
     }
 
+    func testGuestPasteUsesTheClipboardFrameForLongTextAndRejectsOverflow() async throws {
+        let (surface, guest) = try pair()
+        let text = String(repeating: "🙂é", count: 1000) + "\nNext"
+        do { try await surface.paste(String(repeating: "x", count: SurfacePaste.maximumBytes + 1)); XCTFail() } catch {}
+        let bytes = Data(text.utf8)
+        let read = Task.detached { guest.readData(ofLength: 5 + bytes.count) }
+        try await surface.send(.paste(text))
+        let received = await read.value
+        XCTAssertTrue(received == Data([6]) + words([UInt32(bytes.count)]) + bytes)
+    }
+
     func testClipboardMovesOnlyOnExplicitCopyAndPaste() async throws {
         let (surface, guest) = try pair()
         try await surface.paste("héllo")

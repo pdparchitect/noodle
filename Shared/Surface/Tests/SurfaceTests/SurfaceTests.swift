@@ -8,9 +8,124 @@ import Darwin
 import Foundation
 @testable import Surface
 import VideoToolbox
+import WebKit
 import XCTest
 
 final class SurfaceTests: XCTestCase {
+    @MainActor func testPasteRequiresLiveCapabilityAndFocusWithoutKeepingTextForReconnect() {
+        let session = SurfacePasteSession()
+        let text = String(repeating: "é😄\n", count: 3000)
+        var focused = true, reads = 0, sent = 0
+        func paste(loseFocus: Bool = false) {
+            session.paste(focused: { focused }, read: {
+                reads += 1
+                if loseFocus { focused = false }
+                return text
+            }, send: { XCTAssertEqual($0, text); sent += 1 })
+        }
+        paste()
+        XCTAssertEqual(reads, 0)
+        session.receive(.available(true))
+        paste(loseFocus: true)
+        paste()
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(sent, 0)
+        focused = true
+        paste()
+        paste()
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(sent, 1)
+        session.disconnect()
+        session.receive(.accepted)
+        paste()
+        XCTAssertEqual(reads, 2)
+        session.receive(.available(true))
+        XCTAssertEqual(sent, 1)
+        paste()
+        session.receive(.failed("Unavailable"))
+        XCTAssertNotNil(session.problem)
+        XCTAssertEqual(sent, 2)
+    }
+
+    @MainActor func testStreamPasteIsBoundedAndErrorsDoNotEchoText() async throws {
+        let text = String(repeating: "é", count: SurfacePaste.maximumBytes / 2)
+        var calls = 0
+        let streamer = SurfaceStreamer(capture: { nil }, canPaste: { true }, apply: { input in
+            calls += 1
+            if calls == 1 { throw NSError(domain: text, code: 5) }
+            XCTAssertEqual(input, .paste(text))
+        })
+        defer { streamer.stop() }
+        let (host, viewer) = try pair()
+        streamer.attach(host)
+        for value in [text + "x", text, text] { viewer.send(SurfaceControl.input(.paste(value)).encoded) }
+        let task = Task {
+            var replies = [SurfacePaste]()
+            for await frame in viewer.frames {
+                if let message = SurfacePaste(frame) { replies.append(message) }
+                if replies.count == 4 { break }
+            }
+            return replies
+        }
+        let timeout = Task { try await Task.sleep(for: .seconds(5)); task.cancel() }
+        defer { timeout.cancel() }
+        let replies = await task.value
+        XCTAssertEqual(replies.count, 4)
+        XCTAssertEqual(replies.first, .available(true))
+        XCTAssertEqual(replies.last, .accepted)
+        XCTAssertEqual(calls, 2)
+        for reply in replies.dropFirst().dropLast() {
+            guard case .failed(let why) = reply else { return XCTFail() }
+            XCTAssertFalse(why.contains("é"))
+        }
+    }
+
+    @MainActor func testPasteMenuAndShortcutUseOnlyTheFocusedView() throws {
+        final class Window: NSWindow { override var isKeyWindow: Bool { true } }
+        _ = NSApplication.shared
+        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                            styleMask: .borderless, backing: .buffered, defer: true)
+        let feed = SurfaceFeed()
+        feed.receive([SurfacePacket(sequence: 1, keyFrame: true, width: 100, height: 50, parameterSets: [], sample: Data())])
+        let view = SurfaceNSView(feed: feed)
+        window.contentView = view
+        let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                    timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                    characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        let value = "é🙂\nNext"
+        var reads = 0, sends = 0
+        view.clipboardText = { reads += 1; return value }
+        view.control = { if case .input(.paste(let text)) = $0 { XCTAssertEqual(text, value); sends += 1 } }
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertTrue(view.performKeyEquivalent(with: shortcut))
+        XCTAssertEqual(reads, 0, "An old peer cannot receive Paste")
+        feed.paste.receive(.available(true))
+        XCTAssertTrue(view.performKeyEquivalent(with: shortcut))
+        feed.paste.receive(.accepted)
+        XCTAssertTrue(view.tryToPerform(#selector(NSText.paste(_:)), with: nil))
+        feed.paste.receive(.accepted)
+        window.makeFirstResponder(nil)
+        view.paste(nil)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(sends, 2)
+    }
+
+    @MainActor func testPasteIntoFocusedEditorOnly() async throws {
+        let web = WKWebView()
+        let text = String(repeating: "🌊 é' <b>", count: 600) + "\nSecond line"
+        _ = try await web.evaluateJavaScript("document.body.innerHTML='<textarea></textarea><div contenteditable></div><input readonly>'")
+        for selector in ["textarea", "div"] {
+            _ = try await web.evaluateJavaScript("document.querySelector('\(selector)').focus()")
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value ?? document.activeElement.innerText")
+            XCTAssertTrue(result as? String == text, selector)
+        }
+        for action in ["document.querySelector('input').focus()", "document.activeElement.blur()"] {
+            _ = try await web.evaluateJavaScript(action)
+            do { try await SurfaceEditor.paste(text, in: web); XCTFail("No editable focus") } catch {}
+        }
+    }
+
     private func image(width: Int, height: Int, gray: CGFloat) -> CGImage {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

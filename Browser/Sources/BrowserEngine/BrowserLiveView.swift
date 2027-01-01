@@ -115,7 +115,13 @@ struct BrowserLiveChrome: View {
                                        searchEngine: { UserDefaults.standard.string(forKey: "BrowserSearchEngine") ?? "duckduckgo" })
     }
 
-    func apply(_ input: SurfaceInput) throws { try controls.apply(input, target: strip.target(at:)) }
+    func apply(_ input: SurfaceInput) async throws {
+        if case .paste(let text) = input, controls.draft == nil {
+            guard let tab = try controls.selectedTab(controls.profile()) as? BrowserTab else { throw BrowserError("No selected tab.") }
+            return try await SurfaceEditor.paste(text, in: tab.web)
+        }
+        try controls.apply(input, target: strip.target(at:))
+    }
 
     func picture() async throws -> (image: CGImage, size: CGSize) {
         let profile = try controls.profile()

@@ -153,8 +153,8 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       guard let session else { return nil }
       guard let web = try session.runningPage() as? WebRunner else { return nil }
       return (try await web.surface(), session.size)
-    }, apply: { [weak session, weak dispatcher] input in
-      guard let session, let dispatcher else { return }
+    }, canPaste: { true }, apply: { [weak session, weak dispatcher] input in
+      guard let session, let dispatcher else { throw CocoaError(.featureUnsupported) }
       try await dispatcher.deliver(input, to: session)
     })
     streamer.watchingChanged = { [weak session] _ in session?.watchingChanged() }

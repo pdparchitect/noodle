@@ -3,6 +3,24 @@
 
 #if os(macOS)
 import AppKit
+import WebKit
+
+/// Insert plain text in the active editor only. Never give the page clipboard access or evaluate the text as code.
+@MainActor public enum SurfaceEditor {
+    public static func paste(_ text: String, in web: WKWebView) async throws {
+        guard SurfacePaste.rejection(for: text) == nil else { throw CocoaError(.featureUnsupported) }
+        let inserted = try await web.callAsyncJavaScript("""
+            let field = document.activeElement;
+            while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+            if (!field || field.disabled || field.readOnly) return false;
+            if (!(field.isContentEditable || field.matches("textarea") ||
+                  (field.matches("input") && ["text","email","tel","url","search","password"].includes(field.type)))) return false;
+            return document.execCommand("insertText", false, text);
+            """, arguments: ["text": text], in: nil, contentWorld: .defaultClient)
+        guard inserted as? Bool == true else { throw CocoaError(.featureUnsupported) }
+    }
+}
+
 
 /// Delivers what a person did to a surface into the view that draws it, as real mouse, key and
 /// scroll events. Keep one per surface: a press and its release go to the same view.
@@ -35,7 +53,8 @@ import AppKit
             case .up: pressed = nil; target.mouseUp(with: event)
             }
         // A context menu runs its own event loop, which a view off screen would never end.
-        case .secondary, .paste:
+        case .paste: throw CocoaError(.featureUnsupported)
+        case .secondary:
             return
         case .scroll(let x, let y, let dx, let dy):
             guard let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,

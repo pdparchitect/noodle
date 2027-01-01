@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Paste plain text into the address bar or a focused field while watching a browser live.
+
 ## [0.25.1] - 2027-01-01
 
 ### Changed

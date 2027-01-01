@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Tap Paste beside the keyboard control to send text to a live computer, browser or noodlet. Only the text you choose to paste is sent.
+
 ## [0.74.0] - 2027-01-01
 
 ### Added

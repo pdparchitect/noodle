@@ -3,6 +3,7 @@
 
 import AppKit
 import LocalMacCore
+import Surface
 import SwiftUI
 
 public struct LocalMacSurface: NSViewRepresentable {
@@ -149,8 +150,21 @@ public final class LocalMacImageView: NSView {
     public override func otherMouseUp(with event: NSEvent) { pointer(event, kind: .up) }
     public override func otherMouseDragged(with event: NSEvent) { pointer(event, kind: .move) }
     public override func scrollWheel(with event: NSEvent) { pointer(event, kind: .scroll) }
+    private let pasteAction = DesktopPaste()
+    @objc func paste(_ sender: Any?) {
+        guard let runtime else { return }
+        let preview = previewID
+        let geometry = displayedGeometry?.geometryID
+        pasteAction.perform(in: self, ready: {
+            self.active && self.runtime === runtime && runtime.canPaste && self.previewID == preview
+                && (preview == nil ? runtime.image != nil :
+                    self.displayedGeometry?.previewID == preview && self.displayedGeometry?.geometryID == geometry)
+        }, write: { try await runtime.paste($0, previewID: preview, geometryID: preview == nil ? nil : geometry) })
+    }
+
     private func key(_ event: NSEvent, kind: LocalMacInput.Kind) {
         guard active else { return }
+        if event.isSurfacePaste { if !event.isARepeat { paste(nil) }; return }
         interacting = true
         var input = LocalMacInput(kind); input.key = event.keyCode; input.flags = event.cgEvent?.flags.rawValue ?? 0
         send(input)

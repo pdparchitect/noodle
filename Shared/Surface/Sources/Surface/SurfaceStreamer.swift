@@ -28,6 +28,8 @@ import Foundation
     private static let behind = 3
 
     private let capture: @MainActor () async throws -> (image: CGImage, size: CGSize)?
+    private let canPaste: @MainActor () -> Bool
+    private var pasting = false
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private let encoder: EncoderQueue
     private let fps: Int
@@ -61,7 +63,9 @@ import Foundation
     /// `fullSize` is for text, as `SurfaceEncoder` has it.
     public init(fps: Int = 60, maxPixelSize: Int = 1600, fullSize: Bool = false,
                 capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
+                canPaste: @escaping @MainActor () -> Bool = { false },
                 apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
+        self.canPaste = canPaste
         self.capture = capture
         self.apply = apply
         encoder = EncoderQueue(SurfaceEncoder(maxPixelSize: maxPixelSize, fps: Int32(fps), fullSize: fullSize))
@@ -91,6 +95,7 @@ import Foundation
         let id = ObjectIdentifier(socket)
         let first = viewers.isEmpty
         viewers[id] = Viewer(socket: socket)
+        if canPaste() { socket.send(SurfacePaste.available(true).encoded) }
         if notice != nil { socket.send(SurfaceStatus(notice: notice).encoded) }
         wantsKeyFrame = true
         wake()
@@ -122,6 +127,25 @@ import Foundation
 
     private func handle(_ control: SurfaceControl, from id: ObjectIdentifier) async {
         switch control {
+        case .input(.paste(let text)):
+            guard let socket = viewers[id]?.socket, !socket.isClosed else { return }
+            if let reason = SurfacePaste.rejection(for: text) {
+                socket.send(SurfacePaste.failed(reason).encoded)
+                return
+            }
+            guard !pasting, canPaste() else {
+                socket.send(SurfacePaste.failed("Paste is unavailable right now.").encoded)
+                return
+            }
+            pasting = true
+            defer { pasting = false }
+            do {
+                try await apply(.paste(text))
+                socket.send(SurfacePaste.accepted.encoded)
+                wake()
+            } catch {
+                socket.send(SurfacePaste.failed("Couldn’t paste. Check the focused field and try again.").encoded)
+            }
         case .input(let input):
             wake()
             try? await apply(input)

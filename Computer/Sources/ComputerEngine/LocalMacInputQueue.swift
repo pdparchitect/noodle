@@ -7,6 +7,7 @@ import LocalMacCore
 /// Coalesce consecutive motion, retaining the order of every button/key edge.
 struct LocalMacInputQueue {
     private var events: [LocalMacInput] = []
+    var isEmpty: Bool { events.isEmpty }
     mutating func append(_ event: LocalMacInput) -> Bool {
         if event.kind == .reset {
             if let id = event.previewID {

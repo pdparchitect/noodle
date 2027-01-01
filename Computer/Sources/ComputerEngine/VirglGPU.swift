@@ -706,9 +706,10 @@ public final class VirglScreenView: NSView, DesktopDisplayView {
 
     // ⌘C and ⌘V, and Copy and Paste in the Edit menu, copy and paste between the Mac and the guest.
     @objc func copy(_ sender: Any?) { transfer(copying: true) }
+    private let pasteAction = DesktopPaste()
     @objc func paste(_ sender: Any?) { transfer(copying: false) }
     private func clipboardKey(_ event: NSEvent) -> Bool? {
-        guard native != nil, event.type == .keyDown,
+        guard window?.firstResponder === self, native != nil, event.type == .keyDown,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return nil }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "c": return true
@@ -719,11 +720,13 @@ public final class VirglScreenView: NSView, DesktopDisplayView {
     private func transfer(copying: Bool) {
         guard let native else { return }
         let pasteboard = pasteboard
+        if !copying {
+            pasteAction.perform(in: self, ready: { self.native === native && native.machine != nil },
+                                read: { pasteboard.string(forType: .string) }, write: { try await native.surface.paste($0) })
+            return
+        }
         Task { @MainActor in
-            if !copying {
-                guard let text = pasteboard.string(forType: .string) else { return }
-                try? await native.surface.paste(text)
-            } else if let text = try? await native.surface.copy(), !text.isEmpty {
+            if let text = try? await native.surface.copy(), !text.isEmpty {
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
             }

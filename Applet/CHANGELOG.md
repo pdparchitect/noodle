@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Paste plain text into a focused field while watching a noodlet live.
+
 ## [0.42.0] - 2027-01-01
 
 ### Added
