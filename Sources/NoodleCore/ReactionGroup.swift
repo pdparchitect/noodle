@@ -4,6 +4,21 @@
 import Foundation
 import struct HubWire.ReactionPart
 
+/// The same emoji can be chosen independently on several bubbles or on the whole message.
+public struct ReactionKey: Hashable, Sendable {
+    public let emoji: String
+    public let part: ReactionPart?
+
+    public init(emoji: String, part: ReactionPart?) {
+        self.emoji = emoji
+        self.part = part
+    }
+}
+
+extension MessageReaction {
+    public var key: ReactionKey { ReactionKey(emoji: emoji, part: part) }
+}
+
 /// One emoji among a message's reactions, with everyone who chose it, as the Mac's badges and Windows' chips show it.
 public struct ReactionGroup: Equatable, Sendable {
     public let emoji: String
@@ -21,14 +36,10 @@ public struct ReactionGroup: Equatable, Sendable {
 extension ChatMessage {
     /// Each emoji once per target, in the order it was first chosen.
     public var reactionGroups: [ReactionGroup] {
-        struct Target: Hashable {
-            let emoji: String
-            let part: ReactionPart?
-        }
-        var order: [Target] = []
-        var groups: [Target: [MessageReaction]] = [:]
+        var order: [ReactionKey] = []
+        var groups: [ReactionKey: [MessageReaction]] = [:]
         for reaction in reactions ?? [] {
-            let target = Target(emoji: reaction.emoji, part: reaction.part)
+            let target = reaction.key
             if groups[target] == nil { order.append(target) }
             groups[target, default: []].append(reaction)
         }

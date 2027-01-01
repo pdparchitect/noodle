@@ -4,6 +4,7 @@
 
 ### Added
 
+- Paired devices can catch up on reactions to older messages after reconnecting without downloading chat history again.
 - Reactions keep the words or file they belong to across paired devices and hosted bots.
 - Admins can let people share a noodlet with everyone on the Hub or selected people, without a chat. Updates keep the Hub’s data and each person’s saves.
 

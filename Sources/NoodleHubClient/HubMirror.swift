@@ -18,6 +18,7 @@ import Observation
         var conversation: UUID
         /// How many of the Hub's messages this copy has.
         var synced: Int
+        var reactionCursor: LinkReactionCursor?
         /// The Hub's profile for the harness, which means nothing on this Mac.
         var profile: UUID?
         /// The Hub's background for the conversation, as last copied here.
@@ -39,6 +40,7 @@ import Observation
         var remote: UUID
         var conversation: UUID
         var synced: Int
+        var reactionCursor: LinkReactionCursor?
         var background: LinkBackground?
         var pinnedAt: Date?
         /// How it notifies this Mac's user, as the Hub last said. Nil for every reply.
@@ -73,6 +75,7 @@ import Observation
         var remote: UUID
         var local: UUID
         var synced: Int
+        var reactionCursor: LinkReactionCursor?
         var background: LinkBackground?
     }
 
@@ -379,8 +382,8 @@ import Observation
     public var localConversationIDs: [UUID] { threads.map(\.local).filter { !keeps($0) } }
 
     private var threads: [Thread] {
-        entries.map { Thread(remote: $0.remoteConversation, local: $0.conversation, synced: $0.synced, background: $0.background) }
-            + groups.map { Thread(remote: $0.remote, local: $0.conversation, synced: $0.synced, background: $0.background) }
+        entries.map { Thread(remote: $0.remoteConversation, local: $0.conversation, synced: $0.synced, reactionCursor: $0.reactionCursor, background: $0.background) }
+            + groups.map { Thread(remote: $0.remote, local: $0.conversation, synced: $0.synced, reactionCursor: $0.reactionCursor, background: $0.background) }
     }
 
     /// A conversation's ID on the Hub, as the person's other devices know it.
@@ -1086,8 +1089,8 @@ import Observation
     /// Brings bots and messages up to date with the Hub, and sends what is waiting here.
     public func sync() async {
         do {
-            try await syncBots()
-            do { try await syncGroups() } catch {
+            var cursors = try await syncBots()
+            do { cursors.merge(try await syncGroups()) { _, group in group } } catch {
                 // A Hub from before groups says it does not know the request; it has none to copy.
             }
             try await keepCopies()
@@ -1109,6 +1112,7 @@ import Observation
             try await sendPersonReactions(using: pairing.response(to:))
             try await sendOwnReactionsAndEffects()
             try await sendOwnDeliveries()
+            try await refreshReactions(cursors)
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -1155,9 +1159,11 @@ import Observation
                     hosting.heard(event)
                     switch event {
                     case .botsChanged:
-                        try await syncBots()
+                        let cursors = try await syncBots()
+                        try await refreshReactions(cursors)
                     case .groupsChanged:
-                        try await syncGroups()
+                        let cursors = try await syncGroups()
+                        try await refreshReactions(cursors)
                         try await keepCopies()
                     case .conversationChanged(let id, _):
                         try await syncMessages(id)
@@ -1224,7 +1230,7 @@ import Observation
         hosting.isConnected = false
     }
 
-    private func syncBots() async throws {
+    private func syncBots() async throws -> [UUID: LinkReactionCursor] {
         guard case .bots(let listed) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         await pairing.fetchPictures(listed)
         let bots = pairing.keptPictures(listed)
@@ -1257,6 +1263,9 @@ import Observation
         for bot in bots {
             if let upTo = bot.readUpTo, let entry = entries.first(where: { $0.remote == bot.id }) { onRead?(entry.conversation, upTo) }
         }
+        var cursors = [UUID: LinkReactionCursor]()
+        for item in bots { cursors[item.conversationID] = item.reactionCursor }
+        return cursors
     }
 
     /// Puts each bot's tasks, as last listed, beside its copy here, in this Mac's conversations and bots.
@@ -1313,7 +1322,7 @@ import Observation
         try await pairing.endShare(id, of: entry.remote)
     }
 
-    private func syncGroups() async throws {
+    private func syncGroups() async throws -> [UUID: LinkReactionCursor] {
         guard case .groups(let listed) = try await pairing.request(.groups) else { throw LinkError("The Hub sent an unexpected answer.") }
         try keepElsewhere(listed)
         var changed = false
@@ -1347,6 +1356,9 @@ import Observation
         for group in listed {
             if let upTo = group.readUpTo, let entry = groups.first(where: { $0.remote == group.id }) { onRead?(entry.conversation, upTo) }
         }
+        var cursors = [UUID: LinkReactionCursor]()
+        for item in listed { cursors[item.id] = item.reactionCursor }
+        return cursors
     }
 
     /// This Mac's user read a conversation here, up to its latest message the Hub has; their other devices show it read.
@@ -1429,34 +1441,15 @@ import Observation
     }
 
     private func syncPage(_ thread: Thread, revisitCards: Bool) async throws -> LinkMessages {
-        // Limit the look back for offline reactions. Even an unchanged conversation
-        // sends the full text of every message we revisit. Catch up in normal pages
-        // if the newest ten messages do not reach the saved cursor.
-        let revisit = revisitCards && thread.synced > 0
-        guard case .messages(var page) = try await pairing.request(.messagePage(LinkMessagePage(
-            conversationID: thread.remote, after: revisit ? nil : thread.synced, limit: revisit ? 10 : 100))) else {
+        guard case .messages(let page) = try await pairing.request(.messagePage(LinkMessagePage(
+            conversationID: thread.remote, after: thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
-        }
-        if revisit, (page.start ?? Int.max) > thread.synced {
-            guard case .messages(let next) = try await pairing.request(.messagePage(LinkMessagePage(
-                conversationID: thread.remote, after: thread.synced, limit: 100))) else {
-                throw LinkError("The Hub sent an unexpected answer.")
-            }
-            page = next
         }
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
         let existing = try await repository.readMessages(conversationID: local)
-        if revisitCards {
-            try await refreshToolRequests(in: thread, messages: existing)
-            let copies = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            for message in page.messages {
-                guard let copy = copies[message.id], !message.reactions.isEmpty || copy.reactions?.isEmpty == false else { continue }
-                try await copyReactions(of: message, to: copy, in: thread)
-            }
-            page.messages = Array(page.messages.dropFirst(max(0, thread.synced - (page.start ?? thread.synced))))
-        }
+        if revisitCards { try await refreshToolRequests(in: thread, messages: existing) }
         var known = Set(existing.map(\.id))
         var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
@@ -1519,7 +1512,7 @@ import Observation
             copy.toolRequest = mirroredRequest(message, in: thread)
             // A new mirror gets existing badges without manufacturing new reaction events.
             if !message.reactions.isEmpty {
-                copy.reactions = mirroredReactions(of: message, in: copy).map {
+                copy.reactions = mirroredReactions(message.reactions, in: copy).map {
                     MessageReaction(id: UUID(), author: $0.author, emoji: $0.emoji, createdAt: message.createdAt, part: $0.part)
                 }
             }
@@ -1549,6 +1542,89 @@ import Observation
         VoiceCallRecord(agentID: entries.first { $0.remote == record.botID }?.agent ?? record.botID, endedAt: record.endedAt,
                         lines: record.lines.map { VoiceCallLine($0.speaker == .you ? .person : .bot, $0.text, at: $0.at) },
                         unanswered: record.unanswered.map { $0 == .declined ? .declined : .missed }, reason: record.reason)
+    }
+
+    private func refreshReactions(_ cursors: [UUID: LinkReactionCursor]) async throws {
+        for thread in threads {
+            guard let cursor = cursors[thread.remote], cursor != thread.reactionCursor else { continue }
+            try await syncReactions(in: thread.remote, advertised: cursor, using: pairing.request)
+        }
+    }
+
+    /// A live update or a successful send can change the transcript without advancing
+    /// the cursor. Invalidate an older comparison before it can overwrite that badge.
+    @ObservationIgnored private var comparingReactions: [UUID: UUID] = [:]
+
+    /// Only a complete comparison advances the cursor. Replaying a page after a lost
+    /// connection is harmless, and a reset never clears badges from an incomplete list.
+    func syncReactions(in remote: UUID, advertised: LinkReactionCursor?,
+                       using request: @MainActor (LinkRequest) async throws -> LinkResponse) async throws {
+        guard let advertised, let original = thread(remote: remote), original.reactionCursor != advertised else { return }
+        let token = UUID()
+        comparingReactions[remote] = token
+        defer { if comparingReactions[remote] == token { comparingReactions[remote] = nil } }
+        let after = original.reactionCursor
+        var restarted = false
+        var next: String?
+        var seen = Set<String>()
+        var states = [UUID: [LinkReaction]]()
+        var cursor: LinkReactionCursor?
+        var reset = false
+        while true {
+            try Task.checkCancellation()
+            let query = LinkReactionSync(conversationID: remote, after: after, continuation: next)
+            guard case .reactionPage(let page) = try await request(.reactionSync(query)) else {
+                throw LinkError("The Hub sent an unexpected answer.")
+            }
+            guard comparingReactions[remote] == token else { return }
+            if let previous = cursor, previous != page.cursor || reset != page.reset {
+                // A restore during paging can invalidate the snapshot. Restart once
+                // from the saved position without combining two different histories.
+                guard !restarted else { throw LinkError("The Hub changed the reaction history. Try again.") }
+                restarted = true
+                states.removeAll()
+                seen.removeAll()
+                cursor = nil
+                next = nil
+                continue
+            }
+            cursor = page.cursor
+            reset = page.reset
+            for item in page.items { states[item.messageID, default: []].append(contentsOf: item.reactions) }
+            guard let continuation = page.continuation else { break }
+            guard seen.insert(continuation).inserted else { throw LinkError("The Hub repeated a reaction page.") }
+            next = continuation
+        }
+
+        let messages = try await repository.readMessages(conversationID: original.local)
+        guard comparingReactions[remote] == token, let cursor,
+              let current = thread(remote: remote), current.local == original.local,
+              current.reactionCursor == after else { return }
+        var changes = [UUID: [MessageReaction]]()
+        for message in messages {
+            guard states[message.id] != nil || (reset && message.reactions?.isEmpty == false) else { continue }
+            changes[message.id] = mirroredReactions(states[message.id] ?? [], in: message).map {
+                MessageReaction(id: UUID(), author: $0.author, emoji: $0.emoji, createdAt: message.createdAt, part: $0.part)
+            }
+        }
+        var keep = [UUID: Set<ReactionKey>]()
+        for pending in pendingReactions where pending.conversationID == remote {
+            keep[pending.messageID, default: []].insert(ReactionKey(emoji: pending.emoji, part: pending.part))
+        }
+        var authors = Set(localAgentIDs.union(elsewhere.keys).map(MessageAuthor.agent))
+        authors.insert(.user)
+        try Task.checkCancellation()
+        // Apply alongside the pending choices on this actor, without yielding between
+        // taking their snapshot and committing it. No catch-up change wakes a bot.
+        if !changes.isEmpty {
+            try repository.replaceMirroredReactions(conversationID: original.local, byMessage: changes,
+                                                     authors: authors, preserving: keep)
+        }
+        if let entry = entries.first(where: { $0.remoteConversation == remote }) {
+            update(entry.remote) { $0.reactionCursor = cursor }
+        } else {
+            setGroup(original.local) { $0.reactionCursor = cursor }
+        }
     }
 
     private func setSynced(_ count: Int, in remote: UUID) {
@@ -1792,9 +1868,9 @@ import Observation
         let part: ReactionPart?
     }
 
-    private func mirroredReactions(of message: LinkMessage, in copy: ChatMessage) -> [Reaction] {
+    private func mirroredReactions(_ reactions: [LinkReaction], in copy: ChatMessage) -> [Reaction] {
         var seen = Set<Reaction>()
-        return message.reactions.compactMap { reaction in
+        return reactions.compactMap { reaction in
             let author: MessageAuthor
             switch reaction.author {
             case .you: author = .user
@@ -1811,6 +1887,8 @@ import Observation
 
     /// Copy decisions and reactions in place. This Mac's own bots' reactions are made here.
     func copyChanges(of message: LinkMessage) async throws {
+        comparingReactions[message.conversationID] = nil
+        defer { comparingReactions[message.conversationID] = nil }
         guard let thread = thread(remote: message.conversationID),
               let copy = try await repository.readMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
         if let card = mirroredRequest(message, in: thread), copy.toolRequest?.state == .waiting, card.state != .waiting {
@@ -1821,7 +1899,7 @@ import Observation
 
     private func copyReactions(of message: LinkMessage, to copy: ChatMessage, in thread: Thread) async throws {
         let standIns = localAgentIDs
-        let wanted = Set(mirroredReactions(of: message, in: copy))
+        let wanted = Set(mirroredReactions(message.reactions, in: copy))
         let present = Set((copy.reactions ?? []).compactMap { reaction -> Reaction? in
             switch reaction.author {
             case .user: Reaction(author: .user, emoji: reaction.emoji, part: reaction.part)
@@ -1991,7 +2069,7 @@ import Observation
             avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
             avatarImageData: draft.avatarImageData, backstory: draft.backstory, id: free ? bot.id : UUID())
         entries.append(Entry(remote: bot.id, remoteConversation: bot.conversationID, agent: created.agent.id,
-                             conversation: created.conversation.id, synced: 0, profile: draft.profile, owner: bot.owner,
+                             conversation: created.conversation.id, synced: 0, reactionCursor: bot.reactionCursor, profile: draft.profile, owner: bot.owner,
                              sharedWith: bot.sharedWith, canCall: bot.canCall, pinnedAt: bot.pinnedAt,
                              imageGeneration: draft.imageGeneration))
         save()
@@ -2072,7 +2150,7 @@ import Observation
                                                       participantIDs: localAgents(group.draft.botIDs),
                                                       existingAgents: try repository.loadAgents(),
                                                       leadID: group.draft.leadID.flatMap { localAgents([$0]).first })
-        groups.append(GroupEntry(remote: group.id, conversation: conversation.id, synced: 0, pinnedAt: group.pinnedAt,
+        groups.append(GroupEntry(remote: group.id, conversation: conversation.id, synced: 0, reactionCursor: group.reactionCursor, pinnedAt: group.pinnedAt,
                                  notifications: group.notifications, filling: filling ? true : nil))
         saveGroups()
         guard let archivedAt = group.archivedAt else { return conversation }

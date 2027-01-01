@@ -564,17 +564,179 @@ import XCTest
         XCTAssertTrue(messages.allSatisfy { $0.createdAt <= local.createdAt })
     }
 
-    func testReconnectBeyondReactionLookbackDoesNotSkipNewMessages() async throws {
+    func testReconnectKeepsNewMessagesInOrderAndCatchesUpAnOlderReaction() async throws {
         let f = try await fixture(), mirror = f.mirror()
         let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
         for index in 0...11 {
-            _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Reply \(index)")
-            if index == 0 { await mirror.sync() }
+            let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Reply \(index)")
+            if index == 0 {
+                f.hub.bots.checkForChanges()
+                await mirror.sync()
+                XCTAssertNil(mirror.error)
+                _ = try f.hub.repository.setReaction(conversationID: bot.conversationID, messageID: reply.id, author: .user,
+                                                     emoji: "👍", present: true, part: .init(text: reply.body))
+            }
         }
+        f.hub.bots.checkForChanges()
         await mirror.sync()
         XCTAssertNil(mirror.error)
         let local = try XCTUnwrap(mirror.localConversation(remote: bot.conversationID))
-        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), (0...11).map { "Reply \($0)" })
+        let messages = try f.local.loadMessages(conversationID: local)
+        XCTAssertEqual(messages.map(\.body), (0...11).map { "Reply \($0)" })
+        XCTAssertEqual(messages.first?.reactions?.compactMap(\.part), [ReactionPart(text: "Reply 0")])
+        XCTAssertNil(messages.first?.reactionChanges)
+    }
+
+    func testOlderReactionPageCannotUndoALiveChangeOrAcknowledgedSend() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?")
+        f.hub.bots.checkForChanges()
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        let cursor = LinkReactionCursor(sequence: 1, changeID: UUID())
+        let tea = ReactionPart(text: "Tea?")
+        for localSend in [false, true] {
+            let emoji = localSend ? "🎉" : "👍"
+            var pages = 0
+            try await mirror.syncReactions(in: id, advertised: cursor) { request in
+                guard case .reactionSync(let query) = request else { throw LinkError("Expected reaction sync.") }
+                pages += 1
+                if query.continuation == nil {
+                    return .reactionPage(.init(cursor: cursor, reset: true, items: [
+                        .init(messageID: reply.id, reactions: [])
+                    ], continuation: "next"))
+                }
+                let update = LinkMessage(id: reply.id, conversationID: id, author: .bot(bot.id), body: reply.body,
+                                         createdAt: reply.createdAt, delivered: true,
+                                         reactions: [.init(author: .you, emoji: emoji, part: tea)])
+                if localSend {
+                    let copy = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+                    try f.local.togglePersonReaction(emoji, on: copy, part: tea)
+                    try mirror.queueReaction(emoji, on: copy, part: tea)
+                    try await mirror.sendPersonReactions { _ in .message(update) }
+                } else {
+                    try await mirror.copyChanges(of: update)
+                }
+                return .reactionPage(.init(cursor: cursor, reset: true, items: [], continuation: nil))
+            }
+            XCTAssertEqual(pages, 2)
+            let saved = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
+            XCTAssertEqual(saved.reactions?.map(\.emoji), [emoji])
+            XCTAssertEqual(saved.reactions?.compactMap(\.part), [tea])
+        }
+    }
+
+    func testInterruptedReactionResetKeepsThePreviousCursorAndWaitsToClearMissingBadges() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let old = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Old")
+        let first = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?")
+        let last = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Coffee?")
+        let pending = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Milk?")
+        _ = try f.hub.repository.setReaction(conversationID: id, messageID: old.id, author: .user, emoji: "👍", present: true)
+        let updated = try f.hub.repository.setReaction(conversationID: id, messageID: last.id, author: .user, emoji: "👍", present: true)
+        let change = try XCTUnwrap(updated.reactionChanges?.last)
+        let seed = LinkReactionCursor(sequence: change.sequence, changeID: change.id)
+        f.hub.bots.checkForChanges()
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        func copy(_ message: ChatMessage) throws -> ChatMessage {
+            try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == message.id })
+        }
+        let milk = try copy(pending)
+        let part = ReactionPart(text: milk.body)
+        try f.local.togglePersonReaction("🎉", on: milk, part: part)
+        try mirror.queueReaction("🎉", on: milk, part: part)
+
+        // A restored Hub can have a different history ending at the very same sequence.
+        let cursor = LinkReactionCursor(sequence: seed.sequence, changeID: UUID())
+        let start = LinkRequest.reactionSync(.init(conversationID: id, after: seed))
+        let more = LinkRequest.reactionSync(.init(conversationID: id, after: seed, continuation: "next"))
+        let page = LinkResponse.reactionPage(.init(cursor: cursor, reset: true, items: [
+            .init(messageID: first.id, reactions: [.init(author: .you, emoji: "👍", part: .init(text: first.body))])
+        ], continuation: "next"))
+        var requests: [LinkRequest] = []
+        do {
+            try await mirror.syncReactions(in: id, advertised: cursor) { request in
+                requests.append(request)
+                if requests.count == 1 { return page }
+                throw LinkError("Disconnected")
+            }
+            XCTFail("A failed continuation must not complete the reset.")
+        } catch let failure as LinkError {
+            XCTAssertEqual(failure.message, "Disconnected")
+        }
+        XCTAssertEqual(requests, [start, more])
+        XCTAssertEqual(try copy(old).reactions?.map(\.emoji), ["👍"])
+        XCTAssertEqual(try copy(last).reactions?.map(\.emoji), ["👍"])
+        XCTAssertEqual(try copy(pending).reactions?.compactMap(\.part), [part])
+
+        let relaunched = f.mirror()
+        requests.removeAll()
+        try await relaunched.syncReactions(in: id, advertised: cursor) { request in
+            requests.append(request)
+            if requests.count == 1 { return page }
+            return .reactionPage(.init(cursor: cursor, reset: true, items: [
+                .init(messageID: first.id, reactions: [.init(author: .you, emoji: "🎉")]),
+                .init(messageID: last.id, reactions: [.init(author: .you, emoji: "👍")])
+            ], continuation: nil))
+        }
+        XCTAssertEqual(requests, [start, more])
+        XCTAssertTrue(try copy(old).reactions?.isEmpty ?? true)
+        XCTAssertNil(try copy(old).reactionChanges)
+        XCTAssertNil(try copy(first).reactionChanges)
+        XCTAssertEqual(try copy(first).reactions?.map(\.emoji), ["👍", "🎉"])
+        XCTAssertEqual(try copy(first).reactions?.compactMap(\.part), [ReactionPart(text: first.body)])
+        XCTAssertEqual(try copy(last).reactions?.map(\.emoji), ["👍"])
+        XCTAssertNil(try copy(last).reactionChanges)
+        XCTAssertEqual(try copy(pending).reactions?.compactMap(\.part), [part])
+        XCTAssertEqual(try copy(pending).reactionChanges?.count, 1)
+    }
+
+    func testReactionDeltasKeepUnlistedBadgesAndSkipUnchangedOrLegacyHubsAfterRelaunch() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let id = bot.conversationID
+        let first = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "One")
+        let second = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Two")
+        f.hub.bots.checkForChanges()
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let local = try XCTUnwrap(mirror.localConversation(remote: id))
+        let empty = LinkReactionCursor(sequence: 0, changeID: nil)
+        let added = LinkReactionCursor(sequence: 2, changeID: UUID())
+        let removed = LinkReactionCursor(sequence: 3, changeID: UUID())
+        try await mirror.syncReactions(in: id, advertised: added) { request in
+            XCTAssertEqual(request, .reactionSync(.init(conversationID: id, after: empty)))
+            return .reactionPage(.init(cursor: added, reset: false, items: [
+                .init(messageID: first.id, reactions: [.init(author: .you, emoji: "👍")]),
+                .init(messageID: second.id, reactions: [.init(author: .bot(bot.id), emoji: "🎉")])
+            ], continuation: nil))
+        }
+        let initial = try f.local.loadMessages(conversationID: local)
+        XCTAssertEqual(initial.first { $0.id == first.id }?.reactions?.map(\.emoji), ["👍"])
+        let relaunched = f.mirror()
+        for advertised in [nil, added] {
+            try await relaunched.syncReactions(in: id, advertised: advertised) { _ in
+                XCTFail("An older Hub or an unchanged cursor needs no reaction request.")
+                throw LinkError("Unexpected request")
+            }
+        }
+        try await relaunched.syncReactions(in: id, advertised: removed) { request in
+            XCTAssertEqual(request, .reactionSync(.init(conversationID: id, after: added)))
+            return .reactionPage(.init(cursor: removed, reset: false, items: [
+                .init(messageID: first.id, reactions: [])
+            ], continuation: nil))
+        }
+        let messages = try f.local.loadMessages(conversationID: local)
+        let cleared = try XCTUnwrap(messages.first { $0.id == first.id })
+        XCTAssertTrue(cleared.reactions?.isEmpty ?? true)
+        XCTAssertTrue(messages.allSatisfy { $0.reactionChanges?.isEmpty ?? true })
+        XCTAssertEqual(messages.first { $0.id == second.id }?.reactions?.map(\.emoji), ["🎉"])
     }
 
     func testBubbleReactionsSurviveOfflineChangesAndDoNotEcho() async throws {
@@ -585,6 +747,7 @@ import XCTest
         let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?\n\nCoffee?")
         let tea = ReactionPart(text: "Tea?"), coffee = ReactionPart(text: "Coffee?")
         _ = try f.hub.repository.setReaction(conversationID: id, messageID: reply.id, author: .user, emoji: "👍", present: true, part: tea)
+        f.hub.bots.checkForChanges()
         await mirror.sync()
         let local = try XCTUnwrap(mirror.localConversation(remote: id))
         let copy = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
@@ -609,6 +772,7 @@ import XCTest
         XCTAssertEqual(remote.reactions?.compactMap(\.part), [tea, coffee])
         XCTAssertEqual(remote.reactions?.map(\.emoji), ["👍", "🎉"])
         _ = try f.hub.repository.setReaction(conversationID: id, messageID: reply.id, author: .user, emoji: "👍", present: false, part: tea)
+        f.hub.bots.checkForChanges()
         await relaunched.sync()
         await relaunched.pushPending()
         let updated = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })

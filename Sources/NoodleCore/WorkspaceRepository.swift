@@ -2100,6 +2100,42 @@ public struct WorkspaceRepository: Sendable {
         }
     }
 
+    /// Restore badges from a Hub snapshot without replaying old feedback into the bots’ inboxes.
+    /// A pending choice protects both the presence and the absence of the person's exact reaction.
+    public func replaceMirroredReactions(conversationID: UUID, byMessage: [UUID: [MessageReaction]],
+                                         authors: Set<MessageAuthor>, preserving: [UUID: Set<ReactionKey>]) throws {
+        guard !byMessage.isEmpty, !authors.isEmpty else { return }
+        try withConversationLock(conversationID) {
+            var messages = try loadMessages(conversationID: conversationID)
+            let indices = Self.messageIndicesByID(messages)
+            var changed = false
+            for (id, snapshot) in byMessage {
+                guard let index = indices[id] else { continue }
+                let pending = preserving[id] ?? []
+                func mirrored(_ reaction: MessageReaction) -> Bool {
+                    authors.contains(reaction.author) && !(reaction.author == .user && pending.contains(reaction.key))
+                }
+                var wanted: [MessageAuthor: Set<ReactionKey>] = [:]
+                for reaction in snapshot where mirrored(reaction) {
+                    wanted[reaction.author, default: []].insert(reaction.key)
+                }
+
+                // Keep the original IDs, timestamps and order of surviving badges. Append new ones in Hub order.
+                let current = messages[index].reactions ?? []
+                var updated = current.filter { !mirrored($0) || wanted[$0.author]?.remove($0.key) != nil }
+                for reaction in snapshot where wanted[reaction.author]?.remove(reaction.key) != nil {
+                    updated.append(reaction)
+                }
+                guard updated != current else { continue }
+                messages[index].reactions = updated
+                changed = true
+            }
+            if changed {
+                try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+            }
+        }
+    }
+
     /// Older imports could repeat an ID. Reads and reactions must identify the same live row.
     private static func messageIndicesByID(_ messages: [ChatMessage]) -> [UUID: Int] {
         Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in

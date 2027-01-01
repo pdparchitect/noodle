@@ -234,6 +234,66 @@ final class MessengerIntegrityTests: XCTestCase {
         }
     }
 
+    func testMirroredReactionsUpdateOnePageSilentlyAndKeepLocalBadgesAndHistory() throws {
+        let first = try repository.sendUserMessage(conversationID: group.id, body: "A")
+        let second = try repository.sendUserMessage(conversationID: group.id, body: "B")
+        let untouched = try repository.sendUserMessage(conversationID: group.id, body: "C")
+        let local = MessageAuthor.agent(sender.id), remote = MessageAuthor.agent(recipient.id)
+        for (id, author) in [(first.id, remote), (first.id, local), (second.id, remote), (untouched.id, remote)] {
+            try repository.setReaction(conversationID: group.id, messageID: id, author: author, emoji: "👍", present: true)
+        }
+        _ = try inbox(.getLatest(consumes: true), for: sender)
+        let before = try repository.loadMessages(conversationID: group.id)
+        func badge(_ author: MessageAuthor, _ emoji: String) -> MessageReaction {
+            MessageReaction(id: UUID(), author: author, emoji: emoji, createdAt: Date())
+        }
+        let added = badge(.user, "✅")
+        func apply() throws {
+            try repository.replaceMirroredReactions(conversationID: group.id, byMessage: [
+                first.id: [added, badge(remote, "👍"), badge(.user, "✅"), badge(local, "🔥")],
+                second.id: [], UUID(): [badge(remote, "👀")]
+            ], authors: [.user, remote], preserving: [:])
+        }
+        let reads = repository.transcriptReads.all
+        try apply()
+        XCTAssertEqual(repository.transcriptReads.all, reads + 1)
+        let after = try repository.loadMessages(conversationID: group.id)
+        XCTAssertEqual(after.map(\.id), before.map(\.id))
+        XCTAssertEqual(after.map(\.reactionChanges), before.map(\.reactionChanges))
+        let badges = try XCTUnwrap(after[0].reactions)
+        XCTAssertEqual(Array(badges.dropLast()), before[0].reactions)
+        XCTAssertEqual(badges.last?.id, added.id)
+        XCTAssertEqual(after[1].reactions, [])
+        XCTAssertEqual(after[2], before[2])
+        XCTAssertTrue(try inbox(.getLatest(consumes: true), for: sender).isEmpty)
+        let stamp = repository.messagesStamp(conversationID: group.id)
+        try apply()
+        XCTAssertEqual(repository.messagesStamp(conversationID: group.id), stamp)
+    }
+
+    func testMirroredReactionsProtectOnlyPendingPersonChoicesOnThatBubble() throws {
+        let first = try repository.sendUserMessage(conversationID: group.id, body: "Yes?\n\nYes?")
+        let second = try repository.sendUserMessage(conversationID: group.id, body: first.body)
+        let pendingAdd = ReactionKey(emoji: "👍", part: .init(text: "Yes?"))
+        let pendingRemoval = ReactionKey(emoji: "👍", part: .init(text: "Yes?", occurrence: 2))
+        try repository.togglePersonReaction("👍", on: first, part: pendingAdd.part)
+        try repository.togglePersonReaction("👍", on: first)
+        let remote = MessageAuthor.agent(recipient.id)
+        func badge(_ author: MessageAuthor, _ key: ReactionKey) -> MessageReaction {
+            MessageReaction(id: UUID(), author: author, emoji: key.emoji, createdAt: Date(), part: key.part)
+        }
+        let person = badge(.user, pendingRemoval), bot = badge(remote, pendingRemoval)
+        let differentEmoji = badge(.user, ReactionKey(emoji: "👀", part: pendingRemoval.part))
+        try repository.replaceMirroredReactions(conversationID: group.id,
+            byMessage: [first.id: [person, bot, differentEmoji], second.id: [person]],
+            authors: [.user, remote], preserving: [first.id: [pendingAdd, pendingRemoval]])
+        let saved = try repository.loadMessages(conversationID: group.id)
+        XCTAssertEqual(saved[0].reactions?.map(\.key), [pendingAdd, pendingRemoval, differentEmoji.key])
+        XCTAssertEqual(saved[0].reactions?.map(\.author), [.user, remote, .user])
+        XCTAssertEqual(saved[1].reactions?.map(\.id), [person.id])
+        XCTAssertNil(saved[1].reactionChanges)
+    }
+
     func testBrokerKeepsLegacyAndTargetedReactionsSeparate() throws {
         let sent = try repository.sendUserMessage(conversationID: group.id, body: "First\n\nSecond")
         let legacy = """
