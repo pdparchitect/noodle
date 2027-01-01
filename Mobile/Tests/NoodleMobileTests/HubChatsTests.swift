@@ -3634,6 +3634,46 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(HubChats.authorAvatar(nil, bot: { bots[$0] }) == nil)
     }
 
+    @Test func aProfileOnlyShowsThisHubsCurrentGroupsInMessageOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Scout", provider: "claude"),
+                          createdAt: .distantPast, owner: "Ada")
+        func group(_ name: String, _ id: UUID) -> LinkGroup {
+            LinkGroup(id: UUID(), draft: .init(name: name, botIDs: [id]), createdAt: .distantPast)
+        }
+        let old = group("Old", bot.id), latest = group("Latest", bot.id), unrelated = group("Other", UUID())
+        var archived = group("Archived", bot.id)
+        archived.archivedAt = Date()
+        let message = LinkMessage(id: UUID(), conversationID: latest.id, author: .bot(bot.id),
+                                  body: "Hi", createdAt: Date(), delivered: true)
+        let cache = ChatsCache(agents: [bot], groups: [old, archived, unrelated, latest],
+                               conversations: [latest.id: [message]], read: [:])
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        ChatsCacheFile.at(directory.appendingPathComponent("chats.json")).save(cache)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPad"))
+        #expect(chats.groups(for: bot.id).map(\.id) == [latest.id, old.id])
+        #expect(chats.groups(for: UUID()).isEmpty)
+        // Both Hubs can use the same bot and group IDs for unrelated records.
+        let second = directory.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let separate = LinkGroup(id: latest.id, draft: .init(name: "Private", botIDs: [bot.id]), createdAt: .distantPast)
+        let otherCache = ChatsCache(agents: [bot], groups: [separate], conversations: [:], read: [:])
+        ChatsCacheFile.at(second.appendingPathComponent("chats.json")).save(otherCache)
+        let other = HubChats(pairing: HubPairing(directory: second, deviceName: "iPad"))
+        #expect(other.groups(for: bot.id).map(\.name) == ["Private"])
+        #expect(chats.groups(for: bot.id).map(\.name) == ["Latest", "Old"])
+    }
+
+    @Test func cardArrowsFollowGroupIdentityAndStopAtEitherEnd() {
+        let ids = [UUID(), UUID(), UUID(), UUID()]
+        #expect(AgentProfile.moved(nil, by: 1, in: ids) == ids.first)
+        #expect(AgentProfile.moved(nil, by: -1, in: ids) == ids.last)
+        #expect(AgentProfile.moved(ids[2], by: -1, in: ids) == ids[1])
+        #expect(AgentProfile.moved(ids[3], by: 1, in: ids) == ids.last)
+        #expect(AgentProfile.moved(ids[2], by: 1, in: []) == nil)
+    }
+
     /// A bot's picture in a group offers what the Mac's profile does: reply, its own conversation, a call, editing.
     @Test func groupBotProfileOffersTheMacsActions() {
         let draft = LinkBotDraft(name: "Scout", provider: "claude")

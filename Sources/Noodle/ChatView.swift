@@ -54,6 +54,7 @@ struct ChatView: View {
     private enum ProfileAction {
         case reply(name: String, conversationID: UUID)
         case directMessage(UUID)
+        case openGroup(UUID, bot: UUID)
         case edit(UUID)
         case editGroup(UUID)
     }
@@ -94,11 +95,15 @@ struct ChatView: View {
                 let direct = store.conversations.first {
                     $0.kind == .direct && $0.participantIDs == [agent.id]
                 }
+                let openGroup: (UUID) -> Void = { id in
+                    profileAction = .openGroup(id, bot: agent.id)
+                    profileAgent = nil
+                }
                 if conversation.kind == .direct {
                     AgentProfileSheet(agent: agent, edit: {
                         profileAction = .edit(agent.id)
                         profileAgent = nil
-                    })
+                    }, openGroup: openGroup)
                         .noodleSheetSizing()
                 } else {
                     AgentProfileSheet(
@@ -115,7 +120,8 @@ struct ChatView: View {
                         directMessage: {
                             if let direct { profileAction = .directMessage(direct.id) }
                             profileAgent = nil
-                        }
+                        },
+                        openGroup: openGroup
                     )
                     .noodleSheetSizing()
                 }
@@ -346,6 +352,9 @@ struct ChatView: View {
         case .reply(let name, let conversationID):
             guard conversation.id == conversationID else { return }
             store.setDraft(ComposerReply.addressing(name, draft: store.draft(for: conversationID)), for: conversationID)
+        case .openGroup(let id, let bot):
+            store.openProfileGroup(id, of: bot)
+            return
         case .directMessage(let id):
             if let openDirectMessage { openDirectMessage(id) }
             else { store.selectedConversationID = id }

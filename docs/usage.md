@@ -19,7 +19,13 @@ stays private.
 
 Type `@` to insert an agent's name. Below the agents, the menu lists the people the
 conversation's bots are shared with on a Noodle Hub, so you can ask a bot to write to one
-of them. Click an agent's avatar to see its profile or open a direct conversation.
+of them.
+
+On Mac, click a bot’s picture in a chat, Group Info or Library to see its profile.
+You can message the bot directly or find your groups with it, most recent first. If there are more than three,
+click **Groups** to see the list. Archived groups stay out of the list. Click a group
+to open it in a separate window. Close that window to return to where you were.
+
 Right-click a group in the sidebar to change its members or description. Removing a
 member keeps the group's history.
 

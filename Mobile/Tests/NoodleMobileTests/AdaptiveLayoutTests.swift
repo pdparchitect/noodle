@@ -175,18 +175,40 @@ import Testing
 
         navigation = HomeNavigation(selection: Self.house)
         navigation.openFromConversation(Self.scout, in: .split)
-        #expect(navigation == HomeNavigation(selection: Self.scout))
+        #expect(navigation.current == Self.scout)
+        navigation.close()
+        #expect(navigation.current == Self.house)
+    }
+
+    @Test func groupFromCardKeepsItsHubAndBackDestinationAcrossLayouts() {
+        let origin = ChatLink(hub: "Other", thread: Self.house.thread)
+        var navigation = HomeNavigation(selection: origin)
+        navigation.openFromConversation(Self.house, in: .split)
+        #expect(navigation.current == Self.house)
+        navigation.adapt(from: .split, to: .stack)
+        #expect(navigation.path == [origin, Self.house])
+        navigation.close()
+        #expect(navigation.current == origin)
+    }
+
+    @Test func groupFromLibraryKeepsBackButtonWhenWideningAnEmptyDetailColumn() {
+        var navigation = HomeNavigation(path: [Self.house])
+        navigation.adapt(from: .stack, to: .split, returningToSheet: true)
+        #expect(navigation.selection == nil)
+        #expect(navigation.path == [Self.house])
+        navigation.close()
+        #expect(navigation.stack.isEmpty)
     }
 
     /// Unfolding keeps the conversation that was open, now beside the list, and folding keeps the selected one open.
     @Test func changingLayoutKeepsTheConversationOpen() {
         var navigation = HomeNavigation(path: [Self.house, Self.scout])
         navigation.adapt(from: .stackBesideBar, to: .split)
-        #expect(navigation == HomeNavigation(selection: Self.scout))
+        #expect(navigation.current == Self.scout)
         navigation.adapt(from: .split, to: .stackBesideBar)
-        #expect(navigation == HomeNavigation(path: [Self.scout]))
+        #expect(navigation.path == [Self.house, Self.scout])
         navigation.adapt(from: .stackBesideBar, to: .stack)
-        #expect(navigation == HomeNavigation(path: [Self.scout]))
+        #expect(navigation.path == [Self.house, Self.scout])
 
         var empty = HomeNavigation()
         empty.adapt(from: .stack, to: .split)

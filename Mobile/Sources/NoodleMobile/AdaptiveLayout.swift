@@ -70,7 +70,7 @@ struct HomeViewportReader: UIViewRepresentable {
 
 /// Which conversation is open: pushed over the list in one column, or selected beside it in two.
 struct HomeNavigation: Equatable {
-    /// The conversations over the list in one column, the latest on top.
+    /// The stack over the list, or over the selected conversation in the detail column.
     var path: [ChatLink] = []
     /// The conversation beside the list in two columns.
     var selection: ChatLink?
@@ -86,25 +86,20 @@ struct HomeNavigation: Equatable {
         }
     }
 
-    /// Opens a conversation from another, as a bot's profile in a group does: in one column on top, or back to
-    /// it when it is open beneath; in two it is selected, as a row tapped in the list is.
+    /// Keep the starting chat under the destination, including in the detail column on iPad.
     mutating func openFromConversation(_ link: ChatLink, in layout: HomeLayout) {
-        if layout == .split {
-            open(link, in: layout)
-        } else {
-            path = ChatLink.path(path, opening: link)
-        }
+        path = selection == link ? [] : ChatLink.path(path, opening: link)
     }
 
     /// The conversation on top stays open when the layout changes, as when the iPhone Duo is unfolded or folded,
     /// or an iPad window is resized.
-    mutating func adapt(from old: HomeLayout, to new: HomeLayout) {
+    mutating func adapt(from old: HomeLayout, to new: HomeLayout, returningToSheet: Bool = false) {
         switch (old == .split, new == .split) {
         case (false, true):
-            selection = path.last
-            path = []
+            // A group opened over the list from Library or Group Info still needs a Back button.
+            selection = returningToSheet || path.isEmpty ? nil : path.removeFirst()
         case (true, false):
-            path = selection.map { [$0] } ?? []
+            if let selection { path.insert(selection, at: 0) }
             selection = nil
         default:
             break
@@ -113,12 +108,14 @@ struct HomeNavigation: Equatable {
 
     /// Closes a conversation that is gone, and any opened from it.
     mutating func remove(where gone: (ChatLink) -> Bool) {
-        if let selection, gone(selection) { self.selection = nil }
+        if let selection, gone(selection) { self.selection = nil; path = [] }
         if let index = path.firstIndex(where: gone) { path = Array(path[..<index]) }
     }
 
     /// The conversation open now: the one selected in two columns, or the one on top in one.
-    var current: ChatLink? { selection ?? path.last }
+    var current: ChatLink? { path.last ?? selection }
+
+    var stack: [ChatLink] { (selection.map { [$0] } ?? []) + path }
 
     /// Opens the conversation `offset` rows after the open one, or before it when negative, in the list's `order`,
     /// as the keyboard's Next and Previous Conversation do. With none open, or one the list no longer shows, as
@@ -134,14 +131,10 @@ struct HomeNavigation: Equatable {
         if target != current { open(target, in: layout) }
     }
 
-    /// Closes the open conversation, as the keyboard's Close Conversation does: in two columns none is selected,
-    /// and in one the conversation beneath, or the list, shows.
+    /// Close the top conversation before clearing the selection in a split layout.
     mutating func close() {
-        if selection != nil {
-            selection = nil
-        } else if !path.isEmpty {
-            path.removeLast()
-        }
+        if path.isEmpty { selection = nil }
+        else { path.removeLast() }
     }
 }
 

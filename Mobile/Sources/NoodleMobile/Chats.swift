@@ -1011,6 +1011,12 @@ enum WidgetLibraryState {
         latestMessage(of: conversation)?.createdAt ?? conversation.createdAt
     }
 
+    /// Only this person's conversations on this Hub, regardless of the selected space or pins.
+    func groups(for bot: UUID) -> [LinkGroup] {
+        BotGroups.list(for: bot, in: groups, members: { $0.draft.botIDs }, archivedAt: { $0.archivedAt },
+                       lastMessageDate: { recency(of: $0) })
+    }
+
     /// All's pin, or with `onHub` the one the Hub keeps for all the user's devices.
     func isPinned(_ conversation: some HubConversation, onHub: Bool = false) -> Bool {
         onHub ? pinDates[conversation.conversationID] != nil : allPins.contains(spaceMember(of: conversation))
@@ -2347,6 +2353,8 @@ struct AgentsView: View {
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
+    @State private var librarySearch = ""
+    @State private var returns: [(stack: [ChatLink], source: ProfileSource)] = []
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
@@ -2374,6 +2382,7 @@ struct AgentsView: View {
         let chats: HubChats
         let thread: HubThread
         let id: ChatLink
+        var restoredDraft: LinkGroupDraft?
     }
 
     /// A message found by a search, in the row of its conversation.
@@ -2403,6 +2412,16 @@ struct AgentsView: View {
 
     private var home: some View {
         let rows = rows
+        opener.open = { hub, thread in
+            guard chats.contains(where: { $0 === hub }), hub.thread(thread) != nil else { return }
+            navigation.openFromConversation(ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread), in: layout)
+        }
+        opener.fromSheet = { hub, thread, source in
+            let link = ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread)
+            guard chats.contains(where: { $0 === hub }), hub.thread(thread) != nil else { return }
+            navigation.path.append(link)
+            returns.append((navigation.stack, source))
+        }
         return presentations(Group {
             if layout == .split {
                 split(rows)
@@ -2413,13 +2432,32 @@ struct AgentsView: View {
                 }
             }
         })
+        .environment(\.openThread, opener)
+        .onChange(of: navigation.stack) { old, new in
+            let source = returns.last.flatMap { old == $0.stack && new == old.dropLast() ? $0.source : nil }
+            returns.removeAll { !new.starts(with: $0.stack) }
+            switch source {
+            case .library(let section, let search):
+                librarySection = section
+                librarySearch = search
+                showingLibrary = true
+            case .members(let link, let draft):
+                if let hub = chats.first(where: { CurrentHub.name(of: $0.pairing) == link.hub }),
+                   let thread = hub.thread(link.thread), thread.group != nil {
+                    editing = Row(chats: hub, thread: thread, id: link, restoredDraft: draft)
+                }
+            case nil: break
+            }
+        }
         .modifier(PlayerLayer(player: player, hubs: chats))
         // Choose navigation from the window, not the keyboard-compressed SwiftUI proposal.
         .background { HomeViewportReader(size: $size) }
         // A hardware keyboard's commands, in the menus holding ⌘ lists.
         .focusedSceneValue(\.homeCommands, commands(rows))
         // Unfolding the iPhone Duo or resizing an iPad window keeps the conversation that was open.
-        .onChange(of: layout) { old, new in navigation.adapt(from: old, to: new) }
+        .onChange(of: layout) { old, new in
+            navigation.adapt(from: old, to: new, returningToSheet: returns.first?.stack.count == 1)
+        }
         .onChange(of: navigation.current) { if composeIn != navigation.current { composeIn = nil } }
         .onChange(of: opening, initial: true, open)
         .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
@@ -2489,13 +2527,15 @@ struct AgentsView: View {
                 } else {
                     Divider().ignoresSafeArea()
                 }
-                NavigationStack {
-                    if let link = navigation.selection {
-                        // Its own, so a draft or a recording stays with the conversation it was started in.
-                        conversation(link).id(link)
-                    } else {
-                        ContentUnavailableView("No Conversation Selected", systemImage: "bubble.left.and.bubble.right")
+                NavigationStack(path: $navigation.path) {
+                    Group {
+                        if let link = navigation.selection {
+                            conversation(link).id(link)
+                        } else {
+                            ContentUnavailableView("No Conversation Selected", systemImage: "bubble.left.and.bubble.right")
+                        }
                     }
+                    .navigationDestination(for: ChatLink.self) { conversation($0) }
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -2505,12 +2545,8 @@ struct AgentsView: View {
     @ViewBuilder
     private func conversation(_ link: ChatLink) -> some View {
         if let hub = chats.first(where: { CurrentHub.name(of: $0.pairing) == link.hub }) {
-            let _ = (opener.open = { hub, thread in
-                navigation.openFromConversation(ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread), in: layout)
-            })
             ChatView(chats: hub, threadID: link.thread)
                 .environment(\.joinedHubs, chats)
-                .environment(\.openThread, opener)
                 .environment(\.focusNewMessage, composeIn == link ? Binding(get: {
                     composeIn == link && navigation.current == link
                 }, set: { focused in
@@ -2916,9 +2952,9 @@ struct AgentsView: View {
             .onChange(of: player.active?.id) { if player.active != nil { showingProfile = false } }
             .onChange(of: player.pending?.id) { if player.pending != nil { showingProfile = false } }
             .sheet(item: $sharingItem) { item in item.sharingSheet(hubs: chats) { sharingItem = nil } }
-            .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
+            .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil; librarySearch = "" }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              hubs: libraryHubs, actions: libraryActions, section: librarySection)
+                              hubs: libraryHubs, actions: libraryActions, section: librarySection, search: librarySearch)
             }
             .sheet(isPresented: $arrangingPins) {
                 PinArranger(pins: pinned(rows).map { pin in
@@ -2954,7 +2990,7 @@ struct AgentsView: View {
                             moveHubs: moveHubs, change: { changeSpaces($0) })
                     .formSheetSizing()
             }
-            .sheet(item: $editing) { row in ThreadEditor(chats: row.chats, thread: row.thread).formSheetSizing() }
+            .sheet(item: $editing) { row in ThreadEditor(chats: row.chats, thread: row.thread, restoredDraft: row.restoredDraft).formSheetSizing() }
             .sheet(item: $showingActivity) { row in
                 if let bot = row.thread.bot { BotActivityScreen(chats: row.chats, bot: bot).formSheetSizing() }
             }
@@ -3057,7 +3093,7 @@ struct AgentsView: View {
     @ViewBuilder
     private func rowLink(_ row: Row, _ label: some View & Equatable) -> some View {
         if layout == .split {
-            let selected = navigation.selection == row.id
+            let selected = navigation.current == row.id
             Button { navigation.open(row.id, in: layout) } label: { label.equatable().contentShape(.rect) }
                 .buttonStyle(.plain)
                 // The pointer marks the row it is over, as in the Mac's list.
@@ -3117,7 +3153,7 @@ struct AgentsView: View {
             AgentIcon(chats: row.chats, thread: row.thread,
                       line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
                       unread: row.chats.isUnread(row.thread), muted: row.chats.isMuted(row.thread),
-                      selected: layout == .split && navigation.selection == row.id)
+                      selected: layout == .split && navigation.current == row.id)
         }
         .buttonStyle(.plain)
         .hoverEffect(.lift)
@@ -3594,6 +3630,12 @@ struct ChatCreation {
 /// Opens another of a Hub's conversations by its thread, from one on screen.
 @MainActor final class ThreadOpener {
     var open: (HubChats, UUID) -> Void = { _, _ in }
+    var fromSheet: (HubChats, UUID, ProfileSource) -> Void = { _, _, _ in }
+}
+
+enum ProfileSource {
+    case library(LibrarySection?, String)
+    case members(ChatLink, LinkGroupDraft?)
 }
 
 extension EnvironmentValues {
@@ -4386,9 +4428,6 @@ struct ChatView: View {
     @State private var width: CGFloat = 0
     /// The bot whose profile is open from its picture in a group, and what was picked there, done once the profile has gone.
     @State private var profile: LinkBot?
-    @State private var profileChoice: (action: AgentProfile.Action, bot: LinkBot)?
-    @State private var editingBot: LinkBot?
-    @State private var showingActivity: LinkBot?
     /// The message the conversation went to on opening, as a task's, tinted for a moment.
     @State private var landedOn: UUID?
     @Environment(\.openThread) private var openThread
@@ -4564,14 +4603,19 @@ struct ChatView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Button { editing = true } label: {
-                    HStack(spacing: 8) {
-                        ThreadAvatar(chats: chats, thread: thread, size: 28)
-                        Text(thread.name).font(.headline).foregroundStyle(.primary)
+                HStack(spacing: 8) {
+                    if let bot = thread.bot {
+                        Button { profile = bot } label: { ThreadAvatar(chats: chats, thread: thread, size: 32) }
+                            .accessibilityLabel("Show profile for \(bot.name)")
                     }
+                    Button { editing = true } label: {
+                        HStack(spacing: 8) {
+                            if thread.group != nil { ThreadAvatar(chats: chats, thread: thread, size: 28) }
+                            Text(thread.name).font(.headline).foregroundStyle(.primary)
+                        }
+                    }
+                    .accessibilityHint(thread.bot?.owner == nil ? "Edit" : "Change Background")
                 }
-                // Someone a bot is shared with only sets their conversation's background.
-                .accessibilityHint(thread.bot?.owner == nil ? "Edit" : "Change Background")
             }
             if let bot = thread.bot, bot.canCall, chats.calls.call?.threadID != thread.id {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -4609,17 +4653,10 @@ struct ChatView: View {
             .formSheetSizing()
         }
         .sheet(isPresented: $editing) { ThreadEditor(chats: chats, thread: thread).formSheetSizing() }
-        .sheet(item: $profile, onDismiss: finishProfileChoice) { bot in
-            AgentProfile(bot: bot, actions: AgentProfile.actions(for: bot, canOpen: openThread != nil,
-                                                                inCall: chats.calls.call?.threadID == bot.id,
-                                                                canCallNow: chats.canCallNow(chats.agent(bot.id) ?? bot),
-                                                                showsActivity: chats.showsActivity(of: bot))) { action in
-                profileChoice = (action, bot)
-                profile = nil
-            }
-        }
-        .sheet(item: $editingBot) { ThreadEditor(chats: chats, thread: .bot($0)).formSheetSizing() }
-        .sheet(item: $showingActivity) { BotActivityScreen(chats: chats, bot: $0).formSheetSizing() }
+        .modifier(AgentProfileSheet(chats: chats, profile: $profile,
+                                    open: openThread.map { opener in { opener.open(chats, $0) } },
+                                    reply: thread.group == nil ? nil : { draft = AgentProfile.replying(to: $0, draft: draft) },
+                                    current: thread.id))
         .environment(\.showAgent) { profile = $0 }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10,
                       matching: .any(of: [.images, .videos]))
@@ -4697,21 +4734,6 @@ struct ChatView: View {
             } else {
                 LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
             }
-        }
-    }
-
-    private func finishProfileChoice() {
-        guard let (action, bot) = profileChoice else { return }
-        profileChoice = nil
-        switch action {
-        case .reply: draft = AgentProfile.replying(to: bot.draft.name, draft: draft)
-        case .message: openThread?.open(chats, bot.id)
-        case .call:
-            chats.calls.start(threadID: bot.id, conversationID: bot.conversationID, name: bot.draft.name)
-            // The call's bar is in its conversation, so show it, as on the Mac.
-            openThread?.open(chats, bot.id)
-        case .edit: editingBot = bot
-        case .activity: showingActivity = bot
         }
     }
 
@@ -5075,12 +5097,74 @@ enum MessageFolding {
     }
 }
 
-/// A bot's profile, from its picture in a group, with what the Mac's offers there that the phone does.
+/// Run the selected action once the card is gone, including when its presenter is itself a sheet.
+struct AgentProfileSheet: ViewModifier {
+    let chats: HubChats
+    @Binding var profile: LinkBot?
+    let open: ((UUID) -> Void)?
+    var reply: ((String) -> Void)?
+    var current: UUID?
+    @State private var pending: (() -> Void)?
+    @State private var editing: LinkBot?
+    @State private var activity: LinkBot?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $profile, onDismiss: {
+                let perform = pending
+                pending = nil
+                perform?()
+            }) { bot in
+                let direct = chats.agent(bot.id)
+                let actions = AgentProfile.actions(for: direct ?? bot, canOpen: direct != nil && open != nil,
+                                                   inCall: chats.calls.call?.threadID == bot.id,
+                                                   canCallNow: chats.canCallNow(direct ?? bot),
+                                                   showsActivity: chats.showsActivity(of: bot))
+                    .filter { action in
+                        switch action {
+                        case .reply: reply != nil
+                        case .message: current != bot.id
+                        case .call: true
+                        case .edit, .activity: direct != nil
+                        }
+                    }
+                AgentProfile(chats: chats, bot: direct ?? bot, actions: actions, canOpen: open != nil) { action in
+                    pending = {
+                        switch action {
+                        case .reply: reply?(bot.name)
+                        case .message: if chats.agent(bot.id) != nil { open?(bot.id) }
+                        case .call:
+                            guard let live = chats.agent(bot.id), chats.canCallNow(live) else { return }
+                            chats.calls.start(threadID: live.id, conversationID: live.conversationID, name: live.name)
+                            if current != live.id { open?(live.id) }
+                        case .edit: editing = chats.agent(bot.id)
+                        case .activity: activity = chats.agent(bot.id)
+                        }
+                    }
+                    profile = nil
+                } openGroup: { id in
+                    pending = {
+                        if chats.groups(for: bot.id).contains(where: { $0.id == id }) { open?(id) }
+                    }
+                    profile = nil
+                }
+            }
+            .sheet(item: $editing) { ThreadEditor(chats: chats, thread: .bot($0)).formSheetSizing() }
+            .sheet(item: $activity) { BotActivityScreen(chats: chats, bot: $0).formSheetSizing() }
+    }
+}
+
 struct AgentProfile: View {
     enum Action: Hashable { case reply, message, call, edit, activity }
+    let chats: HubChats
     let bot: LinkBot
     let actions: [Action]
+    let canOpen: Bool
     let choose: (Action) -> Void
+    let openGroup: (UUID) -> Void
+    @State private var expanded = false
+    @State private var selection: UUID?
+    @FocusState private var focused: Bool
 
     /// Its conversation and a call need somewhere to open them; a bot someone shared is only talked with, and one
     /// not running now is not called. Its activity shows for its owner, on a Hub that shows it.
@@ -5096,7 +5180,93 @@ struct AgentProfile: View {
     /// Names the bot at the start of the message, as the Mac's Reply does.
     static func replying(to name: String, draft: String) -> String { "\(name), " + draft }
 
+    static func moved(_ selection: UUID?, by step: Int, in ids: [UUID]) -> UUID? {
+        guard let selection, let index = ids.firstIndex(of: selection) else { return step > 0 ? ids.first : ids.last }
+        return ids[min(max(index + step, 0), ids.count - 1)]
+    }
+
     var body: some View {
+        let groups = canOpen ? chats.groups(for: bot.id) : []
+        let inline = BotGroups.showsInline(count: groups.count)
+        let showingList = expanded && !inline && !groups.isEmpty
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 16) {
+                    if showingList {
+                        Button("Back", systemImage: "chevron.left") { expanded = false; selection = nil }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(bot.name).font(.headline)
+                    } else {
+                        details
+                    }
+                    if !groups.isEmpty {
+                        if inline || showingList {
+                            HStack {
+                                Text("Groups").font(.headline)
+                                Spacer()
+                                Text(groups.count, format: .number).foregroundStyle(.secondary)
+                            }
+                            LazyVStack(spacing: 4) {
+                                ForEach(groups) { group in
+                                    Button { openGroup(group.id) } label: {
+                                        HStack {
+                                            ThreadAvatar(chats: chats, thread: .group(group), size: 36)
+                                            Text(group.name).lineLimit(1)
+                                            Spacer()
+                                            if let date = chats.latestMessage(of: group)?.createdAt {
+                                                Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 6).frame(minHeight: 48).contentShape(.rect)
+                                        .background(selection == group.id ? Color.accentColor.opacity(0.15) : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .id(group.id)
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(selection == group.id ? .isSelected : [])
+                                }
+                            }
+                        } else {
+                            Button { expanded = true } label: {
+                                HStack {
+                                    Label("Groups", systemImage: "person.3")
+                                    Spacer()
+                                    Text(groups.count, format: .number)
+                                    Image(systemName: "chevron.right").font(.caption)
+                                }
+                            }
+                            .buttonStyle(.bordered).controlSize(.large)
+                        }
+                    }
+                }
+                .padding(24)
+            }
+            .focusable(!groups.isEmpty)
+            .focusEffectDisabled()
+            .focused($focused)
+            .onAppear { focused = !groups.isEmpty }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { event in
+                guard !groups.isEmpty else { return .ignored }
+                expanded = !inline
+                selection = Self.moved(selection, by: event.key == .downArrow ? 1 : -1, in: groups.map(\.id))
+                return .handled
+            }
+            .onChange(of: selection) { if let selection { reader.scrollTo(selection) } }
+            .onKeyPress(.return) {
+                guard let selection, groups.contains(where: { $0.id == selection }) else { return .ignored }
+                openGroup(selection)
+                return .handled
+            }
+        }
+        .centredInSheet()
+        .presentationDetents(groups.isEmpty ? [.medium] : [.large])
+        .formSheetSizing()
+        .presentationDragIndicator(.visible)
+    }
+
+    private var details: some View {
         VStack(spacing: 16) {
             AgentAvatar(draft: bot.draft, size: 88)
             Text(bot.draft.name)
@@ -5154,11 +5324,6 @@ struct AgentProfile: View {
             .buttonBorderShape(.roundedRectangle(radius: 16))
             .controlSize(.large)
         }
-        .padding(24)
-        .centredInSheet()
-        .presentationDetents([.medium])
-        .shortSheetSizing()
-        .presentationDragIndicator(.visible)
     }
 }
 
@@ -5746,12 +5911,13 @@ struct AgentEditor: View {
 struct ThreadEditor: View {
     let chats: HubChats
     let thread: HubThread
+    var restoredDraft: LinkGroupDraft?
 
     var body: some View {
         switch thread {
         case .bot(let bot) where bot.owner != nil: SharedBotBackground(chats: chats, thread: thread)
         case .bot(let bot): AgentEditor(chats: chats, agent: bot)
-        case .group(let group): GroupEditor(chats: chats, group: group)
+        case .group(let group): GroupEditor(chats: chats, group: group, restoredDraft: restoredDraft)
         }
     }
 }
@@ -5794,12 +5960,15 @@ struct GroupEditor: View {
     @AppStorage("space") private var space = ""
     private let spaceList = SpaceList.phone
 
-    init(chats: HubChats, group: LinkGroup?, hubs: [HubChats] = [], created: @escaping (HubChats, LinkGroup) -> Void = { _, _ in }) {
+    @Environment(\.openThread) private var opener
+    @State private var profile: LinkBot?
+
+    init(chats: HubChats, group: LinkGroup?, hubs: [HubChats] = [], restoredDraft: LinkGroupDraft? = nil, created: @escaping (HubChats, LinkGroup) -> Void = { _, _ in }) {
         _chats = State(initialValue: chats)
         self.group = group
         self.hubs = hubs
         self.created = created
-        _draft = State(initialValue: group?.draft ?? LinkGroupDraft(name: "", botIDs: []))
+        _draft = State(initialValue: restoredDraft ?? group?.draft ?? LinkGroupDraft(name: "", botIDs: []))
         _listedFirst = State(initialValue: Set(group?.draft.botIDs ?? []))
     }
 
@@ -5889,6 +6058,16 @@ struct GroupEditor: View {
             }
             .editingForm()
             .navigationTitle(group == nil ? "New Group" : "Group Info")
+            .modifier(AgentProfileSheet(chats: chats, profile: $profile, open: { id in
+                guard let group, let opener else { return }
+                dismiss()
+                if id != group.id || draft != group.draft {
+                    let origin = ChatLink(hub: CurrentHub.name(of: chats.pairing), thread: group.id)
+                    opener.fromSheet(chats, id, .members(origin, draft == group.draft ? nil : draft))
+                } else {
+                    opener.open(chats, id)
+                }
+            }))
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Delete \(group?.draft.name ?? "")?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive, action: delete)
@@ -5928,16 +6107,7 @@ struct GroupEditor: View {
     /// A bot to tick, and to make lead once ticked.
     private func row(_ id: UUID, draft bot: LinkBotDraft, detail: String?) -> some View {
         let chosen = draft.botIDs.contains(id), leads = draft.leadID == id
-        return Button {
-            if chosen {
-                draft.botIDs.removeAll { $0 == id }
-                if leads { draft.leadID = nil }
-            } else {
-                draft.botIDs.append(id)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                AgentAvatar(draft: bot, size: 32)
+        let picture = AgentAvatar(draft: bot, size: 32)
                     .overlay(alignment: .bottomTrailing) {
                         // As in Noodle's Group Info: the lead hears your messages first.
                         if leads {
@@ -5949,21 +6119,39 @@ struct GroupEditor: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(bot.name).foregroundStyle(.primary)
-                    if let detail {
-                        Text(detail)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer()
-                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+        return HStack(spacing: 12) {
+            if group != nil, let member = chats.agent(id) ?? chats.hostedBot(id) {
+                Button { profile = member } label: { picture.frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityLabel("Show profile for \(bot.name)")
+            } else {
+                picture
             }
+            Button {
+                if chosen {
+                    draft.botIDs.removeAll { $0 == id }
+                    if leads { draft.leadID = nil }
+                } else {
+                    draft.botIDs.append(id)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bot.name).foregroundStyle(.primary)
+                        if let detail {
+                            Text(detail)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                }
+            }
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+            .accessibilityValue(leads ? "Lead" : "")
         }
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-        .accessibilityValue(leads ? "Lead" : "")
+        .buttonStyle(.borderless)
         .contextMenu {
             if chosen {
                 if leads {

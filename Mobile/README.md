@@ -6,6 +6,11 @@ Noodle for iPhone and iPad. This early version joins your Noodle Hub and lets yo
 with the agents you keep there. [Join the beta on TestFlight](https://testflight.apple.com/join/wYKkNSP9) from your phone. Scan the invitation's QR code, paste its link, choose a photo of the QR
 code, or open the link on the phone. Your first Hub welcomes you with a team of three bots, a personal assistant, a developer and a researcher, in a Team group, made with what your plan on the Hub lends; there is no team if you already have bots there. Join more Hubs, such as a friend's, under ••• > Hubs; their bots all share one list. Tap the title to show one Hub's space instead, whose pins are kept on the Hub for all your devices.
 
+Tap a bot’s picture in a chat, Group Info or Library to see your groups with
+that bot on the same Hub, most recent first. Archived groups stay out of the
+list. If there are more than three, tap Groups to see them all. Tap a group
+to open it, then go back to pick up where you left off.
+
 If a Hub goes offline, swipe its notice away or tap Try Again. When three or more
 Hubs go offline, tap the count to see the list. Under ••• > Hubs you can check
 when a connection dropped and try again, even after the notice is gone. A Hub that

@@ -146,6 +146,7 @@ enum HomePin<Row>: Identifiable {
 struct LibraryActions {
     let askForControllerSupport: (LibraryItem, UUID) -> Void
     var destinations: [HubChats] = []
+    var openChat: ((HubChats, UUID) -> Void)?
     var share: (LibraryItem) -> Void = { _ in }
     var isPinned: (CustomSpace.Member) -> Bool = { _ in false }
     var setPinned: (Bool, CustomSpace.Member) -> Void = { _, _ in }
@@ -332,21 +333,29 @@ struct LibraryScreen: View {
     private var actions: LibraryActions {
         var result = originalActions
         result.share = { sharing = $0 }
+        if let opener {
+            result.openChat = { hub, thread in
+                dismiss()
+                opener.fromSheet(hub, thread, .library(path.last, search))
+            }
+        }
         return result
     }
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
+    @Environment(\.openThread) private var opener
+    @State private var search: String
     @Environment(\.floatingPlayer) private var player
     @State private var opening: LibraryItem?
     /// The row whose page is open.
     @State private var path: [LibrarySection]
 
     /// Opens on the page of `section`, or on all rows.
-    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil) {
+    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil, search: String = "") {
         self.title = title
         self.items = items
         self.hubs = hubs
         self.originalActions = actions
+        _search = State(initialValue: search)
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
 
@@ -444,6 +453,7 @@ private struct LibraryCard: View {
     let actions: LibraryActions
     let open: () -> Void
     @State private var picture: Data?
+    @State private var profile: LinkBot?
 
     private var image: UIImage? { item.streamOnly ? nil : picture.flatMap { DecodedImages.picture($0) } }
 
@@ -467,7 +477,9 @@ private struct LibraryCard: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    HStack(spacing: -6) { ForEach(bots.prefix(3)) { AgentAvatar(face: BotFace($0), size: 20) } }
+                    if !bots.isEmpty {
+                        Color.clear.frame(width: CGFloat(min(3, bots.count)) * 28, height: 24)
+                    }
                 }
                 .padding(10)
             }
@@ -481,6 +493,20 @@ private struct LibraryCard: View {
         .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", "),
                              item.controllerNote ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 0) {
+                ForEach(bots.prefix(3)) { bot in
+                    Button { profile = bot } label: {
+                        AgentAvatar(face: BotFace(bot), size: 24)
+                            .frame(width: 28, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show profile for \(bot.name)")
+                }
+            }
+            .padding(.trailing, 8)
+        }
+        .modifier(AgentProfileSheet(chats: item.chats, profile: $profile, open: { actions.openChat?(item.chats, $0) }))
         .overlay(alignment: .topTrailing) {
             if let title = item.sharingAction {
                 Button(title, systemImage: "person.2.badge.plus") { actions.share(item) }
