@@ -24,8 +24,15 @@
 - Home stays above the in-game cards in Play. Tap it or press Up and A to return to Play.
 - Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Secrets still need a connection.
 
+### Fixed
+
+- Opening a live view again while it plays in Picture in Picture no longer leaves chats without touch until you close the small window.
+- A game or live view kept small stays within reach when the keyboard takes most of the screen.
+- With Play’s menu open on a TV, the phone’s controls steer it, also after a game controller runs out of battery.
+
 ### What to Test
 
+- Start Picture in Picture from a live view and open the same view again from a chat. Check that the chat still reacts. With a game on TV, open Play’s menu, switch the controller off and choose with the phone.
 - Pick two bots or noodlets from different spaces with Latest First selected. Reverse the picks and check they stay first. Change Space, Category and Show or Order and check that the remaining places follow those settings without duplicates. Clear the picks and check that private noodlets disappear. After updating, an existing Picked widget should still show only its picks.
 - Add a Noodlet widget in each size. Check the empty hint, choose a private noodlet, toggle Show Name and tap different parts of the widget to open it.
 - Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
