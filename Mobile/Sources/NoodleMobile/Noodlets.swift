@@ -206,6 +206,7 @@ struct NoodletDeviceScreen: View {
     @Environment(\.verticalSizeClass) private var verticalSize
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @Environment(\.floatingPlayer) private var player
+    @Environment(\.floatingSession) private var owner
     private var small: Bool { player?.small == true }
     private var separate: Bool { player?.separate == true }
     @State private var lease: NoodletDownload.Lease?
@@ -221,6 +222,7 @@ struct NoodletDeviceScreen: View {
     /// Whether the new revision is in, or failed to come, while the previous one plays.
     @State private var downloadEnded = false
     @State private var attempt = 0
+    @State private var pageStopped = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
     private var launch: NoodletLaunch {
@@ -356,7 +358,8 @@ struct NoodletDeviceScreen: View {
                     preview
                 } actions: {
                     if failure != nil {
-                        Button("Restart") {
+                        Button(pageStopped ? "Restart" : "Try Again") {
+                            pageStopped = false
                             download?.cancel()
                             arrival = nil
                             failure = nil
@@ -467,7 +470,6 @@ struct NoodletDeviceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
-            if player?.page === page?.web { player?.page = nil; player?.onTV = false }
             answer(false)
             download?.cancel()
             hardware.detach()
@@ -475,6 +477,8 @@ struct NoodletDeviceScreen: View {
             page?.failed = nil
             page?.stop()
             lease = nil
+            guard player?.owns(owner) != false else { return }
+            if player?.page === page?.web { player?.page = nil; player?.onTV = false }
             NoodletSound.stop()
             ScreenOrientation.hold(nil)
             KeepAwake.set(false)
@@ -577,7 +581,8 @@ struct NoodletDeviceScreen: View {
                 page?.stop()
                 hardware.detach()
                 lender.stop()
-                player?.pageStopped()
+                pageStopped = true
+                if player?.owns(owner) == true { player?.pageStopped() }
                 failure = "The page stopped. Restart to try again."
                 self.page = nil
             }

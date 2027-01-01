@@ -89,6 +89,7 @@ struct NoodleMobileApp: App {
         WindowGroup("Noodlet", id: "noodlet", for: UUID.self) { $id in
             NoodletWindow(id: id, window: floatingWindow)
         }
+        .handlesExternalEvents(matching: [])
     }
 }
 

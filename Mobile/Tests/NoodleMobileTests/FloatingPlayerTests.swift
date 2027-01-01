@@ -40,6 +40,22 @@ import Testing
 }
 
 extension FloatingPlayerTests {
+    @Test func onlyTheSmallPictureClipsOverflow() throws {
+        for small in [true, false] {
+            let size = CGSize(width: 160, height: 160)
+            let stage = FloatingStage(size: size, area: CGRect(origin: .zero, size: size),
+                                      small: small, title: "Page", restore: {}, close: {}) {
+                Color.red.frame(width: 240, height: 240)
+            }.frame(width: 160, height: 160).padding(20).background(Color.blue)
+            let image = try #require(ImageRenderer(content: stage).cgImage)
+            let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: -145, y: -190, width: 200, height: 200))
+            let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            #expect((pixel[0] > pixel[2]) == !small)
+        }
+    }
+
     @Test func keyboardAndTucking() {
         let size = CGSize(width: 375, height: 647)
         let area = CGRect(origin: .zero, size: size)
@@ -91,7 +107,16 @@ extension FloatingPlayerTests {
         #expect(!player.small && player.active?.id == id)
         player.minimize()
         player.open(hub, next) { Text("Linux") }
+        let previous = player.active!.id
+        player.mounted(previous)
         player.replace()
+        #expect(player.active == nil && player.pending == nil)
+        player.ended(UUID())
+        #expect(player.active == nil)
+        player.ended(previous)
+        player.onTV = true
+        player.ended(previous)
+        #expect(player.onTV && !player.owns(previous))
         #expect(player.active?.source == next.source && player.pending == nil && !player.small)
         player.keepJoined([])
         #expect(player.active == nil)

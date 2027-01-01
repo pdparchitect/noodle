@@ -1014,6 +1014,7 @@ struct LiveSurfaceScreen: View {
     @Environment(\.closeNoodlet) private var closeNoodlet
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @Environment(\.floatingPlayer) private var player
+    @Environment(\.floatingSession) private var owner
     private var small: Bool { player?.small == true }
     @State private var pip = StreamPicture()
     @State private var feed = SurfaceFeed()
@@ -1232,9 +1233,12 @@ struct LiveSurfaceScreen: View {
         .onDisappear {
             pip.stop()
             feed.onFirstPicture = nil
+            hardware.detach()
+            channel?.cancel()
+            guard player?.owns(owner) != false else { return }
             player?.picture = nil
             player?.onTV = false
-            hardware.detach(); channel?.cancel(); ScreenOrientation.hold(nil)
+            ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
     }
@@ -1269,7 +1273,7 @@ struct LiveSurfaceScreen: View {
                 case .packets(let packets)?:
                     let previous = feed.size
                     feed.receive(packets)
-                    if previous != feed.size { player?.picture = feed.size }
+                    if previous != feed.size && player?.owns(owner) == true { player?.picture = feed.size }
                 case .failed(let reason)?: failure = reason; showing = false
                 case .controls(let gamepad)?:
                     controls = gamepad
@@ -1370,6 +1374,7 @@ extension LinkAttachment {
 /// The system's watch-only player consumes the stream's existing video layer. There is no recording or seekable timeline.
 @MainActor @Observable final class StreamPicture: NSObject, @MainActor AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     private weak var player: FloatingPlayer?
+    private var owner: UUID?
     private var controller: AVPictureInPictureController?
     var failed = false
     var available: Bool { controller != nil }
@@ -1377,6 +1382,7 @@ extension LinkAttachment {
     func prepare(_ layer: AVSampleBufferDisplayLayer, player: FloatingPlayer?) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         self.player = player
+        owner = player?.active?.id
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let controller = AVPictureInPictureController(contentSource: source)
         controller.requiresLinearPlayback = true
@@ -1395,7 +1401,7 @@ extension LinkAttachment {
     }
 
     func stop() {
-        if controller?.isPictureInPictureActive == true || player?.systemPicture == true {
+        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.systemPicture == true) {
             player?.systemPicture = false
             controller?.stopPictureInPicture()
             NoodletSound.stop()

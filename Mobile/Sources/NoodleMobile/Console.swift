@@ -261,6 +261,7 @@ struct ConsoleView: View {
     let openLibrary: () -> Void
     @Environment(\.closeNoodlet) private var close
     @Environment(\.floatingPlayer) private var player
+    @Environment(\.floatingSession) private var owner
     private func dismiss() { close?() }
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var console = Console()
@@ -285,6 +286,7 @@ struct ConsoleView: View {
         }
         .onDisappear {
             console.releaseController()
+            guard player?.owns(owner) != false else { return }
             ScreenOrientation.resting = nil
             ScreenOrientation.hold(nil)
             KeepAwake.resting = false

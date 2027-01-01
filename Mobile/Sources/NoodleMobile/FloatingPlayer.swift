@@ -89,7 +89,9 @@ struct FloatingStage<Content: View>: View {
             .accessibilityHidden(small)
             .frame(width: frame.width, height: frame.height)
             .background(.black)
-            .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0))
+            // Keep one modifier identity. In full screen, put its boundary beyond every safe-area edge.
+            .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0)
+                .inset(by: small ? 0 : -max(size.width, size.height)))
             .shadow(color: .black.opacity(small ? 0.25 : 0), radius: 7, y: 3)
             .opacity(tucked || frame == .zero ? 0 : 1)
             .frame(width: tucked ? 44 : frame.width, height: tucked ? 60 : frame.height)
@@ -102,10 +104,10 @@ struct FloatingStage<Content: View>: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Show \(title)")
-                    .gesture(DragGesture().onEnded { _ in corner.tucked = false })
+                    .highPriorityGesture(DragGesture().onEnded { _ in corner.tucked = false })
                 } else if small && frame != .zero {
                     FloatingButtons(title: title, restore: restore, close: close, move: { corner = $0 })
-                        .simultaneousGesture(DragGesture(coordinateSpace: .global)
+                        .highPriorityGesture(DragGesture(coordinateSpace: .global)
                             .updating($drag) { value, drag, _ in drag = value.translation }
                             .onEnded { value in
                                 let start = corner.frame(for: viewport, in: area, typing: typing)
@@ -131,6 +133,8 @@ struct FloatingStage<Content: View>: View {
 
     private(set) var active: Session?
     var pending: Session?
+    private var mountedID: UUID?
+    private var queued: Session?
     private(set) var small = false
     var call = false {
         didSet { if call && !separate { minimize() } }
@@ -158,11 +162,26 @@ struct FloatingStage<Content: View>: View {
         active?.title = item?.title ?? "Play"
     }
 
+    func mounted(_ id: UUID) {
+        if active?.id == id { mountedID = id }
+    }
+
+    func owns(_ id: UUID?) -> Bool { id == (active?.id ?? mountedID) }
+
+    /// Wait for the entire old subtree to disappear before giving another page the audio session and orientation.
+    func ended(_ id: UUID) {
+        guard mountedID == id else { return }
+        mountedID = nil
+        guard let queued else { return }
+        self.queued = nil
+        active = queued
+    }
+
     func replace() {
         guard let next = pending else { return }
         close()
         endEditing()
-        active = next
+        if mountedID == nil { active = next } else { queued = next }
     }
 
     func pageStopped() {
@@ -174,6 +193,7 @@ struct FloatingStage<Content: View>: View {
     func close() {
         active = nil
         pending = nil
+        queued = nil
         small = false
         separate = false
         onTV = false
@@ -183,6 +203,7 @@ struct FloatingStage<Content: View>: View {
     }
 
     func keepJoined(_ hubs: [ObjectIdentifier]) {
+        if let hub = queued?.hub, !hubs.contains(hub) { queued = nil }
         if let hub = pending?.hub, !hubs.contains(hub) { pending = nil }
         if let hub = active?.hub, !hubs.contains(hub) { close() }
     }
@@ -204,6 +225,7 @@ struct FloatingStage<Content: View>: View {
 }
 
 extension EnvironmentValues {
+    @Entry var floatingSession: UUID?
     @Entry var floatingPlayer: FloatingPlayer?
 }
 
@@ -253,6 +275,7 @@ struct PlayerLayer: ViewModifier {
                                       restore: player.restore, close: player.close, typing: bounds.typing,
                                       nativeSize: viewport) {
                             active.view
+                                .environment(\.floatingSession, active.id)
                                 .environment(\.closeNoodlet, player.close)
                                 .overlay(alignment: .bottom) {
                                     if !player.small && !player.onTV && active.source != nil {
@@ -260,6 +283,8 @@ struct PlayerLayer: ViewModifier {
                                     }
                                 }
                         }
+                        .onAppear { player.mounted(active.id) }
+                        .onDisappear { Task { @MainActor in player.ended(active.id) } }
                         .id(active.id)
                         .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { gesture in
                             let movement = gesture.translation
@@ -308,7 +333,7 @@ struct PlayerLayer: ViewModifier {
         .buttonStyle(.plain)
         .background(.regularMaterial, in: .capsule)
         .padding(.bottom, 4)
-        .simultaneousGesture(DragGesture().onEnded { if $0.translation.height > 24 { player.minimize() } })
+        .highPriorityGesture(DragGesture().onEnded { if $0.translation.height > 24 { player.minimize() } })
     }
 }
 
