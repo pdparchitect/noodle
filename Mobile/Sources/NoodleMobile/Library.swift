@@ -12,6 +12,11 @@ struct LibraryItem: Identifiable {
 
     var id: CustomSpace.Member { listing.pin }
 
+    static func ordered(_ a: LibraryListing, _ b: LibraryListing) -> Bool {
+        let (left, right) = (a.openedAt ?? .distantPast, b.openedAt ?? .distantPast)
+        return left == right ? a.title.localizedStandardCompare(b.title) == .orderedAscending : left > right
+    }
+
     var controllerNote: String? { listing.gameWithoutController ? ControllerNote.text : nil }
 
     @MainActor var controllerSupportBot: LinkBot? {
@@ -90,10 +95,7 @@ extension HubChats {
     static func library(of hubs: [HubChats]) -> [LibraryItem] {
         hubs.flatMap { hub in
             hub.library.listings(computers: hub.computers, browsers: hub.browsers) { $0 }.map { LibraryItem(chats: hub, listing: $0) }
-        }.sorted {
-            let (left, right) = ($0.listing.openedAt ?? .distantPast, $1.listing.openedAt ?? .distantPast)
-            return left == right ? $0.listing.title.localizedStandardCompare($1.listing.title) == .orderedAscending : left > right
-        }
+        }.sorted { LibraryItem.ordered($0.listing, $1.listing) }
     }
 
     /// What the shown space holds of it, as on the Mac.

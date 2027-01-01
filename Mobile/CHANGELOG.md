@@ -11,7 +11,13 @@
 
 - Pictures, videos and files in chats open right away. The preview shows download progress, Done stops the download and Try Again restarts it if it fails.
 
+### Fixed
+
+- Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
+
 ### What to Test
+
+- Open chats and scroll during a burst of messages, first without widgets and then with Bots and Noodlets on the Home Screen. Change a pin or space and return to the Home Screen. Check the order, pictures and unread counts.
 
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.

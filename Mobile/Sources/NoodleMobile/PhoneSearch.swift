@@ -4,6 +4,7 @@
 import AppIntents
 import CoreSpotlight
 import HubLink
+import Observation
 import SwiftUI
 
 extension ConversationEntity {
@@ -203,17 +204,38 @@ struct PhoneSearchSource: ViewModifier {
     @AppStorage(PhoneSearch.key) private var enabled = true
     @Environment(\.scenePhase) private var phase
 
+    private struct Watch: Equatable {
+        let hubs: [ObjectIdentifier]
+        let enabled: Bool
+    }
+
     func body(content: Content) -> some View {
         let search = PhoneSearch.shared
-        let index = PhoneSearch.snapshot(chats, enabled: enabled)
+        let watch = ready && phase == .active ? Watch(hubs: chats.map(ObjectIdentifier.init), enabled: enabled) : nil
         content
-            .onChange(of: ready && phase == .active ? index : nil, initial: true) { _, snapshot in
-                if let snapshot { search.publish(snapshot, chats: chats) }
+            .task(id: watch) {
+                guard let watch else { return }
+                let updates = Observations { @MainActor [chats] in
+                    for hub in chats {
+                        _ = hub.threadRevision
+                        _ = hub.library.noodlets
+                        _ = hub.pairing.hub
+                        _ = hub.pairing.status
+                    }
+                }
+                for await _ in updates {
+                    if watch.enabled {
+                        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    }
+                    guard !Task.isCancelled else { return }
+                    search.publish(PhoneSearch.snapshot(chats, enabled: watch.enabled), chats: chats)
+                    if !watch.enabled { return }
+                }
             }
             .onChange(of: ready && phase == .active ? search.opening : nil, initial: true) { _, target in
                 guard let target else { return }
                 search.opening = nil
-                guard let item = index[target],
+                guard let item = PhoneSearch.snapshot(chats, enabled: enabled)[target],
                       let hub = chats.first(where: { CurrentHub.space(of: $0.pairing) == item.hub }) else {
                     search.unavailable = true
                     return

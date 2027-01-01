@@ -182,12 +182,12 @@ public enum NoodletInternetProvenance: Equatable, Sendable {
     private var folder: URL { NoodletPreview.folder.appendingPathComponent(pairing.directory.lastPathComponent, isDirectory: true) }
 
     /// What this Hub keeps for the person, for the Library: `bots` names a bot of the Hub's as this device knows it.
-    public func listings(computers: [LinkComputer], browsers: [LinkBrowser], bots: (UUID) -> UUID?) -> [LibraryListing] {
-        guard let hub = pairing.hub else { return [] }
-        let key = hub.key.spaceKey, status = pairing.status
-        var items: [LibraryListing] = []
-        if status?.offersNoodlets != false {
-            items += noodlets.map { noodlet in
+    public struct NoodletListings: Sendable {
+        fileprivate let noodlets: [LinkKeptNoodlet]
+        fileprivate let about: [UUID: NoodletAbout]
+
+        public func listings(on key: String, bots: (UUID) -> UUID?) -> [LibraryListing] {
+            noodlets.map { noodlet in
                 let about = about[noodlet.id]
                 // Older Hubs sent the complete manifest without a separate controller flag.
                 let hasControls = noodlet.hasControls ?? (about?.controls != nil)
@@ -198,6 +198,19 @@ public enum NoodletInternetProvenance: Equatable, Sendable {
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
+    }
+
+    /// The already decoded values, so a background reader can build its list away from the UI.
+    public var noodletListings: NoodletListings? {
+        guard pairing.hub != nil, pairing.status?.offersNoodlets != false else { return nil }
+        return NoodletListings(noodlets: noodlets, about: about)
+    }
+
+    public func listings(computers: [LinkComputer], browsers: [LinkBrowser], bots: (UUID) -> UUID?) -> [LibraryListing] {
+        guard let hub = pairing.hub else { return [] }
+        let key = hub.key.spaceKey, status = pairing.status
+        var items: [LibraryListing] = []
+        if let noodletListings { items += noodletListings.listings(on: key, bots: bots) }
         items += Self.computers(computers, on: pairing, bots: bots)
         // Opened with no card only by a Hub that knows how.
         if status?.offersBrowsers != false, status?.hasLibrary == true {
@@ -218,8 +231,8 @@ public enum NoodletInternetProvenance: Equatable, Sendable {
     }
 
     /// What the Library says of a noodlet, from its manifest.
-    private struct NoodletAbout: Decodable {
-        struct Controls: Decodable {}
+    fileprivate struct NoodletAbout: Decodable, Sendable {
+        struct Controls: Decodable, Sendable {}
         var title: String
         var category: String?
         var controls: Controls?
@@ -264,11 +277,21 @@ public enum NoodletPreview {
         }
     }
 
+    /// The existing preview only. A widget can use this without starting a download.
+    public static func cachedFile(_ id: UUID, revision: String, kind: String, in folder: URL) -> URL? {
+        let url = location(id, revision: revision, kind: kind, in: folder)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private static func location(_ id: UUID, revision: String, kind: String, in folder: URL) -> URL {
+        folder.appendingPathComponent("\(id)-\(revision).\(kind)")
+    }
+
     /// The copy of one in `folder`, read a piece at a time from each offset until done, unless it is there already. Nil when
     /// `read` has none.
     public static func file(_ id: UUID, revision: String, kind: String, in folder: URL = folder,
                             read: (_ offset: Int) async throws -> (data: Data, done: Bool)?) async throws -> URL? {
-        let files = FileManager.default, copy = folder.appendingPathComponent("\(id)-\(revision).\(kind)")
+        let files = FileManager.default, copy = location(id, revision: revision, kind: kind, in: folder)
         if files.fileExists(atPath: copy.path) { return copy }
         var data = Data(), done = false
         while !done {

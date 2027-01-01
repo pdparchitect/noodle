@@ -200,7 +200,7 @@ extension SpaceList {
 }
 
 /// A phone has no local conversations. A member is already the ID the phone needs, including its Hub key.
-private extension Spaces {
+extension Spaces {
     var phoneMembers: Set<CustomSpace.Member>? {
         guard shownCustom != nil else { return nil }
         return conversationIDs(all: [], onHubs: [], onHub: { _ in [] }, resolve: CustomSpace.Member.init)
@@ -258,7 +258,10 @@ enum WidgetLibraryState {
     @ObservationIgnored private let spaceList: SpaceList
     /// When each conversation was last read on this phone. Nil until the first sync after installing, which
     /// starts from the Hub's read marks and counts the rest of what is already there as read.
-    private var seen: [UUID: Date]?
+    private var seen: [UUID: Date]? { didSet { messageRevision &+= 1 } }
+    private(set) var messageRevision = 0
+    private(set) var listRevision = 0
+    private(set) var threadRevision = 0
     /// Unsent text, by conversation, kept on this phone.
     private var drafts: [UUID: String] = [:]
     /// The small copies of backgrounds this phone fetched, by name.
@@ -954,11 +957,16 @@ enum WidgetLibraryState {
     /// pins unless others are given.
     static func sorted(_ threads: [(HubChats, HubThread)], pins: [CustomSpace.Member]? = nil) -> [(HubChats, HubThread)] {
         let pins = pins ?? threads.first?.0.allPins ?? []
+        return inOrder(threads, pins: pins, member: { $0.0.spaceMember(of: $0.1) }, latest: { $0.0.recency(of: $0.1) })
+    }
+
+    nonisolated static func inOrder<Row>(_ threads: [Row], pins: [CustomSpace.Member], member: (Row) -> CustomSpace.Member,
+                                         latest: (Row) -> Date) -> [Row] {
         let places = Dictionary(pins.enumerated().map { ($1, $0) }) { first, _ in first }
         return threads.sorted { lhs, rhs in
-            let left = places[lhs.0.spaceMember(of: lhs.1)], right = places[rhs.0.spaceMember(of: rhs.1)]
+            let left = places[member(lhs)], right = places[member(rhs)]
             if left != right { return (left ?? .max) < (right ?? .max) }
-            return lhs.0.recency(of: lhs.1) > rhs.0.recency(of: rhs.1)
+            return latest(lhs) > latest(rhs)
         }
     }
 
@@ -1024,8 +1032,13 @@ enum WidgetLibraryState {
 
     /// When the person pinned each thing in the Hub's own space, by its ID there.
     var pinDates: [UUID: Date] {
+        Self.pinDates(agents: agents, groups: groups, computers: computers, browsers: browsers, noodlets: library.noodlets)
+    }
+
+    nonisolated static func pinDates(agents: [LinkBot], groups: [LinkGroup], computers: [LinkComputer], browsers: [LinkBrowser],
+                                     noodlets: [LinkKeptNoodlet]) -> [UUID: Date] {
         let dates = agents.map { ($0.conversationID, $0.pinnedAt) } + groups.map { ($0.id, $0.pinnedAt) }
-            + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + library.noodlets.map { ($0.id, $0.pinnedAt) }
+            + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + noodlets.map { ($0.id, $0.pinnedAt) }
         return Dictionary(dates.compactMap { id, date in date.map { (id, $0) } }) { first, _ in first }
     }
 
@@ -1056,8 +1069,15 @@ enum WidgetLibraryState {
     // TODO(Mobile 0.73.0): remove with firstPins being set in AgentsView and the end of
     // HubChatsTests.pinnedAgentsComeFirstAndStayPinned. The App Store has no milestones: kept for three releases from 0.70.0.
     var pinsFromBefore: [CustomSpace.Member] {
-        let ids = (try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: pairing.directory.appendingPathComponent("pins.json")))) ?? []
-        return ids.compactMap { id in threads.first { $0.id == id } }.sorted { recency(of: $0) > recency(of: $1) }.map(spaceMember(of:))
+        Self.legacyPins(in: pairing.directory, threads: threads, latest: recency(of:), member: spaceMember(of:))
+    }
+
+    var storedAllPins: [CustomSpace.Member]? { spaceList.kept.first { $0.id == CustomSpace.allID }?.pins }
+
+    nonisolated static func legacyPins(in directory: URL, threads: [HubThread], latest: (HubThread) -> Date,
+                                       member: (HubThread) -> CustomSpace.Member) -> [CustomSpace.Member] {
+        let ids = (try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: directory.appendingPathComponent("pins.json")))) ?? []
+        return ids.compactMap { id in threads.first { $0.id == id } }.sorted { latest($0) > latest($1) }.map(member)
     }
 
     /// Makes a bot on the Hub, which checks that the user's plan lends its harness.
@@ -1227,10 +1247,17 @@ enum WidgetLibraryState {
     private func indexThreads() {
         let before = threadsByID
         var index: [UUID: HubThread] = [:], ids: [UUID: UUID] = [:]
+        var changed = false
         for thread in threads where index[thread.id] == nil {
+            if !changed {
+                let old = before[thread.id]
+                changed = old?.conversationID != thread.conversationID || old.map(isArchived) != isArchived(thread)
+            }
             index[thread.id] = thread
             ids[thread.conversationID] = ids[thread.conversationID] ?? thread.id
         }
+        threadRevision &+= 1
+        if changed || before.count != index.count { listRevision &+= 1 }
         threadsByID = index
         threadIDs = ids
         for (id, revision) in threadRevisions where before[id] != index[id] { revision.value &+= 1 }
@@ -1254,6 +1281,7 @@ enum WidgetLibraryState {
     private func setMessages(_ messages: [LinkMessage]?, of conversationID: UUID) {
         guard conversations[conversationID] != messages else { return }
         conversations[conversationID] = messages
+        messageRevision &+= 1
         conversationRevisions[conversationID]?.value &+= 1
     }
 
@@ -2460,7 +2488,9 @@ struct AgentsView: View {
         }
         .onChange(of: navigation.current) { if composeIn != navigation.current { composeIn = nil } }
         .onChange(of: opening, initial: true, open)
-        .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
+        .onChange(of: opening?.noodlet.map { id in chats.map { $0.library.noodlets.contains { $0.id == id } } }) {
+            if opening?.noodlet != nil { open() }
+        }
         .onChange(of: chats.map(\.libraryState)) { if opening?.noodlet != nil { open() } }
         .alert(widgetNotice ?? "", isPresented: Binding(get: { widgetNotice != nil }, set: { if !$0 { widgetNotice = nil } })) {
             Button("OK", role: .cancel) {}
@@ -2475,15 +2505,13 @@ struct AgentsView: View {
         .task(id: phase == .active) {
             if phase == .active { await spaceSync?.fetch() }
         }
-        .onChange(of: chats.flatMap { $0.listedThreads.map(\.conversationID) }) {
+        .onChange(of: chats.map { ListChange(hub: ObjectIdentifier($0), revision: $0.listRevision, loaded: $0.isLoaded) }) {
             open()
             forgetGone()
         }
-        .onChange(of: widgetSource, initial: true) { _, source in
-            if let source { BotWidgetPublisher.shared.publish(source) }
-        }
-        // The icon's number follows replies as they come and are read, here or on another device.
-        .onChange(of: chats.map(\.badgedConversations), initial: true) { AppBadge.publish(chats) }
+        .onChange(of: hubOrder) { BotWidgetPublisher.shared.observer.updateOrder(hubOrder) }
+        // Recount once after a burst of replies or read marks, outside the drawing pass.
+        .task(id: chats.map(ObjectIdentifier.init)) { await AppBadge.follow(chats) }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             LibraryPictures.shared.checkConditions()
         }
@@ -2508,6 +2536,7 @@ struct AgentsView: View {
                                                       stateFile: URL.applicationSupportDirectory.appendingPathComponent("spaces-sync.json"))
             }
             guard phase != .background else { return }
+            BotWidgetPublisher.shared.observer.watch(chats, spaces: spaceList, order: hubOrder)
             await withTaskGroup(of: Void.self) { group in
                 for hub in chats { group.addTask { await hub.follow() } }
             }
@@ -3446,10 +3475,10 @@ struct AgentsView: View {
         route.call && thread.bot?.canCall == true && canCallNow && calling != thread.id
     }
 
-    /// What the widgets show, once every Hub's list is known or could not be, so they never show a Hub's bots gone.
-    private var widgetSource: BotWidgetPublisher.Source? {
-        guard chats.count == pairings.count, chats.allSatisfy({ $0.isLoaded || $0.error != nil }) else { return nil }
-        return BotWidgetPublisher.source(chats: spaceHubs, spaces: spaceList.spaces)
+    private struct ListChange: Equatable {
+        let hub: ObjectIdentifier
+        let revision: Int
+        let loaded: Bool
     }
 
     private func openChosen() {

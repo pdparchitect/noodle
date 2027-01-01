@@ -916,9 +916,8 @@ struct DownloadedNoodlet: Identifiable, Sendable {
 
     /// Where every Hub keeps its noodlets, each in a folder of its own; the system clears it when
     /// space runs low.
-    static var root: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Noodlets")
-    }
+    static let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Noodlets", isDirectory: true)
 
     /// Largest first.
     static func all(in root: URL = root) -> [DownloadedNoodlet] {

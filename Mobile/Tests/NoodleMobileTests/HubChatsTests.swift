@@ -549,6 +549,11 @@ private actor FakeHub {
         return id
     }
 
+    func revisePicture(_ id: UUID, to revision: String) {
+        guard let index = noodlets.firstIndex(where: { $0.id == id }) else { return }
+        noodlets[index].pictureRevision = revision
+    }
+
     func requireStream(_ id: UUID) {
         guard let i = noodlets.firstIndex(where: { $0.id == id }) else { return }
         noodlets[i].streamOnly = true
@@ -1094,7 +1099,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let console = Console()
         await console.show([chats])
         #expect(console.selected?.item.streamOnly == true)
-        #expect(BotWidgetPublisher.source(chats: [chats], spaces: []).artwork.isEmpty)
+        #expect(await BotWidgetPublisher.source(chats: [chats], spaces: []).artwork.isEmpty)
         #expect(PhoneSearch.items(chats.pairing, library: chats.library, bots: [], groups: []).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: image.path))
         #expect(!FileManager.default.fileExists(atPath: clip.path))
@@ -1623,6 +1628,55 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.agents.first?.approvalGrants == [])
     }
 
+    @Test func widgetObserverCoalescesAHundredChangesAndFlushesTheLastOne() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let spaces = spaces(in: directory)
+        let hub = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"), spaceList: spaces)
+        let publisher = BotWidgetPublisher(shelf: nil)
+        let observer = WidgetObserver(publisher: publisher, configurations: { false })
+        observer.watch([hub], spaces: spaces, order: "")
+        for change in 0..<100 {
+            hub.error = "Offline \(change)"
+            await Task.yield()
+        }
+        #expect(observer.gathers == 0)
+        try await Self.waitUntil(within: .seconds(5)) { observer.gathers > 0 }
+        #expect(observer.gathers == 1)
+        hub.error = "Offline again"
+        observer.flush()
+        try await Self.waitUntil(within: .seconds(5)) { observer.gathers == 2 }
+        #expect(observer.gathers == 2)
+    }
+
+    @Test func widgetSourceKeepsLibraryOrderMembershipAndUnchangedDigests() async throws {
+        let hub = FakeHub(), scout = await hub.bot
+        let first = await hub.keepNoodlet(#"{"title":"Notes"}"#, by: scout.id, openedAt: Date())
+        let second = await hub.keepNoodlet(#"{"title":"Chess","category":"games"}"#, by: UUID())
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let member = chats.spaceMember(of: scout)
+        let space = CustomSpace(name: "Work", members: [member], pins: [member])
+        let builder = WidgetSource()
+        let source = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        let key = CurrentHub.space(of: chats.pairing)
+        #expect(source.artwork.map(\.item.uuid) == [first, second])
+        #expect(source.artwork.first?.item.spaces == [WidgetSpace.allID, key, space.id.uuidString])
+        #expect(source.artwork.last?.item.spaces == [WidgetSpace.allID, key])
+        #expect(source.artwork.first?.cache.path == chats.noodletCache.path)
+        #expect(source.pins[space.id.uuidString] == [WidgetBot.id(hub: key, conversationID: scout.conversationID)])
+        let same = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        #expect(source == same)
+        #expect(await builder.hashes == 2)
+        await hub.revisePicture(first, to: "updated")
+        try await chats.apply(.noodletsChanged)
+        let changed = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        #expect(await builder.hashes == 3)
+        #expect(changed.artwork.first?.item.artwork != source.artwork.first?.item.artwork)
+        #expect(changed.artwork.last == source.artwork.last)
+    }
+
     /// The widgets offer each space's bots as the list orders them, with the Hub's pins in its space and a space's own
     /// in one the person made. Groups are left out. A widget's bot opens on its Hub, named by its key.
     @Test func widgetsListTheBotsOfEachSpace() async throws {
@@ -1637,7 +1691,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let work = CustomSpace(name: "Work", members: [chats.spaceMember(of: scout), chats.spaceMember(of: atlas)],
                                pins: [chats.spaceMember(of: atlas)])
 
-        let source = BotWidgetPublisher.source(chats: [chats], spaces: [work])
+        let source = await BotWidgetPublisher.source(chats: [chats], spaces: [work])
 
         let key = CurrentHub.space(of: chats.pairing)
         let id = { (bot: LinkBot) in WidgetBot.id(hub: key, conversationID: bot.conversationID) }

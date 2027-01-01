@@ -15,9 +15,14 @@ public struct NoodletIcon: View {
 
     /// `package` is the noodlet's folder, where this device has it.
     public init(_ manifest: NoodletManifest, package: URL?, size: CGFloat) {
+        self.init(manifest, picture: package.flatMap(Self.picture), size: size)
+    }
+
+    /// A caller preparing many icons can read each picture away from the main actor.
+    public init(_ manifest: NoodletManifest, picture: CGImage?, size: CGFloat) {
         self.manifest = manifest
         self.size = size
-        picture = package.flatMap(Self.picture)
+        self.picture = picture
     }
 
     /// The icon as an image, for menus and whatever else takes no view.
@@ -185,7 +190,7 @@ public struct NoodletIcon: View {
     }
 
     /// Read at the size of an app icon, however large the file is.
-    private static func picture(in package: URL) -> CGImage? {
+    nonisolated public static func picture(in package: URL) -> CGImage? {
         guard let url = try? NoodletPath.child("icon.png", in: package), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 512,

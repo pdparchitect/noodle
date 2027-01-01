@@ -143,12 +143,34 @@ struct CloudKitSubscriptions: PushSubscriptions {
 }
 
 extension AppBadge {
+    /// Count outside list drawing, once per burst, and skip file work for unchanged counts.
+    @MainActor static func follow(_ hubs: [HubChats]) async {
+        guard !hubs.isEmpty else { return }
+        let changes = Observations { @MainActor in
+            for hub in hubs {
+                _ = hub.isConnected
+                _ = hub.threadRevision
+                _ = hub.messageRevision
+                _ = hub.groupNotifications
+                _ = hub.mentionName
+            }
+        }
+        var previous: [Set<UUID>?]?
+        for await _ in changes {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            let counts = hubs.map(\.badgedConversations)
+            guard counts != previous else { continue }
+            previous = counts
+            publish(hubs, counts: counts)
+        }
+    }
+
     /// What the app knows of each Hub it is connected to, then the icon's number. A Hub not
     /// connected keeps what was last known, with what the notification extension added since.
-    @MainActor static func publish(_ hubs: [HubChats]) {
+    @MainActor static func publish(_ hubs: [HubChats], counts: [Set<UUID>?]? = nil) {
         guard let folder = hubs.first?.pairing.directory.deletingLastPathComponent() else { return }
-        for hub in hubs {
-            if let unread = hub.badgedConversations { setUnread(unread, in: hub.pairing.directory) }
+        for (hub, unread) in zip(hubs, counts ?? hubs.map(\.badgedConversations)) {
+            if let unread { setUnread(unread, in: hub.pairing.directory) }
         }
         let total = count(hubs: folder)
         Task { await show(total) }
