@@ -28,6 +28,10 @@ final class ServerSetupTests: XCTestCase {
         var packages: Set<String>
         var users: Set<String> = []
         var sandbox: String?
+        var needsProfile = false
+        var loadStatus: Int32 = 0
+        var probeStatus: Int32 = 78
+        func shouldProbeInstalledSandbox(_ installed: URL) -> Bool { needsProfile }
         /// The package manager this machine has, by its program.
         var manager = "apt-get"
 
@@ -55,6 +59,8 @@ final class ServerSetupTests: XCTestCase {
 
         func run(_ command: [String], interactive: Bool) -> Int32 {
             ran.append(command)
+            if command.last == "--probe-sandbox" { return probeStatus }
+            if command.first == "/usr/sbin/apparmor_parser" { return loadStatus }
             if let install = Self.installs.first(where: { command.starts(with: $0) }) {
                 packages.formUnion(command.dropFirst(install.count))
                 if command.contains("npm") { programs["npm"] = "/usr/bin/npm" }
@@ -88,11 +94,77 @@ final class ServerSetupTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
     private func paths() -> SetupPaths {
-        SetupPaths(configuration: root.appendingPathComponent("etc/noodled/noodled.yaml"),
+        var paths = SetupPaths(configuration: root.appendingPathComponent("etc/noodled/noodled.yaml"),
                    service: root.appendingPathComponent("etc/systemd/system/noodled.service"),
                    installed: root.appendingPathComponent("usr/local/bin/noodled"),
                    running: root.appendingPathComponent("download/noodled"))
+        paths.profile = root.appendingPathComponent("noodled.apparmor")
+        return paths
     }
+
+    #if os(Linux)
+    private func setupWithProfile(needed: Bool = true, status: Int32 = 0, probe: Int32 = 78) throws -> Machine {
+        let machine = Machine(answers: [""], programs: [:])
+        machine.needsProfile = needed
+        machine.loadStatus = status
+        machine.probeStatus = probe
+        try FileManager.default.createDirectory(at: paths().configuration.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("name: Trial\n".utf8).write(to: paths().configuration)
+        try ServerSetup(conversation: machine, system: machine, paths: paths()).run()
+        return machine
+    }
+
+    func testSandboxProbeRunsFromRootAndUnexpectedStatusIsExplainedOnce() throws {
+        let machine = try setupWithProfile(probe: 126)
+        XCTAssertTrue(machine.ran.contains(["/usr/bin/env", "-C", "/", "/usr/sbin/runuser", "-u", "noodled", "--",
+                                            paths().installed.path, "--probe-sandbox"]))
+        XCTAssertEqual(machine.said.filter { $0.contains("probe exit 126") }.count, 1)
+        XCTAssertTrue(machine.ran.contains(["systemctl", "enable", "--now", "noodled"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths().profile.path))
+        let working = try setupWithProfile(probe: 0)
+        XCTAssertFalse(working.said.contains { $0.contains("probe exit") })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths().profile.path))
+    }
+
+    func testOnlyTheShippedProfileIsAddedWhenTheDaemonNeedsIt() throws {
+        let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("noodled.apparmor")
+        let expected = try Data(contentsOf: shipped)
+        let load = ["/usr/sbin/apparmor_parser", "-a", paths().profile.path]
+        let working = try setupWithProfile(needed: false)
+        XCTAssertFalse(working.ran.contains(load))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths().profile.path))
+        let first = try setupWithProfile()
+        XCTAssertEqual(try Data(contentsOf: paths().profile), expected)
+        XCTAssertTrue(first.ran.contains(load))
+        XCTAssertTrue(first.said.contains { $0.contains("Loaded the AppArmor profile") })
+        let second = try setupWithProfile(status: 1)
+        XCTAssertTrue(second.said.contains { $0.contains("Could not load") })
+        XCTAssertTrue(second.ran.contains(["systemctl", "enable", "--now", "noodled"]))
+        XCTAssertEqual(try Data(contentsOf: paths().profile), expected)
+    }
+
+    func testSetupLeavesForeignFilesAndSymlinksAlone() throws {
+        let profile = paths().profile
+        let other = root.appendingPathComponent("other")
+        let foreign = Data("local policy".utf8)
+        try foreign.write(to: profile)
+        for attempt in 0...2 {
+            if attempt == 1 {
+                try FileManager.default.moveItem(at: profile, to: other)
+                try FileManager.default.createSymbolicLink(at: profile, withDestinationURL: other)
+            } else if attempt == 2 {
+                try FileManager.default.removeItem(at: other)
+            }
+            let machine = try setupWithProfile()
+            XCTAssertFalse(machine.ran.contains { $0.first == "/usr/sbin/apparmor_parser" })
+            XCTAssertTrue(machine.said.contains { $0.contains("Left ") })
+            if attempt < 2 { XCTAssertEqual(try Data(contentsOf: profile), foreign) }
+            if attempt > 0 { XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: profile.path), other.path) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path))
+    }
+    #endif
 
     func testSetupInstallsTheStandaloneExecutable() throws {
         let machine = Machine(answers: ["", "n"], programs: ["codex": "/usr/local/bin/codex"], packages: ["bubblewrap"])
@@ -177,13 +249,13 @@ final class ServerSetupTests: XCTestCase {
             "useradd --system --no-create-home --shell /usr/sbin/nologin noodled",
             // The system service's own data folder, whoever runs setup.
             "install -d -m 700 -o noodled -g noodled /var/lib/noodled",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login claude-code --config \(paths().configuration.path)",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
+            "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login claude-code --config \(paths().configuration.path)",
+            "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
             "systemctl enable --now noodled",
             // The admin is added as noodlectl adds anyone, once the server runs.
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user invite Ada --qr --config \(paths().configuration.path)",
+            "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
+            "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user invite Ada --qr --config \(paths().configuration.path)",
         ]
         var remaining = ran[...]
         for step in expected {

@@ -78,6 +78,16 @@ func loadConfiguration() -> ServerConfiguration {
 }
 
 switch arguments.first {
+#if os(Linux)
+case "--probe-sandbox":
+    // Setup runs this as the service account. No server, socket or configuration is needed.
+    if let failure = HarnessSandbox().probeFailure() {
+        if failure.appArmor { exit(ServerService.profileNeeded) }
+        print("Installed sandbox check failed: " + failure.message.split(whereSeparator: \.isNewline).joined(separator: " "))
+        exit(ServerService.probeReportedFailure)
+    }
+    exit(0)
+#endif
 case "run":
     let configuration = loadConfiguration()
     #if os(Linux) || os(macOS) || os(Windows)

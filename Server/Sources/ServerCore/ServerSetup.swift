@@ -35,6 +35,8 @@ public protocol SetupSystem {
     func hasUser(_ name: String) -> Bool
     /// Why bubblewrap cannot make a bot's sandbox here, or nil.
     func sandboxProblem() -> String?
+    /// Only the installed daemon, running as the service account, knows whether it needs the profile.
+    func shouldProbeInstalledSandbox(_ installed: URL) -> Bool
     func hostName() -> String
     /// Waits for the server to answer on its socket after starting.
     func waitForServer(_ socket: URL) -> Bool
@@ -48,6 +50,7 @@ public struct SetupPaths: Sendable {
     public var installed: URL
     /// The noodled running setup, which may be in a download's folder.
     public var running: URL
+    var profile = URL(fileURLWithPath: "/etc/apparmor.d/noodled")
 
     public init(configuration: URL, service: URL, installed: URL, running: URL) {
         self.configuration = configuration
@@ -65,6 +68,21 @@ public struct SetupPaths: Sendable {
 
 /// The service noodled runs as. The download carries the same file, which a test keeps identical.
 public enum ServerService {
+    #if os(Linux)
+    // The packaged file, embedded like the service unit. Never load policy from a writable download folder.
+    static let profile = """
+    abi <abi/4.0>,
+    include <tunables/global>
+
+    profile noodled /usr/local/bin/noodled flags=(unconfined) {
+      userns,
+    }
+
+    """
+    public static let profileNeeded: Int32 = 78
+    public static let probeReportedFailure: Int32 = 65
+    #endif
+
     /// Where the system service keeps its data and answers noodlectl, as systemd makes them for it.
     public static let data = "/var/lib/noodled"
     public static let socket = "/run/noodled/noodled.sock"
@@ -134,6 +152,17 @@ public struct ServerSetup {
         try checkMachine()
         let (configuration, admin) = try configure()
         try install(configuration)
+        #if os(Linux)
+        if system.shouldProbeInstalledSandbox(paths.installed) {
+            let probe = Self.asService + [paths.installed.path, "--probe-sandbox"]
+            switch system.run(probe, interactive: false) {
+            case 0, ServerService.probeReportedFailure: break
+            case ServerService.profileNeeded: installProfile()
+            case let status:
+                conversation.say("Could not check the installed sandbox (probe exit \(status)). Check the service log after startup.")
+            }
+        }
+        #endif
         signIn(configuration)
         try start(configuration, admin: admin)
     }
@@ -290,6 +319,40 @@ public struct ServerSetup {
         }
     }
 
+    #if os(Linux)
+    private func installProfile() {
+        let path = paths.profile.path
+        let contents = Data(ServerService.profile.utf8)
+        let help = "See AppArmor on Ubuntu 24.04 in the Server README."
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_mode & 0o022 == 0,
+                  info.st_size == contents.count, (try? Data(contentsOf: paths.profile)) == contents else {
+                conversation.say("Left \(path) alone. Ask your administrator to check the existing profile. \(help)")
+                return
+            }
+        } else {
+            do {
+                // Never follow a replacement symlink or make policy writable by the caller's group.
+                let fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o644)
+                guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                try file.write(contentsOf: contents)
+                try file.close()
+            } catch {
+                conversation.say("Could not install \(path): \(error.localizedDescription) \(help)")
+                return
+            }
+        }
+        // Add only. Do not replace another policy already loaded under the same name.
+        guard system.run(["/usr/sbin/apparmor_parser", "-a", path], interactive: false) == 0 else {
+            conversation.say("Could not load \(path). Check for an existing profile and load it by hand before starting noodled. \(help)")
+            return
+        }
+        conversation.say("Loaded the AppArmor profile for \(paths.installed.path) so Bubblewrap can sandbox bots.")
+    }
+    #endif
+
     /// Each login nobody signed in to, as the noodled account, so the server can read what it writes.
     private func signIn(_ configuration: ServerConfiguration) {
         let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
@@ -325,9 +388,13 @@ public struct ServerSetup {
         _ = system.run(noodlectl(["user", "invite", admin, "--qr"]), interactive: true)
     }
 
+    // A private download directory may be inaccessible after switching accounts. Change directory
+    // first, for the installed sandbox probe, harness sign-in, adding the admin and the invitation.
+    private static let asService = ["/usr/bin/env", "-C", "/", "/usr/sbin/runuser", "-u", "noodled", "--"]
+
     /// noodlectl, installed beside noodled, run as noodled's account with this file.
     private func noodlectl(_ arguments: [String]) -> [String] {
-        ["runuser", "-u", "noodled", "--", paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path]
+        Self.asService + [paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path]
             + arguments + ["--config", paths.configuration.path]
     }
 
@@ -398,9 +465,28 @@ public struct LiveSetupSystem: SetupSystem {
 
     public func sandboxProblem() -> String? {
         #if os(Linux)
-        HarnessSandbox().problem()
+        Self.preflight(HarnessSandbox())
         #else
         "Noodle Server runs its bots on Linux."
+        #endif
+    }
+
+    #if os(Linux)
+    static func preflight(_ sandbox: HarnessSandbox) -> String? {
+        // The download may be private to the installer. Only the installed daemon serves as a bot's
+        // messenger, and setup probes that executable as the service account after installation.
+        let failure = sandbox.probeFailure(messenger: nil)
+        return failure?.appArmor == true ? nil : failure?.message
+    }
+    #endif
+
+    public func shouldProbeInstalledSandbox(_ installed: URL) -> Bool {
+        #if os(Linux)
+        return installed.path == "/usr/local/bin/noodled"
+            && (try? String(contentsOfFile: "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+                            encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+        #else
+        return false
         #endif
     }
 

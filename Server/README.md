@@ -32,14 +32,12 @@ then let it set itself up:
 
 ```
 tar xzf Noodle-Server-linux-*.tar.gz
-```
-
-On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404)
-for `noodled` before running setup.
-
-```
 sudo noodled/noodled setup
 ```
+
+On Ubuntu 24.04, setup checks the installed daemon as its service account and loads
+its AppArmor profile if needed. If it reports an existing profile or a load error,
+see [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404).
 
 Setup checks the machine and offers to install what is missing: bubblewrap and Claude
 Code or Codex. It asks what to call the server, which interface or IP accepts devices, how devices away from home reach it, and your
@@ -56,6 +54,9 @@ Server uses Bubblewrap to keep each bot in its own workspace. Applet and Browser
 to sandbox web pages. [Ubuntu 24.04 restricts user namespaces](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 by default. When AppArmor blocks Bubblewrap, Server can stop at startup with
 `bwrap: setting up uid map: Permission denied`.
+
+These steps are for manual installation. If setup found a different profile, have your
+administrator review it before making any changes. Keep any local permissions you need.
 
 Skip this step if AppArmor is off, if `sysctl -n kernel.apparmor_restrict_unprivileged_userns`
 doesn't print `1`, or if the service already has a working profile. Keep the system-wide
