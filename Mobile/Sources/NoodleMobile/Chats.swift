@@ -518,7 +518,8 @@ private extension Spaces {
 
     /// The bot's phase as its dot shows it: offline while its Hub does not answer.
     func phase(of agent: LinkBot) -> LinkBotPhase? {
-        outage.offlineSince != nil ? .offline : HubConnection(pairing).phase(of: agent.phase)
+        let status: HubConnection = outage.isOffline ? .notConnected : .connected
+        return status.phase(of: agent.phase)
     }
 
     /// Whether a call can start now. A call needs the bot running, unlike a message, which it picks up later: not
@@ -4425,7 +4426,7 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
-            if chats.outage.offlineSince != nil {
+            if chats.outage.isOffline {
                 OfflineChatNotice(hubName: chats.pairing.hubName)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 + 6 }
                     .onDisappear { noticeHeight = 0 }

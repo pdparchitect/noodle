@@ -8,7 +8,8 @@ code, or open the link on the phone. Your first Hub welcomes you with a team of 
 
 If a Hub goes offline, swipe its notice away or tap Try Again. When three or more
 Hubs go offline, tap the count to see the list. Under ••• > Hubs you can check
-when each went offline and try again, even after the notice is gone. You can still
+when a connection dropped and try again, even after the notice is gone. A Hub that
+was already unreachable when you opened Noodle says Offline without a time. You can still
 read saved chats. Messages you write there wait on your device.
 
 Pair Another Device in your profile shows an invitation for another of your devices, when

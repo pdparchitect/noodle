@@ -593,7 +593,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try await Self.waitUntil { pauses.all.count >= 6 }
         #expect(Array(pauses.all.prefix(6)) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)])
         #expect(chats.connectionProblem != nil)
-        #expect(chats.outage.offlineSince != nil)
+        #expect(chats.outage.isOffline)
+        #expect(chats.outage.offlineSince == nil)
         #expect(!chats.outage.showsBanner)
         #expect(chats.outage.nextChange == nil)
         #expect(!chats.isConnected)
@@ -602,6 +603,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try await Self.waitUntil { chats.isConnected }
         #expect(chats.isConnected)
         #expect(chats.connectionProblem == nil)
+        #expect(!chats.outage.isOffline)
         #expect(chats.outage.offlineSince == nil)
         let connected = pauses.all.count
         await hub.endStreams()

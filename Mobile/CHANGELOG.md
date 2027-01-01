@@ -4,7 +4,7 @@
 
 ### Changed
 
-- On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Offline chats show a reminder above the message field, and Hubs shows when each went offline and lets you retry.
+- On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Brief drops leave the message field and bot dots alone. Hubs shows when a connection was lost if known, and lets you retry.
 
 ### Fixed
 

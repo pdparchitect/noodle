@@ -574,8 +574,9 @@ struct HubsView: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            if let hub = chats.first(where: { $0.pairing === pairing }), let since = hub.outage.offlineSince {
-                                OfflineHubStatus(since: since, reason: hub.connectionProblem, retrying: hub.isConnecting, retry: hub.reconnect)
+                            if let hub = chats.first(where: { $0.pairing === pairing }), hub.outage.isOffline {
+                                OfflineHubStatus(since: hub.outage.offlineSince, reason: hub.connectionProblem,
+                                                 retrying: hub.isConnecting, retry: hub.tryAgain)
                             } else {
                                 let connection = HubConnection(pairing)
                                 Text(connection.title).font(.subheadline).foregroundStyle(connection.color)
@@ -621,15 +622,21 @@ struct HubsView: View {
 }
 
 private struct OfflineHubStatus: View {
-    let since: Date
+    let since: Date?
     let reason: String?
     let retrying: Bool
     let retry: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text("Offline since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened))")
-                .font(.subheadline).foregroundStyle(.orange)
+            Group {
+                if let since {
+                    Text("Offline since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened))")
+                } else {
+                    Text("Offline")
+                }
+            }
+            .font(.subheadline).foregroundStyle(.orange)
             if let reason {
                 Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }

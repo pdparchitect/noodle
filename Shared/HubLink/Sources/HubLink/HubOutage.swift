@@ -12,8 +12,10 @@ public struct HubOutage: Sendable, Equatable {
     private var returning: Date?
     private var dismissed = false
 
-    /// In a conversation and in the Hub list, even on first launch or after dismissal.
-    public var offlineSince: Date? { returning == nil ? lost : nil }
+    /// The composer and bot dots use the same delay as the banner, but outlive dismissal.
+    public private(set) var isOffline = false
+    /// The first failed attempt at launch tells us nothing about when the Hub went away.
+    public var offlineSince: Date? { isOffline ? lost : nil }
     /// Above the chat list, hold a visible notice through brief recoveries.
     public private(set) var showsBanner = false
     /// Wake only at a transition, without polling or relying on retry timing.
@@ -25,20 +27,28 @@ public struct HubOutage: Sendable, Equatable {
 
     public mutating func observe(connected: Bool, at now: Date) {
         advance(to: now)
+        if !answered {
+            answered = connected
+            isOffline = !connected
+            return
+        }
         if connected {
-            answered = true
-            if lost != nil && returning == nil { returning = now }
-        } else {
-            if lost == nil {
-                lost = now
-                dismissed = !answered
+            // A blink before the delay elapsed must not shorten the next loss's grace period.
+            if !isOffline {
+                lost = nil
+                nextChange = nil
+            } else if returning == nil {
+                returning = now
             }
+        } else {
+            if lost == nil { lost = now }
             returning = nil
         }
         advance(to: now)
     }
 
     public mutating func dismiss() {
+        guard showsBanner else { return }
         dismissed = true
         showsBanner = false
         nextChange = returning?.addingTimeInterval(Self.recovery)
@@ -49,6 +59,7 @@ public struct HubOutage: Sendable, Equatable {
         let stable = returning?.addingTimeInterval(Self.recovery)
         if let stable, now >= stable {
             self.lost = nil
+            isOffline = false
             returning = nil
             dismissed = false
             showsBanner = false
@@ -58,8 +69,8 @@ public struct HubOutage: Sendable, Equatable {
         let show = lost.addingTimeInterval(3)
         let expire = lost.addingTimeInterval(600)
         if now >= expire { dismissed = true }
-        if !dismissed && returning == nil && now >= show { showsBanner = true }
-        if dismissed { showsBanner = false }
+        isOffline = now >= show
+        showsBanner = isOffline && !dismissed
         if let stable {
             nextChange = showsBanner ? min(stable, expire) : stable
         } else {
