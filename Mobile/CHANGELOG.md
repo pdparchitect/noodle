@@ -7,6 +7,13 @@
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
 
 - Shared noodlets can keep your own favourites and progress on the Hub.
+### Changed
+
+- Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Saved data and features that use the Hub still need a connection.
+
+### What to Test
+
+- Open a downloaded game in Airplane Mode. Reconnect, change the game on the Hub and open it again. Keep playing until the update notice appears, then reopen it to see the new version. Check that removing access on the Hub removes the download after Library refreshes.
 
 ## [0.75.0] - 2027-01-01
 

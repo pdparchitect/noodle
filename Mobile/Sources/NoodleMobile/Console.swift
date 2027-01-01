@@ -120,7 +120,7 @@ enum ConsolePad {
     func show(_ hubs: [HubChats]) async {
         self.hubs = hubs
         isLoading = true
-        for hub in hubs { try? await hub.library.refresh() }
+        for hub in hubs { try? await hub.refreshNoodlets() }
         isLoading = false
         for title in titles { await fetchPicture(title) }
     }

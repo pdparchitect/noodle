@@ -163,6 +163,90 @@ import Testing
         func close() { try? FileManager.default.removeItem(at: root) }
     }
 
+    @Test func installedLaunchNeedsNoHubAndAnUnlistedHintCannotOpenIt() async throws {
+        let f = try Fixture(small: true)
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let calls = Mutex(0)
+        let offline: @Sendable () async throws -> LinkNoodletSession = {
+            calls.withLock { $0 += 1 }
+            throw LinkError("Offline", isUnreachable: true)
+        }
+        let first = try await NoodletOpening.ready(cache: cache, listed: f.id, open: offline)
+        let count = calls.withLock { $0 }
+        #expect(count == 0 && first.installed?.folder.path == f.previous.path)
+        var offlineFailures = 0
+        do { _ = try await first.download(cache: cache, progress: { _ in }) }
+        catch let error as LinkError where error.isUnreachable { offlineFailures += 1 }
+        do { _ = try await NoodletOpening.ready(cache: cache, listed: nil, open: offline) }
+        catch let error as LinkError where error.isUnreachable { offlineFailures += 1 }
+        let again = try await NoodletOpening.ready(cache: cache, listed: f.id, open: offline)
+        #expect(offlineFailures == 2 && again.installed?.folder.path == f.previous.path)
+        try await NoodletDownload.discard(f.id, from: cache)
+        let deleted = await cache.installed(f.id)
+        #expect(deleted == nil)
+    }
+
+    @Test func backgroundUpdateOnlyChangesTheNextOpening() async throws {
+        let f = try Fixture(small: true)
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let session = try await f.download().session
+        let first = try await NoodletOpening.ready(cache: cache, listed: f.id) { session }
+        let next = try await first.download(cache: cache, progress: { _ in })
+        let second = try await NoodletOpening.ready(cache: cache, listed: f.id) { throw CancellationError() }
+        #expect(first.installed?.folder.path == f.previous.path)
+        #expect(second.installed?.folder.path == next.path)
+        let before = try Data(contentsOf: f.previous.appendingPathComponent("index.html"))
+        let after = try Data(contentsOf: next.appendingPathComponent("index.html"))
+        #expect(before == Data("old".utf8) && after == Data("changed".utf8))
+    }
+
+    @Test func updateAndPageShareOneOpeningAfterAConnectionFailure() async throws {
+        let f = try Fixture(small: true)
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let session = try await f.download().session
+        let calls = Mutex(0)
+        let opening = try await NoodletOpening.ready(cache: cache, listed: f.id) {
+            let count = calls.withLock { n in n += 1; return n }
+            if count == 1 { throw LinkError("Offline", isUnreachable: true) }
+            await Task.yield()
+            return session
+        }
+        do { _ = try await opening.session() } catch let error as LinkError where error.isUnreachable {}
+        async let page = opening.session()
+        async let update = opening.download(cache: cache, progress: { _ in })
+        let (grant, next) = try await (page, update)
+        let count = calls.withLock { $0 }
+        #expect(grant === session && count == 2 && next.lastPathComponent == f.index.revision)
+    }
+
+    @Test func evictedEntryNeedsARealDownload() async throws {
+        let f = try Fixture(small: true)
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let download = try await f.download()
+        let installed = try await download.package(previous: nil, planned: { _ in }, progress: { _ in })
+        try FileManager.default.removeItem(at: installed.appendingPathComponent("index.html"))
+        try FileManager.default.removeItem(at: f.previous)
+        let opening = try await NoodletOpening.ready(cache: cache, listed: f.id) { download.session }
+        #expect(opening.installed == nil)
+        let restored = try await opening.download(cache: cache, progress: { _ in })
+        try NoodletUpdate.verify(restored, revision: f.index.revision)
+    }
+
+    @Test func aChangedCardCannotGiveTheRunningPageAnotherItemsGrant() async throws {
+        let first = try Fixture(small: true), other = try Fixture(small: true)
+        defer { first.close(); other.close() }
+        let cache = NoodletCache(root: first.root)
+        let session = try await other.download().session
+        let opening = try await NoodletOpening.ready(cache: cache, listed: first.id) { session }
+        var rejected = false
+        do { _ = try await opening.session() } catch is AppletError { rejected = true }
+        #expect(rejected && cache.revisions(other.id).isEmpty)
+    }
+
     @Test func renamedAndDeletedFilesAndEmptyFiles() async throws {
         let f = try Fixture(movedOnly: true)
         defer { f.close() }

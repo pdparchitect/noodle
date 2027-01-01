@@ -386,6 +386,17 @@ enum WidgetLibraryState {
         dropOldFiles()
     }
 
+    /// An interrupted refresh keeps the last list and its downloads. Only the
+    /// Hub's answer can retire an item, including one removed while we were away.
+    func refreshNoodlets() async throws {
+        let known = Set(library.noodlets.map(\.id))
+        try await library.refresh()
+        let cache = NoodletCache(root: noodletCache)
+        for id in known.subtracting(library.noodlets.map(\.id)) {
+            Task { try? await NoodletDownload.discard(id, from: cache) }
+        }
+    }
+
     private var seenURL: URL { pairing.directory.appendingPathComponent("read.json") }
     private var draftsURL: URL { pairing.directory.appendingPathComponent("drafts.json") }
     private var unsentURL: URL { pairing.directory.appendingPathComponent("unsent.json") }
@@ -1361,7 +1372,7 @@ enum WidgetLibraryState {
             pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
             return
         case .noodletsChanged:
-            try await library.refresh()
+            try await refreshNoodlets()
             libraryState = .loaded
             return
         case .usersChanged:
@@ -1431,7 +1442,7 @@ enum WidgetLibraryState {
         // Chats work even when the Hub cannot list tools.
         try? await loadTools()
         do {
-            try await library.refresh()
+            try await refreshNoodlets()
             libraryState = .loaded
         } catch {
             if !Task.isCancelled { libraryState = .unreachable }
@@ -2726,13 +2737,13 @@ struct AgentsView: View {
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
                               isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
-                    for hub in chats { try? await hub.library.refresh() }
+                    for hub in chats { try? await hub.refreshNoodlets() }
                 }
             }
             // Its rows in the list are current without the Library ever opened.
             .task(id: showsLibrary && chats.allSatisfy(\.isLoaded)) {
                 guard showsLibrary else { return }
-                for hub in chats { try? await hub.library.refresh() }
+                for hub in chats { try? await hub.refreshNoodlets() }
             }
             .sheet(isPresented: $arrangingPins) {
                 PinArranger(pins: pinned(rows).map { pin in
