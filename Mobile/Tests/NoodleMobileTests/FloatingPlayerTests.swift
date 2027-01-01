@@ -264,6 +264,9 @@ extension FloatingPlayerTests {
     @Test func buttonSettingsUseStableValues() {
         #expect(NoodletButtons.allCases.map(\.rawValue) == ["above", "over", "hidden"])
         #expect(NoodletButtons.allCases.map(\.title) == ["Above the Page", "Over the Page", "Hidden"])
+        #expect(NoodletButtons.stripChoices.map(\.stripTitle) == ["Show Buttons", "Hide Buttons"])
+        #expect(NoodletButtons.allCases.map(\.stripMode) == [.over, .over, .hidden])
+        #expect(NoodletButtons.stripChoices.map(\.stripMode) == NoodletButtons.stripChoices)
     }
 
     @Test func noodletsAlwaysHaveAnExit() {

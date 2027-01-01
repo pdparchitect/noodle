@@ -5,6 +5,7 @@ import AuthenticationServices
 import AVKit
 import HubLink
 import SwiftUI
+import Surface
 
 /// Where a tool connection's sign-in comes back to this phone.
 private let signInScheme = "noodle-mobile"
@@ -1143,10 +1144,33 @@ struct LiveSurfaceScreen: View {
     private var placement = NoodletButtonPreferences()
     @State private var barHeight: CGFloat = 44
     private var noodletBar: Bool { item.kind == .noodlet && !small && still == nil }
-    private var abovePage: Bool { noodletBar && placement.above }
+    private var strip: Bool { streamedPage && still == nil && !onTV }
+    private var abovePage: Bool { noodletBar && !strip && placement.above }
     /// A Hub without a manifest sends only the controls, like an uncategorised title.
     private var isGame: Bool { gameManifest ?? Gamepad.isGame(category: nil, hasControls: controls != nil) }
     private var streamedPage: Bool { item.kind == .noodlet && !isGame }
+    @State private var streamBackground = Color.black
+    @State private var sampledAt: ContinuousClock.Instant?
+    @State private var sampling = false
+
+    /// A Hub stream has no document theme. Read only the incoming key frames,
+    /// off the main actor, without requesting more video or storing any pictures.
+    private func updateBackground(_ packets: [SurfacePacket], session: UUID) {
+        guard strip, !small, !sampling, scenePhase == .active,
+              let packet = packets.last(where: { $0.keyFrame }) else { return }
+        let now = ContinuousClock.now
+        if let sampledAt, now - sampledAt < .seconds(1) { return }
+        sampledAt = now
+        sampling = true
+        Task {
+            let color = await Task.detached(priority: .utility) {
+                guard let picture = SurfaceSamples.picture(packet) else { return nil as Color? }
+                return NoodletStreamTint.top(of: picture)
+            }.value
+            sampling = false
+            if streamID == session, strip, let color { streamBackground = color }
+        }
+    }
 
 
     private var playingGame: Bool {
@@ -1298,8 +1322,6 @@ struct LiveSurfaceScreen: View {
                             layoutApplet()
                         }
                         .ignoresSafeArea(edges: !abovePage && !streamedPage && (fullScreen || noodletBar) ? .all : .bottom)
-                        // Pixels have no web insets. Keep the entire interactive surface below the buttons.
-                        .padding(.top, streamedPage && noodletBar && !abovePage ? barHeight : 0)
                 }
                 if showing, !small {
                     PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics, send: hold)
@@ -1329,7 +1351,7 @@ struct LiveSurfaceScreen: View {
             }
             .background(.black)
             // Under the buttons that float over the top corners of a full-screen view.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, abovePage ? 0 : (noodletBar ? barHeight : (fullScreen ? 44 : 0))) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, strip || abovePage ? 0 : (noodletBar ? barHeight : (fullScreen ? 44 : 0))) }
             .overlay(alignment: .top) {
                 if fullScreen {
                     if let partSwitch, still == nil {
@@ -1344,13 +1366,17 @@ struct LiveSurfaceScreen: View {
                     ComputerBar(selection: partSwitch) { buttons }.background(.bar)
                 }
             }
-            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: noodletBar, playing: playingGame,
+            .modifier(NoodletButtonsOverlay(mode: strip ? placement.stripSelection : placement.selection, visible: noodletBar, playing: playingGame,
                                          onTV: onTV, controller: hardware.hasController, title: item.title,
-                                         height: $barHeight, close: close, options: noodletOptions))
+                                         height: $barHeight, close: close, options: noodletOptions, strip: strip))
+            .noodletStripColor(web: nil, fallback: streamBackground)
+            .onChange(of: strip, initial: true) { _, active in
+                if player?.owns(owner) == true { player?.usesNoodletStrip = active }
+            }
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(!abovePage && (fullScreen || noodletBar || (partSwitch != nil && still == nil)) ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(!abovePage && (fullScreen || (noodletBar && !streamedPage)))
+            .statusBarHidden(!abovePage && (fullScreen || noodletBar))
             .toolbar {
                 if abovePage {
                     NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
@@ -1451,6 +1477,8 @@ struct LiveSurfaceScreen: View {
                 }
             }
         }
+        sampledAt = nil
+        streamBackground = .black
         feed.resetPicture()
         feed.onFirstPicture = { [weak feed] in
             guard let feed else { return }
@@ -1486,6 +1514,7 @@ struct LiveSurfaceScreen: View {
                 case .packets(let packets)?:
                     let previous = feed.size
                     feed.receive(packets)
+                    updateBackground(packets, session: id)
                     if previous != feed.size && player?.owns(owner) == true { player?.picture = feed.size }
                 case .failed(let reason)?: failure = reason; showing = false; return
                 case .controls(let gamepad)?:

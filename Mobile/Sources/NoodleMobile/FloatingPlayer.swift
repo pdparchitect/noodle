@@ -3,6 +3,7 @@
 
 import HubLink
 import SwiftUI
+import WebKit
 
 /// Remember a corner, not a coordinate. The keyboard, a growing draft, a call and rotation all change the free space.
 struct FloatingCorner: Equatable {
@@ -49,22 +50,46 @@ struct FloatingButtons: View {
     let restore: () -> Void
     let close: () -> Void
     let move: (FloatingCorner) -> Void
+    var strip = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Button(action: restore) { Color.clear.contentShape(Rectangle()) }
+                .padding(.top, strip ? 44 : 0)
+                .accessibilityHidden(strip)
                 .accessibilityLabel("Expand \(title)")
                 .accessibilityAction(named: "Move to Top Left") { move(.init(left: true)) }
                 .accessibilityAction(named: "Move to Top Right") { move(.init()) }
                 .accessibilityAction(named: "Move to Bottom Left") { move(.init(left: true, top: false)) }
                 .accessibilityAction(named: "Move to Bottom Right") { move(.init(top: false)) }
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 28, height: 28).background(.black.opacity(0.7), in: .circle)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            if strip {
+                HStack(spacing: 0) {
+                    Button(action: close) {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close \(title)")
+                    Spacer(minLength: 0)
+                    Button(action: restore) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Expand \(title)")
+                    .accessibilityAction(named: "Move to Top Left") { move(.init(left: true)) }
+                    .accessibilityAction(named: "Move to Top Right") { move(.init()) }
+                    .accessibilityAction(named: "Move to Bottom Left") { move(.init(left: true, top: false)) }
+                    .accessibilityAction(named: "Move to Bottom Right") { move(.init(top: false)) }
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .background(Color(.systemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+            } else {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 28, height: 28).background(.black.opacity(0.7), in: .circle)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close \(title)")
             }
-            .accessibilityLabel("Close \(title)")
         }
         .buttonStyle(.plain)
     }
@@ -80,6 +105,7 @@ struct FloatingStage<Content: View>: View {
     let close: () -> Void
     var typing = false
     var nativeSize: CGSize?
+    var strip = false
     @ViewBuilder let content: () -> Content
     @State private var corner = FloatingCorner()
     @GestureState private var drag = CGSize.zero
@@ -88,16 +114,19 @@ struct FloatingStage<Content: View>: View {
     var body: some View {
         let viewport = small ? (nativeSize ?? size) : size
         let frame = small ? corner.frame(for: viewport, in: area, drag: drag, typing: typing) : CGRect(origin: .zero, size: size)
-        let scale = min(frame.width / max(viewport.width, 1), frame.height / max(viewport.height, 1))
-        let needsTab = small && frame.isEmpty
+        let header: CGFloat = small && strip ? 44 : 0
+        let available = max(0, frame.height - header)
+        let scale = min(frame.width / max(viewport.width, 1), available / max(viewport.height, 1))
+        let needsTab = small && (frame.isEmpty || available == 0)
         let tab = small && (corner.tucked || needsTab)
-        let target = tab ? corner.tabFrame(for: frame, in: area, size: size) : frame
+        let target = tab ? corner.tabFrame(for: needsTab ? .zero : frame, in: area, size: size) : frame
         content()
             .frame(width: viewport.width, height: viewport.height)
             .scaleEffect(scale)
             .allowsHitTesting(!small)
             .accessibilityHidden(small)
-            .frame(width: frame.width, height: frame.height)
+            .frame(width: frame.width, height: available)
+            .padding(.top, header)
             .background(.black)
             // Keep one modifier identity. In full screen, put its boundary beyond every safe-area edge.
             .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0)
@@ -119,7 +148,7 @@ struct FloatingStage<Content: View>: View {
                     .accessibilityLabel(needsTab ? "Expand \(title)" : "Show \(title)")
                     .highPriorityGesture(DragGesture().onEnded { _ in corner.tucked = false }, isEnabled: !needsTab)
                 } else if small {
-                    FloatingButtons(title: title, restore: restore, close: close, move: { corner = $0 })
+                    FloatingButtons(title: title, restore: restore, close: close, move: { corner = $0 }, strip: strip)
                         .highPriorityGesture(DragGesture(coordinateSpace: .global)
                             .updating($drag) { value, drag, _ in drag = value.translation }
                             .onEnded { value in
@@ -154,6 +183,7 @@ struct FloatingStage<Content: View>: View {
     }
     var onTV = false
     var picture: CGSize?
+    var usesNoodletStrip = false
     weak var page: UIView?
     var separate = false
     var stopSystemPicture: (() -> Void)?
@@ -219,6 +249,7 @@ struct FloatingStage<Content: View>: View {
         stopSystemPicture = nil
         page = nil
         picture = nil
+        usesNoodletStrip = false
     }
 
     func keepJoined(_ hubs: [ObjectIdentifier]) {
@@ -293,14 +324,14 @@ struct PlayerLayer: ViewModifier {
                         let area = CGRect(x: 0, y: top, width: size.width, height: max(0, bottom - top))
                         FloatingStage(size: size, area: area, small: player.small, title: active.title,
                                       restore: player.restore, close: player.close, typing: bounds.typing,
-                                      nativeSize: viewport) {
+                                      nativeSize: viewport, strip: player.usesNoodletStrip) {
                             active.view
                                 .environment(\.floatingSession, active.id)
                                 .environment(\.closeNoodlet, player.close)
                                 .accessibilityElement(children: .contain)
                                 .modifier(PlayerActions())
                                 .gesture(NavigationBarSwipe(player: player))
-                                .defersSystemGestures(on: player.canMinimize ? .top : [])
+                                .defersSystemGestures(on: player.canMinimize && !player.usesNoodletStrip ? .top : [])
                         }
                         .onAppear { player.mounted(active.id) }
                         .onDisappear { Task { @MainActor in player.ended(active.id) } }
@@ -447,11 +478,25 @@ struct NoodletWindow: View {
     let id: UUID?
     let window: FloatingWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    private var placement = NoodletButtonPreferences()
+
+    @ViewBuilder private func content(_ page: UIView, player: FloatingPlayer) -> some View {
+        if player.usesNoodletStrip {
+            MovableView(view: page)
+                .modifier(NoodletButtonsOverlay(mode: placement.stripSelection, visible: true, playing: true,
+                                               onTV: false, controller: false, title: player.active?.title ?? "Noodlet",
+                                               height: .constant(0), close: { player.close(); dismissWindow() },
+                                               options: { [] }, minimize: { dismissWindow() }, strip: true))
+                .noodletStripColor(web: page as? WKWebView, fallback: Color(.systemBackground))
+        } else {
+            MovableView(view: page)
+        }
+    }
 
     var body: some View {
         Group {
             if let player = window.player, id == player.active?.id, let page = player.page {
-                MovableView(view: page)
+                content(page, player: player)
                     .onAppear { player.separate = true }
                     .onDisappear {
                         if id == player.active?.id && player.separate {
@@ -505,6 +550,7 @@ struct NoodletMoreButton: UIViewRepresentable {
     @Binding var mode: NoodletButtons
     let options: [NoodletOption]
     let presented: (Bool) -> Void
+    var strip = false
 
     final class More: UIButton {
         var presented: ((Bool) -> Void)?
@@ -542,8 +588,9 @@ struct NoodletMoreButton: UIViewRepresentable {
         let actions: [UIMenuElement] = options.map { option in
             UIAction(title: option.title, image: UIImage(systemName: option.symbol)) { _ in option.action() }
         }
-        let choices = NoodletButtons.allCases.map { choice in
-            UIAction(title: choice.title, state: choice == mode ? .on : .off) { _ in mode = choice }
+        let choices = (strip ? NoodletButtons.stripChoices : NoodletButtons.allCases).map { choice in
+            UIAction(title: strip ? choice.stripTitle : choice.title,
+                     state: choice == (strip ? mode.stripMode : mode) ? .on : .off) { _ in mode = choice }
         }
         let placement = UIMenu(title: "Buttons", image: UIImage(systemName: "rectangle.topthird.inset.filled"),
                                options: .singleSelection, children: choices)
@@ -600,13 +647,15 @@ struct NoodletPlayerBar: View {
         }
     }
 
-    private struct BarButton: ButtonStyle {
+    fileprivate struct BarButton: ButtonStyle {
         let pressed: (Bool) -> Void
+        var targetWidth: CGFloat = 44
+        var targetHeight: CGFloat = 44
 
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .padding(.horizontal, 5)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: targetWidth, minHeight: targetHeight)
                 .contentShape(Rectangle())
                 .opacity(configuration.isPressed ? 0.45 : 1)
                 .onChange(of: configuration.isPressed) { _, down in pressed(down) }
@@ -621,6 +670,11 @@ extension EnvironmentValues {
 
 enum NoodletButtons: String, CaseIterable {
     case above, over, hidden
+
+    // Read both old visible values without rewriting a person's game preference.
+    static let stripChoices: [Self] = [.over, .hidden]
+    var stripMode: Self { self == .hidden ? .hidden : .over }
+    var stripTitle: String { self == .hidden ? "Hide Buttons" : "Show Buttons" }
 
     var title: String {
         switch self {
@@ -639,6 +693,9 @@ struct NoodletButtonPreferences: DynamicProperty {
     @Environment(\.openedInPlay) private var inPlay
 
     var selection: Binding<NoodletButtons> { inPlay ? $play : $other }
+    var stripSelection: Binding<NoodletButtons> {
+        Binding(get: { other.stripMode }, set: { other = $0.stripMode })
+    }
     var above: Bool { selection.wrappedValue == .above }
 }
 
@@ -686,6 +743,7 @@ struct NoodletBarVisibility: Equatable {
 struct NoodletBarHandle: View {
     let hint: Bool
     let reveal: () -> Void
+    var strip = false
 
     var body: some View {
         Button(action: reveal) {
@@ -703,8 +761,55 @@ struct NoodletBarHandle: View {
         .buttonStyle(.plain)
         .background { if hint { Capsule().fill(.thinMaterial) } }
         .accessibilityLabel("Show buttons")
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
+        .padding(.horizontal, strip ? 0 : 8)
+        .padding(.top, strip ? 0 : 4)
+    }
+}
+
+/// A separate row for ordinary pages. Constrain each group to its own side
+/// of the camera, with an accessible icon when the Done label cannot fit.
+private struct NoodletStripButtons: View {
+    @Binding var mode: NoodletButtons
+    let layout: NoodletStripLayout
+    let title: String
+    let close: () -> Void
+    let minimize: (() -> Void)?
+    let options: [NoodletOption]
+    let pressed: (Bool) -> Void
+    let presented: (Bool) -> Void
+    @Environment(\.floatingPlayer) private var player
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: close) {
+                ViewThatFits {
+                    Text("Done").fixedSize()
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                }
+                .frame(maxWidth: 2 * layout.targetWidth - 10, maxHeight: layout.targetHeight)
+            }
+            .accessibilityLabel("Done, \(title)")
+            .modifier(PlayerActions())
+            .glassEffect(.regular, in: Capsule())
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                Button {
+                    if let minimize { minimize() } else { player?.minimize() }
+                } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 17, weight: .medium))
+                }
+                .accessibilityLabel("Minimize")
+                .disabled(minimize == nil && player?.canMinimize != true)
+                .opacity(minimize != nil || player?.canMinimize == true ? 1 : 0.4)
+                NoodletMoreButton(mode: $mode, options: options, presented: presented, strip: true)
+                    .frame(width: layout.targetWidth, height: layout.targetHeight)
+            }
+            .glassEffect(.regular, in: Capsule())
+        }
+        .font(.body.weight(.medium))
+        .buttonStyle(NoodletPlayerBar.BarButton(pressed: pressed, targetWidth: layout.targetWidth, targetHeight: layout.targetHeight))
+        .modifier(PlayerBarSwipe())
     }
 }
 
@@ -715,6 +820,12 @@ struct NoodletButtonsOverlay: ViewModifier {
     @Binding var height: CGFloat
     let close: () -> Void
     let options: () -> [NoodletOption]
+    var minimize: (() -> Void)?
+    var strip = false
+    @Environment(\.noodletStripBackground) private var stripBackground
+    @Environment(\.noodletStripScheme) private var stripScheme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var menuOpen = false
     @AppStorage("noodletButtonsRevealed") private var learned = false
     @State private var size: CGSize = .zero
@@ -731,14 +842,18 @@ struct NoodletButtonsOverlay: ViewModifier {
         var interaction: Int
     }
 
+    private func presented(_ open: Bool) {
+        menuOpen = open
+        interaction += 1
+    }
+
+    private func pressed(_ down: Bool) {
+        held = down
+        interaction += 1
+    }
+
     private var bar: some View {
-        NoodletPlayerBar(mode: $mode, close: close, title: title, options: options(), presented: { open in
-            menuOpen = open
-            interaction += 1
-        }, pressed: { down in
-            held = down
-            interaction += 1
-        })
+        NoodletPlayerBar(mode: $mode, close: close, title: title, options: options(), presented: presented, pressed: pressed)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
         .onDisappear { held = false; menuOpen = false }
     }
@@ -748,25 +863,78 @@ struct NoodletButtonsOverlay: ViewModifier {
         interaction += 1
     }
 
+    private func reserved(_ content: Content, phase: NoodletBarVisibility.Phase, autoHide: Bool) -> some View {
+        GeometryReader { proxy in
+            let safe = proxy.safeAreaInsets
+            let layout = NoodletStripLayout(
+                width: proxy.size.width + safe.leading + safe.trailing,
+                height: proxy.size.height + safe.top + safe.bottom,
+                top: safe.top, leading: safe.leading, trailing: safe.trailing,
+                phone: UIDevice.current.userInterfaceIdiom == .phone,
+                compactPlayer: proxy.size.width < 320, largeText: dynamicType.isAccessibilitySize)
+            let pageTop = layout.pageTop(autoHide: autoHide)
+            // Keep a constant page rectangle while transient controls appear and disappear.
+            ZStack(alignment: .top) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .padding(.top, visible ? pageTop : 0)
+                if visible {
+                    Group {
+                        if phase.showsBar {
+                            NoodletStripButtons(mode: $mode, layout: layout, title: title, close: close, minimize: minimize,
+                                               options: options(), pressed: pressed, presented: presented)
+                                .onDisappear { held = false; menuOpen = false }
+                        } else {
+                            HStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                NoodletBarHandle(hint: false, reveal: reveal, strip: true)
+                            }
+                        }
+                    }
+                    .environment(\.colorScheme, stripScheme ?? scheme)
+                    .frame(height: layout.targetHeight)
+                    .padding(.top, layout.controlsTop)
+                    .padding(.leading, max(0, layout.leading - safe.leading))
+                    .padding(.trailing, max(0, layout.trailing - safe.trailing))
+                    .frame(height: layout.height, alignment: .top)
+                    .background(alignment: .top) {
+                        stripBackground
+                            .frame(height: phase.showsBar ? layout.height : pageTop)
+                            .ignoresSafeArea(.container, edges: .horizontal)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        }
+    }
+
     func body(content: Content) -> some View {
         let visibility = NoodletBarVisibility(mode: mode, playing: visible && playing, onTV: onTV,
                                            voiceOver: voiceOver, switchControl: switchControl, keyboard: keyboard, menuOpen: menuOpen, size: size)
         let timer = TimerID(visibility: visibility, interaction: interaction)
         let phase = visibility.phase(after: expired == timer ? NoodletBarVisibility.delay : .zero, learned: learned)
         let shown = phase.showsBar
-        content
+        Group {
+            if strip {
+                reserved(content, phase: phase, autoHide: visibility.automatic)
+            } else {
+                content
+                    .overlay(alignment: .top) {
+                        if visible && mode != .above && shown { bar.transition(.opacity) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if phase.showsHandle { NoodletBarHandle(hint: phase == .hint, reveal: reveal) }
+                    }
+            }
+        }
             .onChange(of: controller) { wasConnected, connected in
                 if wasConnected && !connected { interaction += 1 }
             }
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
-            .overlay(alignment: .top) {
-                if visible && mode != .above && shown { bar.transition(.opacity) }
-            }
-            .overlay(alignment: .topTrailing) {
-                if phase.showsHandle { NoodletBarHandle(hint: phase == .hint, reveal: reveal) }
-            }
             .gesture(NoodletBarEdge(enabled: !shown, reveal: reveal))
-            .defersSystemGestures(on: visible && visibility.automatic ? .top : [])
+            .defersSystemGestures(on: !strip && visible && visibility.automatic ? .top : [])
             .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
                 if visible && UIDevice.current.orientation.isValidInterfaceOrientation { interaction += 1 }
             }
