@@ -675,6 +675,30 @@ private struct ConsoleClip: View {
     }
 }
 
+/// Only use the artwork already here. Shared cards carry their own picture and cannot
+/// borrow a Library clip or replay a cached card clip without asking the Hub.
+struct LaunchBackdrop: View {
+    let library: HubLibrary
+    let item: LiveItem
+    let isGame: Bool
+    let background: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        background
+            .overlay {
+                if let data = item.image, let picture = DecodedImages.picture(data) {
+                    Image(uiImage: picture).resizable().scaledToFill()
+                }
+                if !reduceMotion, let clip = ConsolePreview(library: library, source: item.source, isGame: isGame, chosen: true) {
+                    ConsoleClip(library: library, id: clip.id, download: false).id(clip)
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+}
+
 private struct ConsoleCard: View {
     let item: LiveItem
     let isGame: Bool

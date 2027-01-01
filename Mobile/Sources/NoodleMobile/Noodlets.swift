@@ -27,7 +27,7 @@ struct NoodletPlayer: View {
     @State private var fetched: [LinkSource: LiveItem] = [:]
 
     var body: some View {
-        NoodletScreen(chats: chats, item: playing, requested: requested)
+        NoodletScreen(chats: chats, item: fetched[playing.id] ?? playing, requested: requested)
             .id(playing.id)
             .environment(\.noodletMenu, {
                 NoodletMenu(choices: Self.shown(choices, fetched: fetched), current: playing.id) { next in
@@ -36,6 +36,10 @@ struct NoodletPlayer: View {
                 }
             })
             .task {
+                // Use the switcher's existing picture lookup for the open game first.
+                if fetched[playing.id] == nil, let current = choices.first(where: { $0.id == playing.id }) {
+                    fetched[current.id] = await fetch(current)
+                }
                 for choice in choices where fetched[choice.id] == nil {
                     fetched[choice.id] = await fetch(choice)
                 }
@@ -73,19 +77,16 @@ struct NoodletScreen: View {
                               runHere: readied.map { _ in { choose(.device) } })
         case .device?:
             if let readied {
-                NoodletDeviceScreen(chats: chats, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
+                NoodletDeviceScreen(chats: chats, item: item, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
                                     previous: readied.previous,
                                     title: readied.manifest.title,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
             }
         case nil:
             NavigationStack {
-                Group {
-                    if let failure { Text(failure).foregroundStyle(.secondary).padding() } else { NoodletLoadingView(.preparing) }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Centred on the whole screen, where the noodlet's own screen shows the next steps.
-                .ignoresSafeArea()
+                NoodletLaunchView(launch: NoodletLaunch(arrival: nil, failure: failure)) {
+                    LaunchBackdrop(library: chats.library, item: item, isGame: false, background: Color(.systemBackground))
+                } actions: {}
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
             }
             .task { await ready() }
@@ -117,10 +118,72 @@ struct NoodletScreen: View {
     }
 }
 
+/// Both displays follow the same page. A page can exist before it has drawn anything.
+enum NoodletLaunch: Equatable {
+    case loading(NoodletLoadingView.Stage)
+    case failed(String)
+    case playing
+
+    init(arrival: NoodletArrival?, packageReady: Bool = false, drawn: Bool? = nil, failure: String? = nil) {
+        if let failure { self = .failed(failure) }
+        else if drawn == true { self = .playing }
+        else if drawn != nil || packageReady { self = .loading(.starting) }
+        else { self = .loading(arrival.map(NoodletLoadingView.Stage.arriving) ?? .preparing) }
+    }
+}
+
+struct NoodletLaunchView<Preview: View, Actions: View>: View {
+    let launch: NoodletLaunch
+    /// The TV has no navigation bar and is read from further away.
+    var tvTitle: String?
+    @ViewBuilder var preview: () -> Preview
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if launch != .playing {
+                preview().transition(.opacity)
+                GeometryReader { proxy in
+                    let scale = tvTitle == nil ? 1 : max(1, min(proxy.size.width / 720, proxy.size.height / 400))
+                    VStack(spacing: 0) {
+                        if let tvTitle {
+                            Text(tvTitle).font(.largeTitle.bold())
+                                .lineLimit(2).minimumScaleFactor(0.6)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.white)
+                                .shadow(color: .black, radius: 6)
+                        }
+                        switch launch {
+                        case .loading(let stage):
+                            NoodletLoadingView(stage)
+                            actions()
+                        case .failed(let message):
+                            Text(message).multilineTextAlignment(.center)
+                                .padding(20)
+                                .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                                .padding()
+                        case .playing: EmptyView()
+                        }
+                    }
+                    .frame(width: proxy.size.width * 0.9 / scale)
+                    .scaleEffect(scale)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                }
+                .transition(.opacity)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(launch != .playing)
+        .animation(.easeOut(duration: 0.5), value: launch == .playing)
+    }
+}
+
 /// A noodlet's page run on this phone. Its files come from the Hub once for each revision; its
 /// data and secrets stay there, each call going back.
 struct NoodletDeviceScreen: View {
     let chats: HubChats
+    let item: LiveItem
     let session: LinkNoodletSession
     let noodlet: LinkNoodlet
     let manifest: NoodletManifest
@@ -148,8 +211,14 @@ struct NoodletDeviceScreen: View {
     @State private var downloadEnded = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
-    /// Whether the page has drawn and the loading screen over it has gone.
-    @State private var revealed = false
+    private var launch: NoodletLaunch {
+        NoodletLaunch(arrival: arrival, packageReady: playingPrevious || downloadEnded,
+                      drawn: page?.activity.drawn, failure: failure)
+    }
+    private var revealed: Bool { launch == .playing }
+    private var preview: LaunchBackdrop {
+        LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
+    }
     @State private var showsControls = true
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
@@ -171,7 +240,8 @@ struct NoodletDeviceScreen: View {
     private var fullScreen: Bool { verticalSize == .compact || manifest.display == .fullscreen || onTV }
 
     /// A game plays on a connected TV, and the phone is its controller.
-    private var onTV: Bool { page != nil && ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
+    private var showingTV: Bool { ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
+    private var onTV: Bool { page != nil && showingTV }
 
     /// A page laid out for a desktop window gets the desktop site, as in Safari, unless it presents
     /// itself as an app, which fits the phone's view.
@@ -242,7 +312,7 @@ struct NoodletDeviceScreen: View {
 
     @ViewBuilder private var buttons: some View {
         if manifest.controls != nil {
-            TVButton(onTV: onTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
+            TVButton(onTV: showingTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
         }
         if !onTV {
             if manifest.controls != nil {
@@ -254,6 +324,7 @@ struct NoodletDeviceScreen: View {
     }
 
     var body: some View {
+        let state = launch
         NavigationStack {
             ZStack {
                 if onTV {
@@ -264,29 +335,18 @@ struct NoodletDeviceScreen: View {
                 }
                 if let screenControls, page != nil { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: press) }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
-                // Over the page until it first draws, then fading away to show it.
-                ZStack {
-                    backdrop
-                    if let failure { Text(failure).foregroundStyle(.secondary).padding() } else {
-                        VStack(spacing: 0) {
-                            NoodletLoadingView(page != nil || playingPrevious ? .starting
-                                               : arrival.map(NoodletLoadingView.Stage.arriving) ?? .starting)
-                            // Laid out from the start and hidden when it goes, so the card never moves.
-                            if offersPrevious {
-                                Button("Play Previous Version") { playPrevious?() }
-                                    .buttonStyle(.glass)
-                                    .opacity(playPrevious != nil && page == nil && arrival != .unpacking ? 1 : 0)
-                                    .disabled(playPrevious == nil)
-                            }
-                        }
+                NoodletLaunchView(launch: state) {
+                    preview
+                } actions: {
+                    // Reserve the button's space so the progress card stays put.
+                    if offersPrevious {
+                        let available = playPrevious != nil && page == nil && arrival != .unpacking
+                        Button("Play Previous Version") { playPrevious?() }
+                            .buttonStyle(.glass)
+                            .opacity(available ? 1 : 0)
+                            .disabled(!available)
                     }
                 }
-                .ignoresSafeArea()
-                .opacity(revealed ? 0 : 1)
-                .allowsHitTesting(!revealed)
-            }
-            .onChange(of: page?.activity.drawn == true) { _, drawn in
-                withAnimation(.easeOut(duration: 0.5)) { revealed = drawn }
             }
             // The whole screen even while loading, so the buttons over it start in its corners.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -335,6 +395,9 @@ struct NoodletDeviceScreen: View {
                         available: $tvAvailable) {
             if let page { MovableView(view: page.web) }
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
+            NoodletLaunchView(launch: state, tvTitle: title) {
+                preview.overlay(.black.opacity(0.35))
+            } actions: {}
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .task { await start() }
