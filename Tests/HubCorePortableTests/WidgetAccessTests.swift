@@ -10,8 +10,13 @@ import XCTest
 @MainActor final class WidgetAccessTests: XCTestCase {
     private actor Push: CallPushTransport {
         var requests = [PushRingRequest]()
+        let rejects: Bool
+        init(rejects: Bool = false) { self.rejects = rejects }
         func post(_ body: Data, to url: URL, timeout: TimeInterval) async throws -> (status: Int, body: Data) {
             requests.append(try JSONDecoder().decode(PushRingRequest.self, from: body))
+            if rejects {
+                return (401, try JSONEncoder().encode(PushRingResult(outcome: .rejected, reason: "badGrant")))
+            }
             return (200, Data())
         }
     }
@@ -27,7 +32,11 @@ import XCTest
         hub.access.setOwner(owner, ofBot: own.id)
         hub.access.setOwner(other, ofBot: try hub.repository.createAgent(named: "Theirs").agent.id)
         let folder = hub.root.appendingPathComponent("Widget")
-        try await phone.setWidgetAccess(enabled: true, grant: nil, directory: folder)
+        XCTAssertEqual(phone.status?.supportsWidgetPush, false)
+        let grant = try phone.callGrant(sealed: Data([1]), expiresAt: Date().addingTimeInterval(300), widgets: true)
+        try await phone.setWidgetAccess(enabled: true, grant: grant, directory: folder)
+        XCTAssertNil(hub.access.devices.first?.widgetGrant)
+        hub.bots.onChange?(owner.id, .botsChanged)
         let connection = try XCTUnwrap(phone.hub)
         let device = try XCTUnwrap(hub.access.devices.first)
         // Make the entire app pairing unavailable to the extension.
@@ -49,6 +58,29 @@ import XCTest
             _ = try await HubPairing.widgetBots(in: folder)
             XCTFail("Removed phone retained access")
         } catch {}
+    }
+
+    func testOlderPushRefusalDropsOnlyWidgetGrantAndReaderStillWorks() async throws {
+        let push = Push(rejects: true)
+        let hub = try TestHub(self, push: push)
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Ada")
+        let phone = try await hub.device("Phone", of: owner)
+        XCTAssertEqual(phone.status?.supportsWidgetPush, true)
+        let folder = hub.root.appendingPathComponent("Widget")
+        let expires = Date().addingTimeInterval(300)
+        let call = try phone.callGrant(sealed: Data([1]), expiresAt: expires)
+        _ = try await phone.request(.callPush(.init(grant: call, callKey: Data(repeating: 0, count: 32))))
+        let widget = try phone.callGrant(sealed: Data([2]), expiresAt: expires, widgets: true)
+        try await phone.setWidgetAccess(enabled: true, grant: widget, directory: folder)
+        hub.bots.onChange?(owner.id, .botsChanged)
+        try await Task.sleep(for: .milliseconds(2300))
+        let requests = await push.requests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertNil(hub.access.devices.first?.widgetGrant)
+        XCTAssertEqual(hub.access.devices.first?.callPush?.grant, call)
+        let rows = try await HubPairing.widgetBots(in: folder)
+        XCTAssertTrue(rows.isEmpty)
     }
 
     func testRequestChangesPreemptOrdinaryUpdatesAndCoalesce() async throws {

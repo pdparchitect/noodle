@@ -109,7 +109,6 @@ import ProductIdentity
     @ObservationIgnored private let pushDelay: Duration
     /// Rings devices that gave a grant through Noodle Push, beside ringing in-app; nil where it is not offered.
     @ObservationIgnored private let callPusher: CallPusher?
-    @ObservationIgnored private let widgetPusher: CallPusher?
     @ObservationIgnored private var widgetUpdates: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var widgetDue: [UUID: Date] = [:]
     @ObservationIgnored private var lastWidgetPush: [UUID: Date] = [:]
@@ -169,9 +168,6 @@ import ProductIdentity
         let identityFile = directory.appendingPathComponent("hub.key")
         identity = Result { try LinkIdentity.loadOrCreate(at: identityFile) }.mapError {
             LinkError("Could not load the Hub identity at \(identityFile.path) and its authentication key. \($0.localizedDescription)")
-        }
-        widgetPusher = (try? identity.get().privateKey).map {
-            CallPusher(key: $0, transport: callPushes ?? NoodlePushTransport(), now: now)
         }
         if let signer = try? identity.get().privateKey, let callPushes {
             callPusher = CallPusher(key: signer, transport: callPushes, now: now, log: callPushLog)
@@ -660,7 +656,7 @@ import ProductIdentity
     /// A request may arrive or be answered in botsChanged. Let that jump the queue.
     /// Other changes batch for two minutes. Further events never postpone a pending push.
     private func scheduleWidgets(for event: LinkEvent, of user: UUID) {
-        guard let widgetPusher, let owner = access.users.first(where: { $0.id == user }), !owner.isSuspended,
+        guard let callPusher, let owner = access.users.first(where: { $0.id == user }), !owner.isSuspended,
               access.devices.contains(where: { $0.user == user && $0.widgetGrant != nil }) else { return }
         let delay: TimeInterval
         switch event {
@@ -686,7 +682,7 @@ import ProductIdentity
                       self.access.user(for: current)?.isSuspended == false, !self.isFollowing(current),
                       let grant = current.widgetGrant, grant.expiresAt > Int64(self.now().timeIntervalSince1970) else { continue }
                 self.lastWidgetPush[user] = self.now()
-                let result = await widgetPusher.refreshWidgets(grant)
+                let result = await callPusher.refreshWidgets(grant)
                 if CallPusher.dropsGrant(result), let device = self.access.device(for: phone.key), device.widgetGrant == grant {
                     self.access.setWidgetAccess(device.widgetKey, grant: nil, for: device)
                 }
@@ -1074,7 +1070,9 @@ import ProductIdentity
                 guard reader != nil, grant.widgets == true else { throw LinkError("Expected a widget grant.") }
                 try LinkCallPush.validate(grant, device: device.key, hub: self.key, now: now())
             }
-            access.setWidgetAccess(reader, grant: grant, for: device)
+            // Reading is independent of push. A Hub without a configured transport neither
+            // keeps the grant nor contacts Push, even if the phone supplied one.
+            access.setWidgetAccess(reader, grant: callPusher == nil ? nil : grant, for: device)
             updateGate()
             return .done
         case .widgetBots:

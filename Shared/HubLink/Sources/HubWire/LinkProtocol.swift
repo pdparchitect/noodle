@@ -1570,6 +1570,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
     public var supportsWidgets: Bool { widgetAccess == true }
+    public var supportsWidgetPush: Bool { supportsWidgets && ringsThroughPush }
     public var widgetAccess: Bool?
     public var widgetPushExpiresAt: Date?
     /// Whether the Hub says why a bot does not answer for now, as each `LinkBot.pause`, so a bot it lists without one runs.
