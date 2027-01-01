@@ -76,9 +76,13 @@ import Observation
     @ObservationIgnored private let deviceName: String
 
     @ObservationIgnored private let lookup: HubAddressLookup
+    /// Windows supplies AtomicFile.write so a process started during a save cannot inherit
+    /// the temporary file and block its rename. The same writer also saves the address reader.
+    @ObservationIgnored private let write: (Data, URL) throws -> Void
 
     public init(directory: URL, deviceName: String, addressTransport: any LinkPushTransport = LinkPushHTTPS(),
                 save: ((Data, URL) throws -> Void)? = nil) {
+        write = save ?? { try $0.write(to: $1, options: .atomic) }
         lookup = HubAddressLookup(directory: directory, transport: addressTransport, save: save)
         self.directory = directory
         self.deviceName = deviceName
@@ -319,7 +323,7 @@ import Observation
         for task in followers.values { task.cancel() }
         checkIn?.cancel()
         reconnect()
-        if let hub { try? JSONEncoder().encode(hub).write(to: leavingURL, options: .atomic) }
+        if let hub { try? write(JSONEncoder().encode(hub), leavingURL) }
         try? FileManager.default.removeItem(at: hubURL)
         try? FileManager.default.removeItem(at: statusURL)
         hub = nil
@@ -867,14 +871,14 @@ import Observation
 
     private func save(_ hub: Hub) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(hub).write(to: hubURL, options: .atomic)
+        try write(JSONEncoder().encode(hub), hubURL)
         self.hub = hub
     }
 
     private func remember(_ status: LinkStatus) {
         self.status = status
         avatar = keptAvatar
-        try? LinkProtocol.encoder.encode(status).write(to: statusURL, options: .atomic)
+        try? write(LinkProtocol.encoder.encode(status), statusURL)
     }
 
     private var hubURL: URL { directory.appendingPathComponent("hub.json") }
