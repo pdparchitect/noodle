@@ -97,6 +97,14 @@ final class PackageTests: XCTestCase {
         XCTAssertFalse(String(decoding: b, as: UTF8.self).contains("first"))
         XCTAssertGreaterThan(end, cursor)
     }
+    func testControllerExampleUsesStandardButtons() throws {
+        let example = try XCTUnwrap(AppletGuidance.instructions.split(separator: "\n").first { $0.hasPrefix(#"{"pads":"#) })
+        let controls = try JSONDecoder().decode(Gamepad.self, from: Data(example.utf8))
+        try controls.validate()
+        XCTAssertEqual(controls.buttons, [.init(key: "space", label: "A"), .init(key: "z", label: "B")])
+        XCTAssertEqual(controls.menu, "escape")
+    }
+
     /// A game declares its controls in noodlet.json; the phone shows them in place of the keyboard.
     func testManifestDeclaresControls() throws {
         let root = try temporary().appendingPathComponent("Game.noodlet")

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Bots now give new games familiar controller labels by default and explain the actions in the game.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added

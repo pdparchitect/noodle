@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- New games use standard controller labels by default. On iPhone and iPad the buttons follow a controller’s layout where space allows.
+
 ### Fixed
 
 - On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.

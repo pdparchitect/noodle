@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### What to Test
+
+- Try a game with four buttons upright and sideways. Look for the diamond on the right, shoulder buttons above and rows when a second stick leaves too little room.
+
 ### Fixed
 
 - On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
