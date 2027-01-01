@@ -92,6 +92,7 @@ final class NoodleStore {
             messageStorage = newValue
             transcriptGeneration &+= 1
             for id in Set(old.keys).union(newValue.keys) where !Self.same(old[id], newValue[id]) {
+                if let messages = newValue[id] { toolSignIns.checkAnswers(in: messages) }
                 messageRevisions[id]?.value &+= 1
             }
             allMessagesRevision &+= 1
@@ -289,6 +290,7 @@ final class NoodleStore {
     @ObservationIgnored private let toolHost: ToolHostServices
     @ObservationIgnored private lazy var toolExtensions = ToolExtensionDiscovery(registry: toolProviders)
     let connectionsController: ToolConnectionsController
+    let toolSignIns = ToolRequestSignIns()
     let computers: ComputerController
     let browsers: BrowserController
     let calendars: EventKitController
@@ -327,6 +329,7 @@ final class NoodleStore {
     private var transcriptRefreshTask: Task<Void, Never>?
     /// Whether startAgents ran, so bots let go of their budget hold start again by themselves.
     private var agentsStarted = false
+    @ObservationIgnored private var answeringTools: [UUID: ToolRequest] = [:]
     private var harnessUpdateTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var hubActivityObservers: [NSObjectProtocol] = []
@@ -350,7 +353,8 @@ final class NoodleStore {
                 rootURL: HarnessStorage.dataRoot(applicationSupport: applicationSupport),
                 launcherExecutableURL: FileManager.default.isExecutableFile(atPath: bundledMessenger.path)
                     ? bundledMessenger
-                    : Bundle.main.executableURL
+                    : Bundle.main.executableURL,
+                handlesToolRequests: true
             )
 
         }
@@ -409,10 +413,6 @@ final class NoodleStore {
         tools = ToolBridgeBroker(registry: toolProviders, host: toolHost) { toolAssignments.assignments(for: $0) }
         connectionsController = ToolConnectionsController(repository: self.repository, runsHere: self.runtime.runsHere)
         connectionsController.toolRegistry = toolProviders
-        connectionsController.onAssignmentsChange = { [toolAssignments, tools] granted in
-            toolAssignments.replace(ConnectionToolProvider.grantKind, with: granted)
-            tools.synchronizeSkills()
-        }
         connectionsController.refreshSkills = { [tools] in await tools.synchronizeSkills().value }
         computers = ComputerController(repository: self.repository)
         computers.onAssignmentsChange = { [toolAssignments, tools] assigned in
@@ -501,6 +501,15 @@ final class NoodleStore {
         }
         connectApprovals()
         connectPrivateShares()
+        connectionsController.onAssignmentsChange = { [weak self, toolAssignments, tools] granted in
+            toolAssignments.replace(ConnectionToolProvider.grantKind, with: granted)
+            let refreshed = tools.synchronizeSkills()
+            // Assignment may be under the request lock. Reconcile only after returning.
+            Task { @MainActor [weak self] in
+                await refreshed.value
+                await self?.reconcileToolRequests()
+            }
+        }
         thisMac.onBotsEdited = { [weak self] in
             guard let self else { return }
             self.reload()
@@ -1167,7 +1176,9 @@ final class NoodleStore {
             if connectsServices {
                 try messenger.start(agents: agents)
                 // Provider skills appear after discovery; a bot's AGENTS.md lists them once they do.
-                runtime.observeToolSkills(of: tools, repository: repository) { [weak self] id in
+                runtime.observeToolSkills(of: tools, repository: repository, shouldWake: { [weak self] id, names in
+                    self?.shouldWakeForSkills(id, names: names) ?? false
+                }) { [weak self] id in
                     self?.agents.first { $0.id == id }
                 }
                 try tools.start(agents: toolAgents)
@@ -2687,6 +2698,43 @@ final class NoodleStore {
         thisMac.approvalGranting = approvals.granting
     }
 
+    /// Explicit answers are delivered directly. A decision made in Settings, a
+    /// withdrawal, or an expiry is claimed once by the Mac or its personal Hub.
+    func reconcileToolRequests(now: Date = Date()) async {
+        guard agentsStarted else { return }
+        let local = agents.filter { $0.archivedAt == nil && runsHere($0.id) }.map(\.id)
+        let notices = await Task.detached(priority: .utility) { [repository] in
+            local.flatMap { (try? repository.reconcileToolRequests(agentID: $0, now: now)) ?? [] }
+        }.value
+        for request in notices { await deliverToolAnswer(request) }
+    }
+
+    /// A grant already wakes the bot with the answer. Still rewrite its workspace,
+    /// and keep the ordinary skill wake for unrelated changes.
+    func shouldWakeForSkills(_ id: UUID, names: [String]) -> Bool {
+        guard !names.isEmpty else { return true }
+        let records = connectionsController.registry.assigned(to: id).filter { names.contains($0.skillName) }
+        guard !records.isEmpty else { return true }
+        let finishing = answeringTools.values.filter { $0.botID == id }
+        let waiting = messagesByConversation.values.lazy.flatMap { $0 }.compactMap(\.toolRequest)
+            .filter { $0.botID == id && $0.state == .waiting && $0.expiresAt > Date() }
+        let answered = records.filter { record in
+            finishing.contains { $0.accepts(record) } || waiting.contains { $0.accepts(record) }
+        }
+        return !Set(names).isSubset(of: Set(answered.map(\.skillName)))
+    }
+
+    func deliverToolAnswer(_ request: ToolRequest) async {
+        thisMac.hub?.bots.publishToolRequest(request)
+        if request.state == .connected { answeringTools[request.id] = request }
+        defer { answeringTools[request.id] = nil }
+        refreshTranscripts()
+        guard request.state != .withdrawn && request.state != .waiting else { return }
+        if request.state == .connected { await tools.synchronizeSkills().value }
+        guard runsHere(request.botID) else { return }
+        runtime.wake(request.botID, note: request.outcomeNote, repository: repository)
+    }
+
     // MARK: Private shares
 
     private func connectPrivateShares() {
@@ -3387,6 +3435,7 @@ final class NoodleStore {
         if ownerAway?.isActive() == false { setOwnerAway(nil) }
         if startingAgents { startAgents() }
         transcriptRefreshTask = Task { @MainActor [weak self] in
+            var nextToolCheck = ContinuousClock.now
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { break }
@@ -3396,6 +3445,10 @@ final class NoodleStore {
                 guard !Task.isCancelled else { break }
                 // Until the bots are started, nothing restarts or wakes one.
                 if self.agentsStarted {
+                    if ContinuousClock.now >= nextToolCheck {
+                        nextToolCheck = .now + .seconds(5)
+                        await self.reconcileToolRequests()
+                    }
                     self.runtime.reconcile(agents: self.agents, repository: self.repository)
                     self.runtime.checkHeartbeats()
                 }

@@ -240,7 +240,7 @@ public final class ToolConnectionsController {
 
     /// Creates a separate saved MCP account without signing in or assigning it.
     /// Other tool types use their own storage/setup handler, not this registry.
-    func addPreset(_ tool: ToolDefinition, configuration: ToolConnectionConfiguration, connectionID: UUID = UUID(),
+    public func addPreset(_ tool: ToolDefinition, configuration: ToolConnectionConfiguration, connectionID: UUID = UUID(),
                    name: String? = nil, values: [String: String] = [:]) throws -> ToolConnection {
         guard tool.configuration == .connection(configuration) else {
             throw ToolConnectionError.message("This tool requires a different setup method.")
@@ -376,6 +376,50 @@ public final class ToolConnectionsController {
             }
         }
     }
+    /// A card owns only its fresh draft. A failed sign-in must leave existing
+    /// accounts alone, including one edited or granted elsewhere in the meantime.
+    public func withRequestAccount(_ tool: ToolDefinition, configuration: ToolConnectionConfiguration, id: UUID,
+                                   name: String? = nil, values: [String: String] = [:],
+                                   perform: (ToolConnection) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        guard !isSigningIn else { throw ToolConnectionError.message("Finish the other sign-in first.") }
+        guard tool.configuration == .connection(configuration) else {
+            throw ToolConnectionError.message("This tool requires a different setup method.")
+        }
+        try ToolRequest.requireAllowed(tool)
+        try reloadAssignments()
+        guard !registry.connections.contains(where: { $0.id == id }) else {
+            throw ToolConnectionError.message("Choose a new connection.")
+        }
+        let draft = try tool.makeConnection(id: id,
+            name: name ?? ToolCatalog.availableName(for: tool, existingNames: registry.connections.map(\.name)), values: values)
+        do {
+            try save(draft)
+            try await perform(draft)
+        } catch {
+            if (try? store.reload(synchronizing: false)) != nil,
+               registry.connections.contains(draft), !registry.assignments.values.contains(where: { $0.contains(id) }),
+               status(of: draft) != .connected {
+                remove(draft)
+            }
+            throw error
+        }
+    }
+
+    /// Wait only for the account created by this request. Closing the browser or
+    /// cancelling the task must never turn a saved draft into an assignment.
+    public func signInForRequest(_ record: ToolConnection, secret: ToolConnectionSecret? = nil) async throws {
+        guard !isSigningIn else { throw ToolConnectionError.message("Finish the other sign-in first.") }
+        try Task.checkCancellation()
+        connect(record, secret: secret)
+        guard let task = loginTask else { throw CancellationError() }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        try Task.checkCancellation()
+        guard !task.isCancelled else { throw CancellationError() }
+        if let problem = errors[record.id] { throw ToolConnectionError.message(problem) }
+        guard isConnected(record) else { throw CancellationError() }
+    }
+
     public func cancelSignIn() { loginTask?.cancel() }
 
     /// Where a sign-in for a connection at `endpoint` returns to this app.

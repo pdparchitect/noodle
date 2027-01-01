@@ -187,7 +187,7 @@ public struct ToolCreationSheet: View {
 
 /// What a preset needs before its account can be added: a name, its fields, such as a domain, and its API key
 /// when it takes one. Every account is set up from scratch.
-private struct PresetSetUpForm: View {
+public struct PresetSetUpForm: View {
     let tool: ToolDefinition
     let configuration: ToolConnectionConfiguration
     let onBack: () -> Void
@@ -199,7 +199,7 @@ private struct PresetSetUpForm: View {
     @State private var clientSecret = ""
     @State private var error: String?
 
-    init(tool: ToolDefinition, configuration: ToolConnectionConfiguration, name: String, onBack: @escaping () -> Void,
+    public init(tool: ToolDefinition, configuration: ToolConnectionConfiguration, name: String, onBack: @escaping () -> Void,
          onAdd: @escaping (String, [String: String], ToolConnectionSecret?) throws -> Void) {
         self.tool = tool; self.configuration = configuration; self.onBack = onBack; self.onAdd = onAdd
         _name = State(initialValue: name)
@@ -227,7 +227,7 @@ private struct PresetSetUpForm: View {
         return nil
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button("Back", action: onBack).buttonStyle(.sheetHeader).keyboardShortcut(.cancelAction)
@@ -430,7 +430,7 @@ public struct ToolCatalogIcon: View {
     let tool: ToolDefinition
     let size: CGFloat
 
-    init(tool: ToolDefinition, size: CGFloat) {
+    public init(tool: ToolDefinition, size: CGFloat) {
         self.tool = tool
         self.size = size
     }

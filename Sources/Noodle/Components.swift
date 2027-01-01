@@ -376,6 +376,10 @@ struct MessageBubble: View {
                     }
                 }
 
+                if let request = message.toolRequest {
+                    ToolRequestCard(request: request)
+                }
+
                 if message.share != nil {
                     PrivateShareCard(desk: store.privateShares, agent: store.conversation(withID: message.conversationID).flatMap(store.privateSharePartner), message: message)
                 }
@@ -489,7 +493,7 @@ struct MessageBubble: View {
     /// A voice message with nothing but its recordings shows no bubble of its own.
     private func showsTextBubble(attachments: [ConversationAttachment]) -> Bool {
         // What the person shared shows as its card; a bot's request says why in its own words above one.
-        !(message.share != nil && isUser) && VoiceMessage.showsText(message.body, with: attachments)
+        message.toolRequest == nil && !(message.share != nil && isUser) && VoiceMessage.showsText(message.body, with: attachments)
     }
 
     @ViewBuilder private var cornerReactions: some View {

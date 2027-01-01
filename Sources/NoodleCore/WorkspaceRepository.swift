@@ -2097,7 +2097,7 @@ public struct WorkspaceRepository: Sendable {
         })
     }
 
-    func updateToolRequestCard(_ request: ToolRequest, in conversationID: UUID) throws {
+    public func updateToolRequestCard(_ request: ToolRequest, in conversationID: UUID) throws {
         guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else { return }
         try withConversationLock(conversationID) {
             var messages = try loadMessages(conversationID: conversationID)

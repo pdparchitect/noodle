@@ -960,6 +960,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         } else if request.state != .withdrawn {
             tell(request.botID, request.outcomeNote)
         }
+        publishToolRequest(request)
+    }
+
+    /// An owner answering on this Mac already wakes the bot. Notify just the devices.
+    public func publishToolRequest(_ request: ToolRequest) {
         guard let agents = try? repository.loadAgents(), let conversations = try? repository.loadConversations() else { return }
         for conversation in conversations where conversation.id == request.conversationID ||
             (conversation.kind == .direct && conversation.guest == nil && conversation.participantIDs == [request.botID]) {

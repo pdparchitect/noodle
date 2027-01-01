@@ -828,6 +828,93 @@ import Observation
         try await syncConnections()
     }
 
+    private func toolOwner(_ request: ToolRequest) throws -> UUID {
+        guard let entry = entries.first(where: { $0.agent == request.botID }), entry.owner == nil else {
+            throw LinkError("Only this bot’s owner can answer.")
+        }
+        return entry.remote
+    }
+
+    public func toolOptions(_ request: ToolRequest) async throws -> LinkToolRequestOptions {
+        let bot = try toolOwner(request)
+        guard case .toolRequestOptions(let options) = try await pairing.request(.toolRequestOptions(botID: bot, requestID: request.id)),
+              try toolOwner(request) == bot else { throw LinkError("This tool request is unavailable.") }
+        return options
+    }
+
+    public func answer(_ request: ToolRequest, connection: UUID?) async throws {
+        let bot = try toolOwner(request)
+        guard case .done = try await pairing.request(.answerToolRequest(botID: bot, requestID: request.id, connectionID: connection)) else {
+            throw LinkError("The Hub could not answer this request.")
+        }
+    }
+
+    @ObservationIgnored private var signingInForCard: Set<UUID> = []
+    @ObservationIgnored private var cardBrowsers: [UUID: Task<Void, Never>] = [:]
+
+    /// A cancellation can happen while this Mac is offline. Remember only the
+    /// fresh drafts we created, and retry their cleanup on the next connection.
+    @ObservationIgnored private var abandonedDrafts: [UUID: LinkConnectionDraft] = [:]
+
+    private func discardDraft(_ draft: LinkConnectionDraft) async throws {
+        try await syncConnections()
+        if let account = connections.first(where: { $0.id == draft.id }),
+           account.draft == draft, account.botIDs.isEmpty, !account.signedIn {
+            try await deleteConnection(draft.id)
+        }
+        abandonedDrafts[draft.id] = nil
+    }
+
+    /// A Hub accepts sign-in before the browser opens. Only its later confirmation
+    /// for this new account can complete the request.
+    public func signInForRequest(_ request: ToolRequest, preset: LinkToolPreset, redirect: URL) async throws -> UUID {
+        _ = try toolOwner(request)
+        guard request.catalogueID == preset.id else { throw LinkError("This tool is no longer available.") }
+        for draft in abandonedDrafts.values where draft.endpoint == preset.endpoint {
+            try await discardDraft(draft)
+        }
+        try Task.checkCancellation()
+        let id = UUID()
+        var name = preset.name
+        var number = 1
+        while connections.contains(where: { $0.draft.name == name }) {
+            number += 1
+            name = "\(preset.name) \(number)"
+        }
+        let draft = LinkConnectionDraft(id: id, name: name, endpoint: preset.endpoint,
+                                        description: preset.summary, instructions: preset.instructions)
+        do {
+            _ = try await saveConnection(draft)
+            try Task.checkCancellation()
+            try await waitForSignIn(id, request: request, redirect: redirect)
+            return id
+        } catch {
+            // The caller may already be cancelled. Finish cleanup independently.
+            abandonedDrafts[id] = draft
+            await Task { try? await self.discardDraft(draft) }.value
+            throw error
+        }
+    }
+
+    private func waitForSignIn(_ id: UUID, request: ToolRequest, redirect: URL) async throws {
+        signingInForCard.insert(id)
+        defer {
+            signingInForCard.remove(id)
+            cardBrowsers.removeValue(forKey: id)?.cancel()
+        }
+        try await signIn(id, redirect: redirect)
+        let deadline = ContinuousClock.now + .seconds(300)
+        while .now < deadline && Date() < request.expiresAt {
+            try Task.checkCancellation()
+            guard signingInForCard.contains(id) else { throw CancellationError() }
+            guard let account = connections.first(where: { $0.id == id }) else { throw LinkError("This connection was removed.") }
+            if let problem = account.problem { throw LinkError(problem) }
+            if account.signedIn { return }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        throw LinkError("Sign-in timed out. Try again.")
+    }
+
     /// Asks the Hub to sign a connection in; its page opens through `onSignInPage`.
     public func signIn(_ id: UUID, redirect: URL) async throws {
         try await pairing.signIn(connectionID: id, redirect: redirect)
@@ -980,8 +1067,11 @@ import Observation
                 throw LinkError("This Mac cannot open that sign-in.")
             }
             let callback = try await onSignInPage(connection, url)
+            try Task.checkCancellation()
             _ = try await pairing.request(.finishSignIn(connectionID: id, callback: callback))
         } catch {
+            signingInForCard.remove(id)
+            if Task.isCancelled { return }
             self.error = error.localizedDescription
         }
     }
@@ -999,11 +1089,12 @@ import Observation
             // Effects sent while this Mac was away were heard of by nobody here, whatever else fails to sync.
             waitingEffects.formUnion(threads.map(\.local))
             try await syncConnections()
+            for draft in abandonedDrafts.values { try? await discardDraft(draft) }
             try await syncComputers()
             try await syncBrowsers()
             // The app that lists noodlets may not answer; messages come all the same.
             try? await library.refresh()
-            for thread in threads { try await syncMessages(thread.remote) }
+            for thread in threads { try await syncMessages(thread.remote, reconnecting: true) }
             // Files earlier versions downloaded with every message go too, past the limit.
             await dropOldFiles()
             try await sendPending()
@@ -1079,15 +1170,15 @@ import Observation
                         else { making.removeValue(forKey: id)?.resume(throwing: LinkError(error ?? "The Hub could not make the computer.")) }
                     case .signInPage(let id, let url):
                         // The person may take minutes in the browser; other events keep flowing meanwhile.
-                        Task { await openSignInPage(id, url: url) }
+                        let browser = Task { await openSignInPage(id, url: url) }
+                        if signingInForCard.contains(id), cardBrowsers[id] == nil { cardBrowsers[id] = browser }
                     case .botPhase(let bot, let phase):
                         record(phase, ofBot: bot)
                     case .hostedNote(let bot, let note):
                         // This Mac's own bots keep their IDs on the Hub.
                         if try ownAgents().contains(where: { $0.id == bot }) { onNote?(bot, note) }
                     case .messageChanged(let message):
-                        // A call's card is copied again; otherwise a reaction changed.
-                        if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyReactions(of: message) }
+                        if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyChanges(of: message) }
                     case .usersChanged:
                         usersChanges += 1
                     case .effectWaiting(let id):
@@ -1316,17 +1407,19 @@ import Observation
     }
 
     /// Copies what is new on the Hub a page at a time, so no answer grows with the conversation.
-    private func syncMessages(_ remote: UUID) async throws {
+    private func syncMessages(_ remote: UUID, reconnecting: Bool = false) async throws {
         guard var thread = thread(remote: remote) else { return }
+        var revisitCards = reconnecting
         while true {
-            let page = try await syncPage(thread)
+            let page = try await syncPage(thread, revisitCards: revisitCards)
+            revisitCards = false
             guard let next = self.thread(remote: remote),
                   next.synced > thread.synced, next.synced < page.count, page.messages.count > 0 else { return }
             thread = next
         }
     }
 
-    private func syncPage(_ thread: Thread) async throws -> LinkMessages {
+    private func syncPage(_ thread: Thread, revisitCards: Bool) async throws -> LinkMessages {
         guard case .messages(let page) = try await pairing.request(.messagePage(LinkMessagePage(
             conversationID: thread.remote, after: thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
@@ -1334,7 +1427,9 @@ import Observation
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
-        var known = Set(try await repository.readMessages(conversationID: local).map(\.id))
+        let existing = try await repository.readMessages(conversationID: local)
+        if revisitCards { try await refreshToolRequests(in: thread, messages: existing) }
+        var known = Set(existing.map(\.id))
         var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
         var latest: Date?
@@ -1393,6 +1488,7 @@ import Observation
                 TaskReference(id: task.id, agentID: entries.first { $0.remote == task.botID }?.agent ?? task.botID, title: task.title)
             }
             copy.share = message.share
+            copy.toolRequest = mirroredRequest(message, in: thread)
             copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
@@ -1581,11 +1677,46 @@ import Observation
         }
     }
 
-    /// Makes a message's reactions here the Hub's: the person's, from any of their devices, and the Hub's bots' on their
-    /// stand-ins. This Mac's own bots' reactions are made here.
-    private func copyReactions(of message: LinkMessage) async throws {
+    /// Map both the remote author and the card to the same local stand-in.
+    private func mirroredRequest(_ message: LinkMessage, in thread: Thread) -> ToolRequest? {
+        guard let card = message.toolRequest, card.id == message.id, message.author == .bot(card.botID),
+              let bot = localAgentID(remote: card.botID) else { return nil }
+        return ToolRequest(id: card.id, botID: bot, conversationID: thread.local, catalogueID: card.catalogueID,
+                           name: card.name, summary: card.summary, iconName: card.iconName, reason: card.reason,
+                           createdAt: card.createdAt, expiresAt: card.expiresAt,
+                           state: .init(rawValue: card.state.rawValue) ?? .expired)
+    }
+
+    /// On reconnect, revisit pending cards even if the message count did not change.
+    /// A long wait must not hold the ordinary paging cursor back.
+    private func refreshToolRequests(in thread: Thread, messages: [ChatMessage]) async throws {
+        let standIns = localAgentIDs
+        let waiting = messages.compactMap(\.toolRequest).filter { $0.state == .waiting && standIns.contains($0.botID) }
+        guard let oldest = waiting.map(\.createdAt).min() else { return }
+        var pending = Set(waiting.map(\.id))
+        var end = thread.synced
+        while !pending.isEmpty && end > 0 {
+            let query = LinkMessagePage(conversationID: thread.remote, before: end, limit: 100)
+            guard case .messages(let page) = try await pairing.request(.messagePage(query)),
+                  let start = page.start, start < end else { return }
+            for message in page.messages where pending.remove(message.id) != nil {
+                if let card = mirroredRequest(message, in: thread), card.state != .waiting {
+                    try repository.updateToolRequestCard(card, in: thread.local)
+                }
+            }
+            // A deleted request need not send us back through years of unrelated history.
+            guard let first = page.messages.first, first.createdAt >= oldest else { return }
+            end = start
+        }
+    }
+
+    /// Copy decisions and reactions in place. This Mac's own bots' reactions are made here.
+    private func copyChanges(of message: LinkMessage) async throws {
         guard let thread = thread(remote: message.conversationID),
               let copy = try await repository.readMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
+        if let card = mirroredRequest(message, in: thread), copy.toolRequest?.state == .waiting, card.state != .waiting {
+            try repository.updateToolRequestCard(card, in: thread.local)
+        }
         struct Reaction: Hashable { let author: MessageAuthor, emoji: String }
         let standIns = localAgentIDs
         let wanted = Set(message.reactions.compactMap { reaction -> Reaction? in
