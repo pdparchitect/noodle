@@ -32,7 +32,7 @@ enum MicrophoneFailure: Error, Equatable {
 
     var message: String {
         switch self {
-        case .denied: "Microphone access is off. In Windows Settings, allow microphone access for desktop apps, then return here and choose Start recording."
+        case .denied: "Microphone access is off. In Windows Settings, allow microphone access for desktop apps, then return here and choose Start Recording."
         case .missing: "No microphone is available. Connect one and check the default input in Windows sound settings."
         case .busy: "Another app is using the microphone. Close that app and try again."
         case .unavailable: "The microphone couldn’t record audio. Check your input device in Windows sound settings."

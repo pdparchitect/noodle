@@ -45,6 +45,7 @@ try {
     & "$PSScriptRoot/fetch-msquic-windows.ps1" -Destination $folder -Architecture $arch
     Copy-Item "$root/Shared/HubLink/Sources/CNoodleQUIC/msquic/LICENSE" "$folder/msquic-LICENSE.txt"
     & "$PSScriptRoot/build-winsparkle-windows.ps1" -Destination $folder -Architecture $arch
+    & "$PSScriptRoot/build-speech-windows.ps1" -Destination $folder -Architecture $arch
     # Outside a bot workspace Messenger refuses with exit 2 and its help on standard error, unless the environment
     # names one; either way, printing the help shows it starts with the runtime packed beside it.
     $check = Start-Process "$folder/NoodleWindowsMessenger.exe" -ArgumentList 'messenger', '--help' -Wait -PassThru -NoNewWindow `
