@@ -53,8 +53,9 @@ import Observation
 
     @ObservationIgnored private let lookup: HubAddressLookup
 
-    public init(directory: URL, deviceName: String, addressTransport: any LinkPushTransport = LinkPushHTTPS()) {
-        lookup = HubAddressLookup(directory: directory, transport: addressTransport)
+    public init(directory: URL, deviceName: String, addressTransport: any LinkPushTransport = LinkPushHTTPS(),
+                save: ((Data, URL) throws -> Void)? = nil) {
+        lookup = HubAddressLookup(directory: directory, transport: addressTransport, save: save)
         self.directory = directory
         self.deviceName = deviceName
         hub = try? JSONDecoder().decode(Hub.self, from: Data(contentsOf: hubURL))

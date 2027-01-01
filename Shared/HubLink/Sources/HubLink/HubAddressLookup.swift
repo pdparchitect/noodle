@@ -14,6 +14,7 @@ import HubWire
         var missed: Bool?
     }
 
+    private let write: ((Data, URL) throws -> Void)?
     private let file: URL
     private let transport: any LinkPushTransport
     private var access: Access?
@@ -21,7 +22,8 @@ import HubWire
     var missed: Bool { access?.missed == true }
     private var retry = ContinuousClock.now
 
-    init(directory: URL, transport: any LinkPushTransport) {
+    init(directory: URL, transport: any LinkPushTransport, save: ((Data, URL) throws -> Void)? = nil) {
+        write = save
         file = directory.appendingPathComponent("address-reader.json")
         self.transport = transport
         access = try? JSONDecoder().decode(Access.self, from: Data(contentsOf: file))
@@ -50,15 +52,18 @@ import HubWire
 
     private func save() {
         guard let access, let bytes = try? JSONEncoder().encode(access) else { return }
+        if let write {
+            try? write(bytes, file)
+            return
+        }
+        #if os(Windows)
+        // Standalone clients without NoodleCore. Windows Foundation traps on replaceItemAt.
+        try? bytes.write(to: file, options: .atomic)
+        #else
         let temporary = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         let files = FileManager.default
         guard files.createFile(atPath: temporary.path, contents: bytes, attributes: [.posixPermissions: 0o600]) else { return }
         defer { try? files.removeItem(at: temporary) }
-        #if os(Windows)
-        if files.fileExists(atPath: file.path) {
-            _ = try? files.replaceItemAt(file, withItemAt: temporary)
-        } else { try? files.moveItem(at: temporary, to: file) }
-        #else
         _ = rename(temporary.path, file.path)
         #endif
     }

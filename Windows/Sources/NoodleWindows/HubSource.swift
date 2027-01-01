@@ -12,7 +12,7 @@ import ProductIdentity
 /// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
 /// followed live. Reading positions are stored alongside the pairing.
 @MainActor final class HubSource: ChatSource {
-    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
+    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName, save: AtomicFile.write)
     var changed: (() -> Void)?
     private var positions: [URL: TranscriptPositionStore] = [:]
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
