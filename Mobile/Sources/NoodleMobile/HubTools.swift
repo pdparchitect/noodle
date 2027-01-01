@@ -972,6 +972,12 @@ struct LiveItem: Identifiable, Equatable {
     var title: String
     var symbol: String
     var image: Data?
+    /// The card URL can suggest a local folder to look in while its attachment is authorised.
+    var cardNoodletID: UUID?
+    var cacheHint: UUID? {
+        if case .own(.noodlet(let id)) = source { return id }
+        return cardNoodletID
+    }
 
     var id: LinkSource { source }
 }
@@ -981,7 +987,8 @@ extension LinkAttachment {
     func live(in conversation: some HubConversation) -> LiveItem? {
         liveKind.map {
             LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
-                     title: liveTitle, symbol: liveSymbol, image: card?.image)
+                     title: liveTitle, symbol: liveSymbol, image: card?.image,
+                     cardNoodletID: $0 == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil)
         }
     }
 }

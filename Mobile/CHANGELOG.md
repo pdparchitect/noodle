@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- While the Hub prepares an update, you can play the previous version. After about ten seconds the phone starts a full download if the list of changes is still unavailable.
+- Older copies are cleared after the game opens. Copies still playing in another window stay available.
+- Noodle reads the saved game’s details while the Hub confirms access, so less work remains before it opens.
+- If the first download stops, reopen the noodlet to continue where it left off. The phone checks the complete game before opening it.
+- Large noodlet updates remember what’s installed and reuse unchanged files and parts, even after a rename. When you reopen the game, the update picks up after the last verified part. Progress and the choice to play the previous version use the remaining download size.
+
+### What to Test
+
+- Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
+
 ## [0.74.0] - 2027-01-01
 
 ### Added
