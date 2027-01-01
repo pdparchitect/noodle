@@ -10,6 +10,10 @@ All notable changes to Noodle are documented here, following
 
 - Hub clients can show recent connection attempts and share their timings and outcomes with address labels (#912).
 
+### Changed
+
+- Prefer recently responsive Hub addresses and check alternatives during a stalled foreground reply before switching connections (#912).
+
 ### Fixed
 
 - After sleep or a network change, reconnect to each Hub independently without waiting for other Hubs or the next retry (#912).

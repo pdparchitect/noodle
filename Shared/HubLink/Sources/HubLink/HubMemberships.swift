@@ -8,9 +8,17 @@ import Observation
 /// and key, so Hubs cannot tell they are talking to the same device.
 @MainActor @Observable public final class HubMemberships {
     public private(set) var hubs: [HubPairing] = [] {
-        didSet { if watching > 0 { updateCheckIns() } }
+        didSet {
+            for pairing in hubs {
+                pairing.setForeground(foreground)
+                pairing.routeHistory.setNetwork(network)
+            }
+            if watching > 0 { updateCheckIns() }
+        }
     }
     @ObservationIgnored private var watching = 0
+    @ObservationIgnored private var foreground = false
+    @ObservationIgnored private var network: HubRouteHistory.Network = .unknown
     @ObservationIgnored private var checkIns: [ObjectIdentifier: Task<Void, Never>] = [:]
     public private(set) var isJoining = false
     /// The invitation being joined, while it is.
@@ -65,6 +73,7 @@ import Observation
         let folder = existing.flatMap { folders[ObjectIdentifier($0)] }
             ?? directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let pairing = existing ?? HubPairing(directory: folder, deviceName: deviceName)
+        pairing.routeHistory.setNetwork(network)
         joiningRoutes = pairing.routeHistory
         joining = invitation
         defer { joining = nil }
@@ -141,6 +150,17 @@ import Observation
         }
     }
 
+    /// Only interactive clients look for a better path while one is still working.
+    public func setForeground(_ active: Bool) {
+        foreground = active
+        for hub in hubs { hub.setForeground(active) }
+    }
+
+    public func setNetwork(_ kind: HubRouteHistory.Network) {
+        network = kind
+        for hub in hubs { hub.routeHistory.setNetwork(kind) }
+    }
+
     /// Hosts can also signal a resume from sleep, even when the interface has the same name.
     public func networkChanged() {
         for hub in hubs { hub.networkChanged() }
@@ -161,9 +181,10 @@ import Observation
         watching += 1
         updateCheckIns()
         let changes = Task {
-            for await _ in HubNetworkChanges.live() {
+            for await path in HubNetworkChanges.live() {
                 guard !Task.isCancelled else { break }
-                networkChanged()
+                setNetwork(path.kind)
+                if path.changed { networkChanged() }
             }
         }
         defer {

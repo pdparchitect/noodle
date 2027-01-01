@@ -71,6 +71,100 @@ import XCTest
                        joinKey: LinkIdentity().privateKey.rawRepresentation, expires: Date().addingTimeInterval(600)).url().absoluteString
     }
 
+    func testOnlyRecentAnswersOnThisKindOfNetworkGetAHeadStart() {
+        let history = HubRouteHistory()
+        let a = LinkEndpoint(host: "home.local", port: 123)
+        history.setNetwork(.wifi)
+        history.begin(a, .handshake).finish(.connected)
+        XCTAssertNil(history.preferred(in: [a]))
+        history.begin(a, .reply).finish(.answered)
+        XCTAssertEqual(history.preferred(in: [a]), a)
+        XCTAssertNil(history.preferred(in: []))
+        history.setNetwork(.cellular)
+        XCTAssertNil(history.preferred(in: [a]))
+        XCTAssertEqual(history.lastSuccesses[a]?.network, .wifi)
+        XCTAssertNotNil(history.lastSuccesses[a]?.elapsed)
+    }
+
+    private actor Counts {
+        var writes = 0
+        var alternatives = 0
+        func record(write: Bool, alternative: Bool) {
+            if write { writes += 1 }
+            if alternative { alternatives += 1 }
+        }
+    }
+
+    /// Both listeners have the same Hub key. Only the first is known until a check-in
+    /// on the device identity, so it deterministically holds the shared connection.
+    private func handoff(foreground: Bool, accepted: Bool, delay: Duration) async throws {
+        let hub = LinkIdentity()
+        let counts = Counts()
+        func route(alternate: LinkEndpoint?) async throws -> LinkEndpoint {
+            let serve = QUICListener.listen(certificates: folder.appendingPathComponent(UUID().uuidString))
+            let listener = try serve(hub, 0, { _ in true }) { _, data in
+                guard case .success(let request) = LinkProtocol.decode(data) else { return .response(Data()) }
+                let endpoints: [LinkEndpoint]
+                switch request {
+                case .enroll: endpoints = []
+                case .status:
+                    await counts.record(write: false, alternative: alternate == nil)
+                    if alternate == nil && !accepted { return .response(LinkProtocol.encode(LinkResponse.failure("Unavailable"))) }
+                    endpoints = [alternate].compactMap { $0 }
+                default:
+                    await counts.record(write: true, alternative: alternate == nil)
+                    try? await Task.sleep(for: delay)
+                    return .response(LinkProtocol.encode(LinkResponse.done))
+                }
+                return .response(LinkProtocol.encode(LinkResponse.status(LinkStatus(
+                    hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: endpoints))))
+            }
+            try await listener.start()
+            addTeardownBlock { listener.stop() }
+            return LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+        }
+        let other = try await route(alternate: nil)
+        let first = try await route(alternate: other)
+        let pairing = HubPairing(directory: folder.appendingPathComponent("Client"), deviceName: "Laptop")
+        await pairing.join(invitation(to: hub, endpoints: []), deviceEndpoints: [first])
+        await pairing.refresh()
+        XCTAssertEqual(pairing.endpoint, first)
+        pairing.setForeground(foreground)
+        pairing.slowAnswer = .milliseconds(100)
+        let sending = Task { try await pairing.request(.markRead(LinkReadMark(conversationID: UUID(), messageID: UUID()))) }
+        let check = foreground && delay > .zero
+        if check && accepted {
+            let end = ContinuousClock.now + .seconds(2)
+            while pairing.endpoint != other && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(pairing.endpoint, other)
+        }
+        guard case .done = try await sending.value else { return XCTFail("original stream lost its reply") }
+        try await Task.sleep(for: .milliseconds(140))
+        let writes = await counts.writes
+        let alternatives = await counts.alternatives
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(alternatives, check ? 1 : 0)
+        XCTAssertEqual(pairing.endpoint, check && accepted ? other : first)
+        XCTAssertEqual(LinkSessions.current(device: try pairing.identity().publicKey, hub: hub.publicKey), pairing.endpoint)
+        XCTAssertNil(pairing.error)
+    }
+
+    func testSlowReplyMovesOverAndOriginalWriteFinishesOnce() async throws {
+        try await handoff(foreground: true, accepted: true, delay: .seconds(1))
+    }
+
+    func testRejectedAlternateKeepsOriginalRoute() async throws {
+        try await handoff(foreground: true, accepted: false, delay: .seconds(1))
+    }
+
+    func testBackgroundNeverChecksAlternates() async throws {
+        try await handoff(foreground: false, accepted: true, delay: .milliseconds(400))
+    }
+
+    func testHealthyClientNeverChecksAlternates() async throws {
+        try await handoff(foreground: true, accepted: true, delay: .zero)
+    }
+
     func testSlowHubDoesNotHoldUpTheNextCheckIn() async throws {
         let hubs = HubMemberships(directory: folder.appendingPathComponent("Pairings"), deviceName: "Phone")
         for slow in [true, false] {

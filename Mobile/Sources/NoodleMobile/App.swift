@@ -74,7 +74,8 @@ struct NoodleMobileApp: App {
                 Text("Hub key \(invitation.hubKey.fingerprint)")
             }
             .task { await hubs.stayConnected() }
-            .onChange(of: phase) { old, _ in
+            .onChange(of: phase, initial: true) { old, next in
+                hubs.setForeground(next == .active)
                 if old == .background { hubs.networkChanged() }
             }
             .task { await CallPushes.shared.keepGrants(hubs) }

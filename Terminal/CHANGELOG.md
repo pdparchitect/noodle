@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Try other Hub addresses if a reply stalls while using the terminal (#912).
+
 ## [0.9.1] - 2027-01-01
 
 ### Changed

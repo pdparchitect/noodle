@@ -32,10 +32,14 @@ public enum LinkClient {
         defer { timer?.finish(Task.isCancelled ? .cancelled : .interrupted) }
         var answer = Data()
         do {
-            while let piece = try await stream.next(within: answerWait) {
-                answer += piece
-                guard answer.count <= answerLimit else { throw LinkError("The message is too large.") }
-            }
+            try await withTaskCancellationHandler {
+                while let piece = try await stream.next(within: answerWait) {
+                    if HubRouteTrial.current == nil { HubRouteHistory.current?.heard() }
+                    answer += piece
+                    guard answer.count <= answerLimit else { throw LinkError("The message is too large.") }
+                }
+                try Task.checkCancellation()
+            } onCancel: { stream.cancel() }
         } catch LinkStreamError.silent {
             throw LinkError("The Hub did not answer in time.", isUnreachable: true)
         }
@@ -101,6 +105,7 @@ public final class LinkSubscription: Sendable {
                             if case .failure(let message) = try LinkProtocol.decodeResponse(answer) { throw LinkError(message) }
                             throw LinkError("The Hub sent an unexpected answer.")
                         }
+                        HubRouteHistory.current?.heard()
                         firstWord.resolve(.success(()))
                         let length = Int(header.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) })
                         guard length <= LinkClient.answerLimit else { throw LinkError("The message is too large.") }
@@ -338,7 +343,7 @@ enum LinkSessions {
         let key = Key(device: identity.publicKey, hub: hubKey)
         try Task.checkCancellation()
         let (cached, revision) = lock.withLock { (connections[key], revisions[key]) }
-        if !ownConnection, let kept = cached, endpoints.contains(kept.endpoint), kept.isOpen,
+        if HubRouteTrial.current == nil, !ownConnection, let kept = cached, endpoints.contains(kept.endpoint), kept.isOpen,
            kept.localAuthenticationKey == identity.postQuantumPrivateKey?.publicKey.rawRepresentation,
            (try? identity.peerTrust.commit(kept.peer.key, postQuantumKey: kept.peer.postQuantumKey)) != nil,
            let stream = kept.open(bytes, finish: finish) {
@@ -348,12 +353,24 @@ enum LinkSessions {
         try Task.checkCancellation()
         try lock.withLock {
             guard revisions[key] == revision else { throw CancellationError() }
-            if !ownConnection { connections[key] = connection }
+            if let trial = HubRouteTrial.current {
+                trial.stage { accept in
+                    lock.withLock {
+                        guard accept, revisions[key] == revision, connections[key] === cached, connection.isOpen else { return false }
+                        connections[key] = connection
+                        return true
+                    }
+                }
+            } else if !ownConnection { connections[key] = connection }
         }
         guard let stream = connection.open(bytes, finish: finish) else {
             throw LinkError("The Hub could not be reached.", isUnreachable: true)
         }
         return (stream, connection.endpoint)
+    }
+
+    static func current(device: LinkPublicKey, hub: LinkPublicKey) -> LinkEndpoint? {
+        lock.withLock { connections[Key(device: device, hub: hub)]?.endpoint }
     }
 
     static func drop(device: LinkPublicKey, hub: LinkPublicKey, invalidatePending: Bool = true) {
@@ -372,6 +389,8 @@ enum LinkSessions {
         private var cancelled = false
 
         init(entrants: Int) { left = entrants }
+
+        var isOpen: Bool { lock.withLock { continuation != nil } }
 
         func start(_ waiting: CheckedContinuation<LinkQUICConnection, Error>) -> Bool {
             lock.lock()
@@ -438,14 +457,18 @@ enum LinkSessions {
             return made
         }
         let milliseconds = Int32(clamping: timeout.components.seconds * 1_000 + timeout.components.attoseconds / 1_000_000_000_000_000)
+        let preferred = HubRouteHistory.current?.preferred(in: endpoints)
         let entrants = Array(Set(endpoints))
         let race = Race(entrants: entrants.count)
         return try await withTaskCancellationHandler {
             return try await withCheckedThrowingContinuation { continuation in
                 guard race.start(continuation) else { return }
                 for endpoint in entrants {
-                    let timer = HubRouteHistory.current?.begin(endpoint, .handshake)
-                    DispatchQueue.global().async {
+                    let history = HubRouteHistory.current
+                    let delay = preferred == nil || preferred == endpoint ? 0 : 35
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(delay)) {
+                        guard race.isOpen else { return }
+                        let timer = history?.begin(endpoint, .handshake)
                         let pin = Unmanaged.passRetained(Pin(hubKey, trust: identity.peerTrust))
                         defer { pin.release() }
                         var answered: Int32 = 0

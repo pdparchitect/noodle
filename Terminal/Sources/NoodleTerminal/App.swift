@@ -205,6 +205,8 @@ struct Command {
 
     func run() async {
         console.start()
+        hubs.memberships.setForeground(true)
+        defer { hubs.memberships.setForeground(false) }
         let following = Task { await hubs.run() }
         watchWindow()
         redraw()

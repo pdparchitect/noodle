@@ -408,6 +408,7 @@ public final class LinkSubscription: Sendable {
                             if case .failure(let message) = response { throw LinkError(message) }
                             throw LinkError("The Hub sent an unexpected answer.")
                         }
+                        HubRouteHistory.current?.heard()
                         firstWord.resolve(.success(()))
                         let length = Int(header.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) })
                         guard length <= LinkQUIC.answerLimit else { throw LinkError("The message is too large.") }
@@ -591,7 +592,11 @@ public enum LinkClient {
             // Cancelling ends the stream, which is what ends a wait on the network.
             return try await withTaskCancellationHandler {
                 try await LinkQUIC.send(request, on: connection)
-                let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: { silence.heard() })
+                let history = HubRouteTrial.current == nil ? HubRouteHistory.current : nil
+                let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: {
+                    silence.heard()
+                    history?.heard()
+                })
                 // A stream cancelled for its silence reads as one the Hub finished.
                 try Task.checkCancellation()
                 if silence.hasEnded { throw LinkError("The Hub did not answer in time.", isUnreachable: true) }
@@ -683,8 +688,10 @@ public enum LinkClient {
         let parameters = try LinkQUIC.parameters(identity: identity) { $0 == hubKey }
         let deadline = ContinuousClock.now + timeout
         return try await withThrowingTaskGroup(of: (NWConnectionGroup, LinkEndpoint)?.self) { attempts in
+            let preferred = HubRouteHistory.current?.preferred(in: endpoints)
             for endpoint in endpoints {
                 attempts.addTask {
+                    if let preferred, preferred != endpoint { try await Task.sleep(for: .milliseconds(35)) }
                     let timer = HubRouteHistory.current?.begin(endpoint, .handshake)
                     do {
                         let ready = try await group(to: endpoint, using: parameters, until: deadline)
@@ -949,6 +956,10 @@ enum LinkSessions {
     }
 
     /// Forgets the connection to `hub`; it closes after the last stream open on it.
+    static func current(device: LinkPublicKey, hub: LinkPublicKey) -> LinkEndpoint? {
+        lock.withLock { sessions[Key(device: device, hub: hub)]?.endpoint }
+    }
+
     static func drop(device: LinkPublicKey, hub: LinkPublicKey, invalidatePending: Bool = true) {
         let key = Key(device: device, hub: hub)
         let old = lock.withLock {
@@ -981,7 +992,7 @@ enum LinkSessions {
                                 timeout: Duration) async throws -> LinkSession {
         try Task.checkCancellation()
         let (cached, revision) = lock.withLock { (sessions[key], revisions[key]) }
-        if let kept = cached, kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
+        if HubRouteTrial.current == nil, let kept = cached, kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
         let (group, endpoint) = try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
         let session = LinkSession(group: group, endpoint: endpoint)
         group.stateUpdateHandler = { state in
@@ -991,6 +1002,19 @@ enum LinkSessions {
                 replace(session, for: key, with: nil)
             default: break
             }
+        }
+        if let trial = HubRouteTrial.current {
+            trial.stage { accept in
+                let switched = lock.withLock {
+                    guard accept, revisions[key] == revision, sessions[key] === cached, session.isTrusted else { return false }
+                    sessions[key] = session
+                    connected[key.hub, default: 0] += 1
+                    return true
+                }
+                if switched { cached?.retire() } else { session.retire() }
+                return switched
+            }
+            return session
         }
         do {
             let old = try lock.withLock { () throws -> LinkSession? in

@@ -28,6 +28,24 @@ public final class HubRouteHistory: @unchecked Sendable {
     private let lock = NSLock()
     private var rows: [Attempt] = []
     private var network: Network = .unknown
+    private var lastWord = ContinuousClock.now
+    var heardAt: ContinuousClock.Instant { lock.withLock { lastWord } }
+    func heard() { lock.withLock { lastWord = .now } }
+
+    private var successes: [LinkEndpoint: Attempt] = [:]
+
+    /// Latest reply on each address. A handshake alone never earns a preference.
+    public var lastSuccesses: [LinkEndpoint: Attempt] { lock.withLock { successes } }
+
+    func setNetwork(_ kind: Network) { lock.withLock { network = kind } }
+
+    func preferred(in endpoints: [LinkEndpoint]) -> LinkEndpoint? {
+        lock.withLock {
+            successes.values.filter {
+                $0.network == network && endpoints.contains($0.endpoint) && Date().timeIntervalSince($0.started) < 3600
+            }.min { ($0.elapsed ?? .zero) < ($1.elapsed ?? .zero) }?.endpoint
+        }
+    }
 
     public var attempts: [Attempt] { lock.withLock { rows } }
 
@@ -42,7 +60,7 @@ public final class HubRouteHistory: @unchecked Sendable {
         }.joined(separator: "\n")
     }
 
-    func clear() { lock.withLock { rows.removeAll() } }
+    func clear() { lock.withLock { rows.removeAll(); successes.removeAll() } }
 
     struct Timer: Sendable {
         let history: HubRouteHistory
@@ -54,6 +72,13 @@ public final class HubRouteHistory: @unchecked Sendable {
                 guard let index = history.rows.firstIndex(where: { $0.id == id && $0.result == .waiting }) else { return }
                 history.rows[index].elapsed = ContinuousClock.now - start
                 history.rows[index].result = result
+                let row = history.rows[index]
+                if result == .answered {
+                    history.successes[row.endpoint] = row
+                    if history.successes.count > 32, let oldest = history.successes.values.min(by: { $0.started < $1.started }) {
+                        history.successes[oldest.endpoint] = nil
+                    }
+                }
             }
         }
     }
@@ -65,5 +90,26 @@ public final class HubRouteHistory: @unchecked Sendable {
             rows.append(Attempt(id: timer.id, started: Date(), network: network, endpoint: endpoint, stage: stage))
         }
         return timer
+    }
+}
+
+/// An alternate connection is private to a single read-only status check. Its streams never
+/// take a user request until the caller validates the answer and accepts this connection.
+final class HubRouteTrial: @unchecked Sendable {
+    @TaskLocal static var current: HubRouteTrial?
+    private let lock = NSLock()
+    private var complete: (@Sendable (Bool) -> Bool)?
+
+    func stage(_ decide: @escaping @Sendable (Bool) -> Bool) {
+        _ = finish(false)
+        lock.withLock { complete = decide }
+    }
+
+    @discardableResult func finish(_ accept: Bool) -> Bool {
+        let decide = lock.withLock {
+            defer { complete = nil }
+            return complete
+        }
+        return decide?(accept) ?? false
     }
 }

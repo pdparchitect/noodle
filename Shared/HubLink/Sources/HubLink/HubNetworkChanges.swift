@@ -33,16 +33,16 @@ public struct HubBackoff: Sendable {
 
 /// A name alone misses a new lease on the same interface. Compare stable facts, not the
 /// enumeration order or changing traffic counters. Addresses stay on this device.
-struct HubNetworkChanges: Equatable, Sendable {
+public struct HubNetworkChanges: Equatable, Sendable {
     let addresses: Set<String>
     let routes: Set<String>
 
-    init(interfaces: [LinkInterfaceAddress] = LinkInterfaceAddress.system(), routes: [String]) {
+    public init(interfaces: [LinkInterfaceAddress] = LinkInterfaceAddress.system(), routes: [String]) {
         addresses = Set(interfaces.filter { !$0.isLoopback }.map { "\($0.interface)/\($0.address)" })
         self.routes = Set(routes)
     }
 
-    static func live() -> AsyncStream<Void> {
+    static func live() -> AsyncStream<(kind: HubRouteHistory.Network, changed: Bool)> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             #if canImport(Network)
             let monitor = NWPathMonitor()
@@ -55,7 +55,10 @@ struct HubNetworkChanges: Equatable, Sendable {
                     defer { last = next }
                     return last != nil && last != next
                 }
-                if changed && path.status == .satisfied { continuation.yield() }
+                let kind: HubRouteHistory.Network = path.usesInterfaceType(.wifi) ? .wifi
+                    : path.usesInterfaceType(.cellular) ? .cellular
+                    : path.usesInterfaceType(.wiredEthernet) ? .wired : .other
+                continuation.yield((kind, changed && path.status == .satisfied))
             }
             monitor.start(queue: DispatchQueue(label: "HubLink.path"))
             continuation.onTermination = { _ in monitor.cancel() }
@@ -64,11 +67,12 @@ struct HubNetworkChanges: Equatable, Sendable {
             // its Hubs also sees a resume after a suspended interval.
             let task = Task.detached {
                 var previous = linuxPath()
+                continuation.yield((previous.linuxKind, false))
                 while !Task.isCancelled {
                     let start = ContinuousClock.now
                     do { try await Task.sleep(for: .seconds(1)) } catch { break }
                     let next = linuxPath()
-                    if next != previous || ContinuousClock.now - start > .seconds(3) { continuation.yield() }
+                    if next != previous || ContinuousClock.now - start > .seconds(3) { continuation.yield((next.linuxKind, true)) }
                     previous = next
                 }
             }
@@ -81,6 +85,18 @@ struct HubNetworkChanges: Equatable, Sendable {
     }
 
     #if os(Linux)
+    private var linuxKind: HubRouteHistory.Network {
+        for route in routes {
+            let parts = route.split(separator: "/")
+            guard parts.count == 6, parts[1] == "00000000" else { continue }
+            let name = parts[0]
+            if name.hasPrefix("wl") { return .wifi }
+            if name.hasPrefix("ww") { return .cellular }
+            if name.hasPrefix("en") || name.hasPrefix("eth") { return .wired }
+        }
+        return .unknown
+    }
+
     private static func linuxPath() -> Self {
         var routes: [String] = []
         for (file, fields) in [("route", [0, 1, 2, 3, 6, 7]), ("ipv6_route", [0, 1, 2, 3, 4, 5, 8, 9])] {
