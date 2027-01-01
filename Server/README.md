@@ -610,6 +610,13 @@ plans:
       enabled: false
 ```
 
+Use the runtime from the same Server Computer download. It blocks access to services that listen
+only on the server’s loopback interface. After updating, **stop each running virtual machine and
+start it again**. Restarting inside the guest keeps the old runtime running.
+
+With networking on, virtual machines can still reach services on the local network, including
+those the server itself offers there. Use a separate network if those services should stay private.
+
 ### Linux computers
 
 A new Ubuntu base needs `gpgv` and Canonical’s cloud image keyring at

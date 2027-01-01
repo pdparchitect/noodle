@@ -300,6 +300,7 @@ import Glibc
     private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?, stopAtRestart: Bool = false,
                         display: WindowsMachine.Display = .framebuffer) async throws {
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
+        if machine.network { try await Self.checkNetworkRuntime(Self.program(machine.architecture.qemu)) }
         for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
         // A PC's cycle counter is the same on every core: only Arm's Windows is kept to the fastest.
@@ -422,6 +423,16 @@ import Glibc
         if FileManager.default.fileExists(atPath: file.path) { return true }
         if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil { try? FileManager.default.removeItem(at: file) }
         return false
+    }
+
+    /// Use only the network configuration of this runtime, including when a system QEMU is available.
+    static func checkNetworkRuntime(_ executable: String?) async throws {
+        guard let executable, await Task.detached(operation: {
+            guard let sum = try? String(contentsOfFile: executable + ".noodle-v2.sha256", encoding: .utf8) else { return false }
+            return ContainerTools.sha256Hex(of: URL(fileURLWithPath: executable)) == sum.trimmingCharacters(in: .whitespacesAndNewlines)
+        }).value else {
+            throw ComputerError("Install the matching Noodle Server Computer runtime to start a computer with networking.")
+        }
     }
 
     // MARK: Programs

@@ -148,6 +148,7 @@ import Glibc
         try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
         for stale in [machine.monitor, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         let seed = FileManager.default.fileExists(atPath: machine.seed.path) ? machine.seed : nil
+        if machine.network { try await QEMUWindows.checkNetworkRuntime(QEMUWindows.program(machine.architecture.qemu)) }
         let gpu = await QEMUWindows.hasVirtioGPU(machine.architecture.qemu)
         try await QEMUWindows.startInBackground(machine.architecture.qemu, machine.arguments(seed: seed, virtioGPU: gpu),
                                                 log: machine.run.appendingPathComponent("qemu.log"))

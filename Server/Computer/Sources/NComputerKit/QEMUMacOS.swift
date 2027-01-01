@@ -168,6 +168,7 @@ import Glibc
     private func launch(_ machine: MacOSMachine, runtime: MacOSRuntime) async throws {
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
         guard let firmware = runtime.firmware else { throw ComputerError(unavailable() ?? "macOS cannot run here.") }
+        if machine.network { try await QEMUWindows.checkNetworkRuntime(runtime.qemu.path) }
         guard Self.runningMacs() < Self.licensed else { throw ComputerError(Self.atLimit) }
         try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
         for stale in [machine.monitor, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
@@ -331,6 +332,7 @@ import Glibc
 
         progress("Starting macOS for the first time")
         let extras = MacOSBase.firstStartArguments(in: making).map { "'\($0)'" }.joined(separator: " ")
+        try await QEMUWindows.checkNetworkRuntime(runtime.qemu.path)
         let starting = try reims.start(["start", "base", "--headless", "--extra-args", extras], log: making.appendingPathComponent("start.log"))
         let pidFile = reims.machine.appendingPathComponent("qemu.pid")
         do {

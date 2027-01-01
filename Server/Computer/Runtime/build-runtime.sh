@@ -1,12 +1,12 @@
 #!/bin/bash
 # Builds what ncomputerd runs computers on, from pinned upstream sources, into OUTPUT_FOLDER: QEMU and qemu-img, swtpm
-# for Windows' TPM, the firmware Windows starts on, and on Arm Cloud Hypervisor for Linux computers and, in macos/,
+# for Windows' TPM, the firmware Windows starts on, and on Arm Cloud Hypervisor for containers and, in macos/,
 # reims' QEMU, reims-ctl and Ambrosia's firmware for macOS computers, with the libraries they link that a Linux machine
 # may lack and every licence. ncomputerd finds it in runtime/ beside itself.
 # For this machine's processor: on Arm the firmware is ours (../Firmware); on x86_64 it is the OVMF QEMU's release
 # carries, built with TPM 2 from the edk2 in the same tarball.
 # Usage: build-runtime.sh OUTPUT_FOLDER [WORK_FOLDER]. Needs, as Ubuntu names them: build-essential,
-# git, curl, xz-utils, python3-venv, ninja-build, flex, bison, pkg-config, autoconf, automake, libtool, patchelf,
+# git, patch, curl, xz-utils, python3-venv, ninja-build, flex, bison, pkg-config, autoconf, automake, libtool, patchelf,
 # libglib2.0-dev, libpixman-1-dev, libslirp-dev, libfdt-dev, zlib1g-dev, libjson-glib-dev, libtasn1-6-dev, libssl-dev, bzip2, and on Arm
 # what the firmware needs, and for macOS rustup and what reims' scripts/install-ctl.sh installs on Ubuntu.
 # On Debian or Ubuntu, each library's licence comes from its package. WORK_FOLDER/sources gets the source of what it
@@ -39,6 +39,16 @@ prefix=$work/prefix
 jobs=$(nproc)
 log() { "$@" >>"$work/build.log" 2>&1 || { tail -40 "$work/build.log" >&2; exit 1; }; }
 
+# Apply the same network defaults to both QEMU builds. Reusing a work folder may find the patch applied.
+configure_network() {
+    local src=$1 change=$here/qemu-network.patch
+    if ! patch -d "$src" -p1 -s -f -F0 -R --dry-run < "$change" >/dev/null; then
+        patch -d "$src" -p1 -f -F0 < "$change"
+    fi
+    log cc -std=c11 -Wall -Wextra -Werror -I"$src/net" "$here/test-network.c" -o "$work/test-network"
+    log "$work/test-network"
+}
+
 # A tag at the commit pinned for it.
 fetch() {
     local url=$1 tag=$2 commit=$3 folder=$work/$(basename "$1" .git)
@@ -60,6 +70,7 @@ swtpm_src=$(fetch https://github.com/stefanberger/swtpm.git "$swtpm" "$swtpm_com
 [ -f "qemu-$qemu.tar.xz" ] || curl -fsSLO "https://download.qemu.org/qemu-$qemu.tar.xz"
 echo "$qemu_sha256  qemu-$qemu.tar.xz" | sha256sum -c --quiet
 [ -d "qemu-$qemu" ] || tar xf "qemu-$qemu.tar.xz"
+configure_network "qemu-$qemu"
 mkdir -p "qemu-$qemu/build"
 (cd "qemu-$qemu/build" && log ../configure --prefix="$prefix" --target-list="$target-softmmu" --without-default-features \
     --enable-kvm --enable-slirp --enable-tpm --enable-pixman --enable-tools --enable-fdt=system --disable-docs \
@@ -116,6 +127,7 @@ if [ "$target" = aarch64 ]; then
     log git -C "$reims_src" apply "$here/reims-vgpu.patch"
     (cd "$reims_src" && log rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)")
     (cd "$reims_src" && log cargo xtask dist)
+    configure_network "$reims_src/vendor/qemu"
     reims_build=$work/reims-qemu-build reims_stage=$work/reims-qemu-stage
     rm -rf "$reims_build" "$reims_stage" && mkdir -p "$reims_build"
     (cd "$reims_build" && PKG_CONFIG_PATH=$reims_src/target/dist-vulkan/lib/pkgconfig log "$reims_src/vendor/qemu/configure" \
@@ -148,13 +160,18 @@ fi
 # bundled library's source package, taken now, while Ubuntu still lists the version bundled. What it builds from a
 # pinned tag, and Cloud Hypervisor's own release, are named above.
 rm -rf "$work/sources" && mkdir -p "$work/sources"
-cp "qemu-$qemu.tar.xz" "$work/sources/"
+cp "qemu-$qemu.tar.xz" "$here/qemu-network.patch" "$work/sources/"
 [ "$target" != aarch64 ] || cp "$work/reims-vgpu-$reims_commit.tar.xz" "$work/reims-vgpu-$reims_commit.patch" "$work/sources/"
 if command -v apt-get >/dev/null; then
     sort -u "$work/source-packages.txt" | (cd "$work/sources" && xargs -r apt-get source --download-only -qq)
 fi
 
 "$output/bin/$system" --version | head -1
+# Identify the exact binaries this runtime supplies, after bundling and adjusting library paths.
+sha256sum "$output/bin/$system" | cut -d ' ' -f 1 > "$output/bin/$system.noodle-v2.sha256"
+if [ "$target" = aarch64 ]; then
+    sha256sum "$output/macos/bin/$system" | cut -d ' ' -f 1 > "$output/macos/bin/$system.noodle-v2.sha256"
+fi
 "$output/bin/qemu-img" --version | head -1
 "$output/bin/swtpm" --version
 [ "$target" != aarch64 ] || "$output/bin/cloud-hypervisor" --version

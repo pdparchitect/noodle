@@ -12,6 +12,23 @@ final class WindowsMachineTests: XCTestCase {
     private let folder = URL(fileURLWithPath: "/srv/c/1")
     private let firmware = WindowsFirmware(code: URL(fileURLWithPath: "/fw/QEMU_EFI.fd"), variables: URL(fileURLWithPath: "/fw/QEMU_VARS.fd"))
 
+    func testNetworkRuntimeMatchesThePackagedProgram() async throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let record = fixture.appendingPathExtension("noodle-v2.sha256")
+        defer {
+            try? FileManager.default.removeItem(at: fixture)
+            try? FileManager.default.removeItem(at: record)
+        }
+        try Data("runtime".utf8).write(to: fixture)
+        do { try await QEMUWindows.checkNetworkRuntime(fixture.path); XCTFail("Used an earlier runtime") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("matching")) }
+        try XCTUnwrap(ContainerTools.sha256Hex(of: fixture)).write(to: record, atomically: true, encoding: .utf8)
+        try await QEMUWindows.checkNetworkRuntime(fixture.path)
+        try Data("other".utf8).write(to: fixture)
+        do { try await QEMUWindows.checkNetworkRuntime(fixture.path); XCTFail("Used a different runtime") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("matching")) }
+    }
+
     /// Noodle Computer's agent talks over the virtio-serial port org.noodle.agent, as on the Mac; nothing in Windows
     /// listens on the network for it.
     func testItBootsFromItsOwnDiskWithATPMAndTheAgentsPort() {

@@ -1,0 +1,53 @@
+diff --git a/net/noodle-network.h b/net/noodle-network.h
+new file mode 100644
+--- /dev/null
++++ b/net/noodle-network.h
+@@ -0,0 +1,30 @@
++/* Check the destination in an Ethernet frame before forwarding it to slirp.
++ * Its disable_host_loopback option handles the virtual gateway separately.
++ */
++static bool noodle_drop_destination(const uint8_t *frame, size_t len)
++{
++    static const uint8_t zero[16] = { 0 };
++    const uint8_t *dest;
++
++    if (len < 14) {
++        return true;
++    }
++    switch (frame[12] << 8 | frame[13]) {
++    case 0x0800: /* IPv4 destination at offset 16. */
++        if (len < 14 + 20) {
++            return true;
++        }
++        dest = frame + 14 + 16;
++        return dest[0] == 0 || dest[0] == 127;
++    case 0x86dd: /* IPv6 destination at offset 24. */
++        if (len < 14 + 40) {
++            return true;
++        }
++        dest = frame + 14 + 24;
++        /* Unspecified, loopback and IPv4-mapped addresses. */
++        return (!memcmp(dest, zero, 15) && dest[15] <= 1) ||
++               (!memcmp(dest, zero, 10) && dest[10] == 0xff && dest[11] == 0xff);
++    default:
++        return false;
++    }
++}
+diff --git a/net/slirp.c b/net/slirp.c
+--- a/net/slirp.c
++++ b/net/slirp.c
+@@ -26,2 +26,3 @@
+ #include "qemu/log.h"
++#include "noodle-network.h"
+ #include "net/slirp.h"
+@@ -138,1 +139,3 @@
+-    slirp_input(s->slirp, buf, size);
++    if (!noodle_drop_destination(buf, size)) {
++        slirp_input(s->slirp, buf, size);
++    }
+@@ -648,4 +651,5 @@
+     cfg.restricted = restricted;
++    cfg.disable_host_loopback = true;
+     cfg.in_enabled = ipv4;
+     cfg.vnetwork = net;
+     cfg.vnetmask = mask;
