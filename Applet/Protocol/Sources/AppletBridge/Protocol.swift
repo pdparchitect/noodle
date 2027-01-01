@@ -424,10 +424,12 @@ public struct AppletItem: Codable, Sendable, Identifiable, Equatable {
 /// The random store name stays with the same person across devices and renewals.
 public struct AppletStoreContext: Codable, Sendable {
     public let storeID: UUID
+    public let localOwner: Bool?
     public let limit: Int?
     public let bots: [UUID]
 
-    public init(storeID: UUID, limit: Int? = nil, bots: [UUID] = []) {
+    public init(storeID: UUID, limit: Int? = nil, bots: [UUID] = [], localOwner: Bool = false) {
+        self.localOwner = localOwner ? true : nil
         self.storeID = storeID
         self.limit = limit
         self.bots = bots

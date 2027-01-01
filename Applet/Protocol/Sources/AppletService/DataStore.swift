@@ -3,6 +3,11 @@
 
 import Foundation
 
+/// Serialize quota checks, receipts and file replacement away from the page and UI.
+@globalActor actor StoreIO {
+  static let shared = StoreIO()
+}
+
 /// A noodlet's data folder and its secrets where it runs, as its page reaches them: on a Mac its
 /// Keychain item, on a server a file only the service reads.
 public struct AppletDataStore: NoodletStore {
@@ -23,12 +28,11 @@ public struct AppletDataStore: NoodletStore {
   }
 
   public func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
-    try await MainActor.run { try answer(call).value }
+    try await answer(call).value
   }
 
-  /// Keep the quota check, receipt and atomic replacement in one turn of the dispatcher's actor.
-  @MainActor func answer(_ call: NoodletStoreCall, context: AppletStoreContext? = nil,
-                         now: Date = Date(), usage: () throws -> Int = { 0 }) throws -> (value: NoodletValue, repeated: Bool) {
+  @StoreIO func answer(_ call: NoodletStoreCall, context: AppletStoreContext? = nil,
+                         now: Date = Date(), usage: [URL] = []) throws -> (value: NoodletValue, repeated: Bool) {
     if call.operation == "secret" {
       guard allowsSecrets else { return (try call.withoutSecrets(), false) }
       return (try secrets.perform(call.action ?? "", name: call.name, value: call.value, account: account), false)
@@ -66,12 +70,12 @@ public struct AppletDataStore: NoodletStore {
       let receipts = dataRoot.deletingLastPathComponent()
         .appendingPathComponent("Receipts/\(context.storeID)/\(call.isPersonal ? "Personal" : "Shared")")
       let record = Receipt(root: receipts, id: id, path: path, bytes: bytes)
-      if let value = try record.previous() { return (value, true) }
+      if let value = try record.previous(now: now) { return (value, true) }
       receipt = record
     } else { receipt = nil }
     var edited = now
     if let age = call.writeAge {
-      guard receipt != nil, age.isFinite, age >= 0 else { throw AppletError("Invalid edit age.") }
+      guard receipt != nil, age.isFinite, age >= 0, age <= Self.retention else { throw AppletError("Invalid edit age.") }
       edited = now.addingTimeInterval(-age)
       if let modified = old?.contentModificationDate, modified > edited {
         try receipt?.record(overtaken: true)
@@ -83,7 +87,7 @@ public struct AppletDataStore: NoodletStore {
       guard existed || saved.count < 1024 else { throw AppletError("Personal storage holds up to 1,024 entries.") }
       guard saved.bytes + delta <= 64 * 1_048_576 else { throw AppletError("Personal storage must fit in 64 MiB.") }
     }
-    if let limit = context?.limit, delta > 0, try usage() + delta > limit {
+    if let limit = context?.limit, delta > 0, try usage.reduce(0, { try $0 + Self.usage(in: $1).bytes }) + delta > limit {
       throw AppletError("The owner's storage is full. Your change wasn't saved.")
     }
     try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -107,6 +111,33 @@ public struct AppletDataStore: NoodletStore {
     return (.bool(true), false)
   }
 
+  private static let retention: TimeInterval = 30 * 86400
+
+  @StoreIO static func expireReceipts(in data: URL, now: Date) async {
+    let files = FileManager.default
+    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+    for package in (try? files.contentsOfDirectory(at: data, includingPropertiesForKeys: nil)) ?? [] {
+      guard let walk = files.enumerator(at: package.appendingPathComponent("Receipts"),
+                                        includingPropertiesForKeys: Array(keys)) else { continue }
+      var batch = 0
+      while let file = walk.nextObject() as? URL {
+        if let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
+           let date = info.contentModificationDate, now.timeIntervalSince(date) > retention {
+          try? files.removeItem(at: file)
+        }
+        batch += 1
+        if batch % 128 == 0 { await Task.yield() }
+      }
+      await Task.yield()
+    }
+  }
+
+  @StoreIO static func remove(_ folders: [URL]) throws {
+    for folder in folders where FileManager.default.fileExists(atPath: folder.path) {
+      try FileManager.default.removeItem(at: folder)
+    }
+  }
+
   /// Separate from both visible trees. Bind an ID to its path and exact bytes, excluding the changing age.
   private struct Receipt {
     let url: URL
@@ -118,7 +149,9 @@ public struct AppletDataStore: NoodletStore {
       digest = NoodletPackage.digest(Data(path.utf8) + [0] + bytes)
     }
 
-    func previous() throws -> NoodletValue? {
+    func previous(now: Date) throws -> NoodletValue? {
+      if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+         now.timeIntervalSince(modified) > AppletDataStore.retention { try FileManager.default.removeItem(at: url) }
       if FileManager.default.fileExists(atPath: pending.path) { try cancel() }
       guard FileManager.default.fileExists(atPath: url.path) else {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

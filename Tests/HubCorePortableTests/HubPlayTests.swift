@@ -135,14 +135,27 @@ import XCTest
         for command in ["forgetPersonal", "secret", "writeOnce"] {
             do { _ = try await ask(phone, guest, command); XCTFail("Forwarded " + command) } catch {}
         }
+        hub.access.setSuspended(true, for: guest)
+        stores.accessChanged()
+        now.addTimeInterval(31 * 86400)
+        stores.accessChanged()
+        hub.access.setSuspended(false, for: guest)
+        hub.access.setOffers(.noodlets, false)
+        stores.accessChanged()
+        now.addTimeInterval(31 * 86400)
+        stores.accessChanged()
+        hub.access.setOffers(.noodlets, true)
+        let resumed = try await ask(open(guest), guest)
+        XCTAssertEqual(resumed, first)
+        let reopened = try await open(guest)
         let raw = try JSONEncoder().encode(NoodletStoreCall(operation: "personalWrite", path: "key", data: "YQ=="))
         let transfer = UUID()
-        _ = try await stores.call(.init(grant: phone.grant, id: transfer, offset: 0, total: raw.count, data: raw.prefix(1)), for: guest.id)
+        _ = try await stores.call(.init(grant: reopened.grant, id: transfer, offset: 0, total: raw.count, data: raw.prefix(1)), for: guest.id)
         shared = false
         stores.accessChanged()
         shared = true
         do {
-            _ = try await stores.call(.init(grant: phone.grant, id: transfer, offset: 1, total: raw.count,
+            _ = try await stores.call(.init(grant: reopened.grant, id: transfer, offset: 1, total: raw.count,
                                             data: raw.dropFirst()), for: guest.id)
             XCTFail("Resumed a revoked grant")
         } catch {}

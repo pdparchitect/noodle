@@ -183,7 +183,7 @@ import ProductIdentity
         bots?.placeName = hubName
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
-            if case .botsChanged = event { self?.noodlets?.accessChanged() }
+            if case .botsChanged = event { self?.noodlets?.botsChanged() }
             self?.schedulePushes(for: event, of: user)
             if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }

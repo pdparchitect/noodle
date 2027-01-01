@@ -85,6 +85,17 @@ struct HubSharedNoodlet {
 
     /// Retain data for 30 days from loss of the last way in, even when nobody has a page open.
     /// Expired IDs are never issued again, including while Applet is unavailable for cleanup.
+    private var scheduledCheck: Task<Void, Never>?
+
+    func botsChanged() {
+        guard scheduledCheck == nil else { return }
+        scheduledCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.scheduledCheck = nil
+            self?.accessChanged()
+        }
+    }
+
     func accessChanged() {
         grants = grants.filter { _, grant in
             guard let user = access.users.first(where: { $0.id == grant.user }), !user.isSuspended,
@@ -102,7 +113,6 @@ struct HubSharedNoodlet {
                 continue
             }
             let allowed = access.users.first { $0.id == entry.user }.map { user in
-                guard !user.isSuspended, access.offers(.noodlets, to: user) else { return false }
                 if keeps(noodletOf: entry.bot, for: user) { return true }
                 if cards[user.id] == nil { cards[user.id] = shared(user) }
                 return entry.bot != nil && cards[user.id]?[entry.noodlet]?.bot == entry.bot
@@ -213,7 +223,8 @@ struct HubSharedNoodlet {
     func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> (any HubLiveView, Gamepad?) {
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
-        start.streamed = true
+        if access.isPersonal { start.owner = nil }
+        if !keeps(noodletOf: bot, for: user) { start.streamed = true }
         let started = try await applets.companion(start)
         guard keeps(noodletOf: bot, for: user) || started.features?.contains(AppletResponse.sharedStreamFeature) == true else {
             throw LinkError("Update Applet on this Hub to open a shared stream.")
@@ -354,7 +365,7 @@ struct HubSharedNoodlet {
         if call.isPersonal || call.writeID != nil || limit != nil {
             guard grant.personal else { throw LinkError("Update Applet to store this edit.") }
             let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
-            request.storeContext = try AppletStoreContext(storeID: storeID(for: grant), limit: limit, bots: bots)
+            request.storeContext = try AppletStoreContext(storeID: storeID(for: grant), limit: limit, bots: bots, localOwner: access.isPersonal && user == owner)
         }
         // Older companions must reject retryable writes rather than commit them without a receipt.
         if call.writeID != nil && call.operation == "write" { call.operation = "writeOnce" }

@@ -383,6 +383,75 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertTrue(saved.0 is NSNull)
     }
 
+    func testLocalOwnerUsesPhoneStoreAndAdoptsOnlyUnusedBotPage() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = try service.library.linkID(for: package)
+        var phone = AppletRequest(.store)
+        phone.noodletID = id
+        phone.owner = bot
+        phone.storeContext = .init(storeID: UUID(), localOwner: true)
+        phone.store = .init(operation: "personalWrite", path: "book", data: "YQ==")
+        let saved = await service.perform(phone, caller: hub)
+        XCTAssertEqual(saved.stored, .bool(true))
+        var run = AppletRequest(.open)
+        run.owner = bot
+        run.noodletID = id
+        run.mode = "background"
+        let first = await service.perform(run, caller: hub)
+        let sandbox = try XCTUnwrap(engine.pages.last?.setup.bridge)
+        let missing = await sandbox.handle(operation: "personalRead", body: ["path": "book"])
+        XCTAssertTrue(missing.0 is NSNull)
+        var view = run
+        view.owner = nil
+        let person = await service.perform(view, caller: hub)
+        XCTAssertNil(person.error)
+        XCTAssertNotEqual(person.sessionID, first.sessionID)
+        var logs = AppletRequest(.logs, sessionID: person.sessionID)
+        logs.owner = bot
+        let available = await service.perform(logs, caller: hub)
+        XCTAssertNil(available.error)
+        let bridge = try XCTUnwrap(engine.pages.last?.setup.bridge)
+        let read = await bridge.handle(operation: "personalRead", body: ["path": "book"])
+        XCTAssertEqual(read.0 as? String, "YQ==")
+        let blocked = await service.perform(logs, caller: hub)
+        XCTAssertNotNil(blocked.error)
+        _ = await service.perform(AppletRequest(.close, sessionID: person.sessionID), caller: hub)
+        let unused = await service.perform(run, caller: hub)
+        let adopted = await service.perform(view, caller: hub)
+        XCTAssertEqual(adopted.sessionID, unused.sessionID)
+        let reused = try XCTUnwrap(engine.pages.last?.setup.bridge)
+        let updated = await reused.handle(operation: "personalWrite", body: ["path": "book", "data": "Yg=="])
+        XCTAssertNil(updated.1)
+        phone.store = .init(operation: "personalRead", path: "book")
+        let onPhone = await service.perform(phone, caller: hub)
+        XCTAssertEqual(onPhone.stored, .text("Yg=="))
+    }
+
+    func testReceiptsExpireAndOldWritesCannotReturn() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = UUID()
+        var request = AppletRequest(.store)
+        request.noodletID = try service.library.linkID(for: package)
+        request.owner = bot
+        request.storeContext = .init(storeID: UUID())
+        request.store = .init(operation: "writeOnce", path: "book", data: "YQ==", writeID: id, writeAge: 1)
+        let saved = await service.perform(request, caller: hub)
+        XCTAssertEqual(saved.stored, .bool(true))
+        let data = service.library.root.appendingPathComponent("Data")
+        func exists() -> Bool {
+            (FileManager.default.enumerator(atPath: data.path)?.allObjects as? [String])?.contains { $0.hasSuffix(id.uuidString) } == true
+        }
+        await AppletDataStore.expireReceipts(in: data, now: Date().addingTimeInterval(29 * 86400))
+        XCTAssertTrue(exists())
+        await AppletDataStore.expireReceipts(in: data, now: Date().addingTimeInterval(31 * 86400))
+        XCTAssertFalse(exists())
+        request.store?.writeAge = 31 * 86400
+        let stale = await service.perform(request, caller: hub)
+        XCTAssertNotNil(stale.error)
+    }
+
     func testConcurrentDuplicateRetriesHaveOneCommitAndASharedStreamHasNoPersonalStore() async throws {
         let service = try dispatcher()
         let package = try NoodletPackage(url: noodlet())
@@ -428,23 +497,26 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         }
     }
 
-    func testPersonalEntryAndByteLimitsAllowReplacement() throws {
+    func testPersonalEntryAndByteLimitsAllowReplacement() async throws {
         let person = root.appendingPathComponent("Person")
         try FileManager.default.createDirectory(at: person, withIntermediateDirectories: true)
         let store = AppletDataStore(dataRoot: root.appendingPathComponent("User"), account: "test",
                                     secrets: .init(storage: MemorySecrets()), personalRoot: person)
         for i in 0..<1024 { try Data().write(to: person.appendingPathComponent(String(i))) }
         let edit = NoodletStoreCall(operation: "personalWrite", path: "0", data: "YQ==")
-        XCTAssertEqual(try store.answer(edit).value, .bool(true))
-        XCTAssertThrowsError(try store.answer(.init(operation: "personalWrite", path: "storage/new", data: "Yg==")))
+        let response1 = try await store.perform(edit)
+        XCTAssertEqual(response1, .bool(true))
+        do { _ = try await store.perform(.init(operation: "personalWrite", path: "storage/new", data: "Yg==")); XCTFail() } catch {}
         for i in 1...4 {
             let file = try FileHandle(forWritingTo: person.appendingPathComponent(String(i)))
             try file.truncate(atOffset: i == 1 ? 16777215 : 16777216)
             try file.close()
         }
-        XCTAssertEqual(try store.answer(edit).value, .bool(true))
-        XCTAssertThrowsError(try store.answer(.init(operation: "personalWrite", path: "0", data: "YWI=")))
-        XCTAssertEqual(try store.answer(.init(operation: "personalRead", path: "0")).value, .text("YQ=="))
+        let response2 = try await store.perform(edit)
+        XCTAssertEqual(response2, .bool(true))
+        do { _ = try await store.perform(.init(operation: "personalWrite", path: "0", data: "YWI=")); XCTFail() } catch {}
+        let saved = try await store.perform(.init(operation: "personalRead", path: "0"))
+        XCTAssertEqual(saved, .text("YQ=="))
     }
 
     func testThePageKeepsItsDataAndSecretsThroughItsBridge() async throws {

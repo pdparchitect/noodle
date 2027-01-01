@@ -70,6 +70,7 @@ import NoodletWeb
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
     var streamed = false
     var openedLocally = false
+    var usedPersonal = false
     var lock: InstanceLock?
     var question: PermissionQuestion?
     public internal(set) var state = "starting"
@@ -304,4 +305,29 @@ public struct NoodletFilm {
     var isWatched: Bool { get }
     func attach(_ socket: SurfaceSocket)
     func stop()
+}
+
+/// A person can adopt a running bot page before it has accessed its sandbox.
+@MainActor final class SessionStore: NoodletStore {
+    weak var session: NoodletSession?
+    let secrets: AppletSecrets
+    nonisolated let supportsPersonalStore: Bool
+
+    init(session: NoodletSession, secrets: AppletSecrets) {
+        self.session = session
+        self.secrets = secrets
+        supportsPersonalStore = !session.streamed
+    }
+
+    func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
+        guard let session, session.isActive else { throw AppletError("Session ended.") }
+        if call.isPersonal && supportsPersonalStore { session.usedPersonal = true }
+        let slot = session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8))
+        let base = session.dataRoot.deletingLastPathComponent()
+        let store = AppletDataStore(dataRoot: session.dataRoot,
+            account: AppletSecrets.account(session.package, dataRoot: session.dataRoot), secrets: secrets,
+            personalRoot: supportsPersonalStore ? base.appendingPathComponent(slot) : nil,
+            allowsSecrets: !session.streamed)
+        return try await store.perform(call)
+    }
 }
