@@ -31,7 +31,7 @@ public enum WPEWebKit {
         guard probe.terminationStatus != 0 else { return nil }
         let reason = detail.isEmpty ? "status \(probe.terminationStatus)" : detail
         return "WebKit cannot start its sandbox (\(reason)). Check user and network namespace support. "
-            + "On Ubuntu 24.04, see WebKit on Ubuntu 24.04 in the Server README for the service AppArmor profile."
+            + "On Ubuntu 24.04, see AppArmor on Ubuntu 24.04 in the Server README for the service AppArmor profile."
     }
 
     /// Starts WebKit, once, with `scheme` as its pages' own if there is one. `webkit` is the WebKit the host carries,

@@ -10,6 +10,37 @@ import XCTest
 /// What bubblewrap is told: a bot's harness sees the system, its own workspace to write in, its package to read,
 /// and the harness's installation, and nothing else of the server's data or the admin's home.
 final class HarnessSandboxTests: XCTestCase {
+    #if os(Linux)
+    func testUnconfinedUbuntuProbeExplainsTheDaemonProfileAndWarnsOnlyInTheCLI() {
+        let detail = "bwrap: setting up uid map: Permission denied"
+        let failure = HarnessSandbox.failure(detail, restricted: true, unconfined: true, container: false)
+        XCTAssertTrue(failure.message.contains(detail))
+        XCTAssertTrue(failure.message.contains("noodled.apparmor"))
+        XCTAssertTrue(failure.message.contains("/usr/local/bin/noodled"))
+        XCTAssertFalse(failure.message.contains("container"))
+        let check = ServerAdminCommands.sandboxCheck(failure)
+        XCTAssertNil(check.problem)
+        XCTAssertTrue(check.notice?.contains("noodlectl cannot verify") == true)
+    }
+
+    func testBlockedContainerAndUnrelatedFailuresRemainErrorsEvenWithTheHostSetting() {
+        let detail = "bwrap: setting up uid map: Permission denied"
+        for failure in [
+            HarnessSandbox.failure(detail, restricted: true, unconfined: true, container: true),
+            HarnessSandbox.failure(detail, restricted: false, unconfined: true, container: false),
+            HarnessSandbox.failure(detail, restricted: true, unconfined: false, container: false),
+            HarnessSandbox.failure("bwrap: Creating new namespace failed: Operation not permitted",
+                                   restricted: true, unconfined: true, container: false)
+        ] {
+            XCTAssertTrue(failure.message.contains("container"))
+            XCTAssertFalse(failure.message.contains("AppArmor"))
+            let check = ServerAdminCommands.sandboxCheck(failure)
+            XCTAssertEqual(check.problem, failure.message)
+            XCTAssertNil(check.notice)
+        }
+    }
+    #endif
+
     private let data = URL(fileURLWithPath: "/var/lib/noodled")
     private var workspace: URL { data.appendingPathComponent("Agents/0a/workspace") }
     private var package: URL { data.appendingPathComponent("Agents/0a") }

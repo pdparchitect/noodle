@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- On Ubuntu 24.04, the Server package includes an AppArmor profile for the bot sandbox. Startup explains when to install it.
 - On macOS, the Server can start with a fixed port on a specific address, including the default local-only setup.
 
 ## [0.28.0] - 2027-01-01

@@ -33,14 +33,17 @@ public enum ServerAdminCommands {
         // Only the server's own account can see its logins.
         let unsigned = FileManager.default.isReadableFile(atPath: configuration.data.path)
             ? ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned() : []
-        var problem: String?
-        #if os(Linux) || os(macOS) || os(Windows)
+        var problem: String?, notice: String?
+        #if os(Linux)
+        (problem, notice) = sandboxCheck(HarnessSandbox().probeFailure())
+        #elseif os(macOS) || os(Windows)
         problem = PlatformHarnessIsolation().problem()
         #endif
         var text = "\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user."
         if !unsigned.isEmpty { text += "\n\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n") }
         if let problem { text += "\n\n\(problem)" }
-        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem))
+        if let notice { text += "\n\n\(notice)" }
+        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem, notice: notice))
         return problem == nil ? 0 : 1
     }
 
@@ -50,7 +53,16 @@ public enum ServerAdminCommands {
         var plans: Int
         var unsignedLogins: [String]
         var problem: String?
+        var notice: String?
     }
+
+    #if os(Linux)
+    static func sandboxCheck(_ failure: HarnessSandbox.ProbeFailure?) -> (problem: String?, notice: String?) {
+        guard failure?.appArmor == true else { return (failure?.message, nil) }
+        return (nil, "AppArmor profiles apply to individual programs. noodlectl cannot verify the sandbox for noodled. "
+            + "Check the service log after startup. See AppArmor on Ubuntu 24.04 in the Server README.")
+    }
+    #endif
 
     /// `harness`: each login the file names, whether its harness accepts it and whose it is, the plans lending
     /// it and its usage; from the running server too, when one that ran out comes back.

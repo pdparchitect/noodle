@@ -94,16 +94,40 @@ public struct HarnessSandbox: Sendable {
     #if os(Linux)
     /// Why bubblewrap cannot make a bot's sandbox on this machine, or nil when it can: a bot's whole sandbox
     /// is made around a program that does nothing.
-    public func problem() -> String? {
+    public func problem() -> String? { probeFailure()?.message }
+
+    public struct ProbeFailure {
+        public let message: String
+        public let appArmor: Bool
+
+        init(_ message: String, appArmor: Bool = false) {
+            self.message = message
+            self.appArmor = appArmor
+        }
+    }
+
+    /// A container can see the host's namespace setting but still lack permission to make its
+    /// own namespaces. Only diagnose Ubuntu's restriction for its specific unconfined UID-map failure.
+    static func failure(_ detail: String, restricted: Bool, unconfined: Bool, container: Bool) -> ProbeFailure {
+        let reason = "Bubblewrap cannot make a sandbox for bots (\(detail)). "
+        if restricted && unconfined && !container && detail == "bwrap: setting up uid map: Permission denied" {
+            return ProbeFailure(reason + "AppArmor restricts user namespaces. Install the packaged noodled.apparmor profile "
+                + "for /usr/local/bin/noodled and restart the service. See AppArmor on Ubuntu 24.04 in the Server README.", appArmor: true)
+        }
+        return ProbeFailure(reason + "Check user namespace and mount support. In a container that blocks these, run noodled on a Linux host or virtual machine.")
+    }
+
+    public func probeFailure() -> ProbeFailure? {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("noodled-check-\(UUID().uuidString)/bot/workspace", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: workspace.deletingLastPathComponent().deletingLastPathComponent()) }
         guard FileManager.default.isExecutableFile(atPath: bubblewrap.path) else {
-            return "bubblewrap is not installed at \(bubblewrap.path); install the bubblewrap package."
+            return ProbeFailure("bubblewrap is not installed at \(bubblewrap.path); install the bubblewrap package.")
         }
         let probe = Process()
         let program = URL(fileURLWithPath: "/bin/true").resolvingSymlinksInPath()
         let errors = Pipe()
+        probe.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "C"]) { _, value in value }
         probe.standardError = errors
         probe.standardOutput = FileHandle.nullDevice
         do {
@@ -114,14 +138,21 @@ public struct HarnessSandbox: Sendable {
             probe.arguments = plan.arguments
             try probe.run()
         } catch {
-            return "bubblewrap cannot make a sandbox for bots here (\(error.localizedDescription))."
+            return ProbeFailure("bubblewrap cannot make a sandbox for bots here (\(error.localizedDescription)).")
         }
         let detail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         probe.waitUntilExit()
         guard probe.terminationStatus != 0 else { return nil }
-        return "bubblewrap cannot make a sandbox for bots here (\(detail.isEmpty ? "status \(probe.terminationStatus)" : detail)). "
-            + "noodled needs a Linux machine or virtual machine, or a privileged container."
+        func read(_ path: String) -> String? {
+            (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let container = ["/.dockerenv", "/run/.containerenv", "/run/systemd/container"].contains {
+            FileManager.default.fileExists(atPath: $0)
+        } || ProcessInfo.processInfo.environment["container"] != nil
+        return Self.failure(detail.isEmpty ? "status \(probe.terminationStatus)" : detail,
+                            restricted: read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") == "1",
+                            unconfined: read("/proc/self/attr/apparmor/current") == "unconfined", container: container)
     }
     #endif
 
