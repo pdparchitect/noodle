@@ -32,6 +32,12 @@ then let it set itself up:
 
 ```
 tar xzf Noodle-Server-linux-*.tar.gz
+```
+
+On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404)
+for `noodled` before running setup.
+
+```
 sudo noodled/noodled setup
 ```
 
@@ -43,6 +49,38 @@ it again on a server already set up and it keeps your configuration, or moves it
 date in its name if you choose to start over.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
+
+## AppArmor on Ubuntu 24.04
+
+Server uses Bubblewrap to keep each bot in its own workspace. Applet and Browser use it
+to sandbox web pages. [Ubuntu 24.04 restricts user namespaces](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+by default. When AppArmor blocks Bubblewrap, Server can stop at startup with
+`bwrap: setting up uid map: Permission denied`.
+
+Skip this step if AppArmor is off, if `sysctl -n kernel.apparmor_restrict_unprivileged_userns`
+doesn't print `1`, or if the service already has a working profile. Keep the system-wide
+restriction on. Each package includes a profile for just its service at its standard,
+root-owned path. It does not cover a copy run from the download folder.
+
+From the directory **containing** the unpacked folder, run this once for each service
+you install, before starting it. Use `noodled` for Server, `nappletd` for Applet or
+`nbrowserd` for Browser. Ubuntu loads the profile again at boot.
+
+```
+service=noodled
+sudo install -m 644 "$service/$service.apparmor" "/etc/apparmor.d/$service"
+sudo apparmor_parser -r "/etc/apparmor.d/$service"
+```
+
+For Server, install the executable at `/usr/local/bin/noodled` as shown in the setup
+or manual instructions. Only the daemon has the profile. `noodlectl check` can check
+your configuration but may say it cannot verify the daemon's sandbox. After starting
+Server, look for `sandbox bubblewrap available` in `journalctl -u noodled`.
+
+If you already installed an older download without a profile, unpack the latest one
+for that service and install its profile as above. Restart the installed service with
+`sudo systemctl restart "$service"` when nobody is using it. For Applet or Browser,
+open a noodlet or browser page to verify the sandbox.
 
 ## Tab completion
 
@@ -91,6 +129,11 @@ then give it an account of its own and put it in place:
 
 ```
 tar xzf Noodle-Server-linux-*.tar.gz
+```
+
+On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404) for `noodled`.
+
+```
 cd noodled
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
@@ -673,32 +716,6 @@ sudo -u noodled noodlectl computer return "Build box"
 Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
 their bots. A computer someone already has is not lent to anyone else until you take it back.
 
-## WebKit on Ubuntu 24.04
-
-Applet and Browser use Bubblewrap to sandbox web pages. On Ubuntu 24.04, AppArmor can prevent
-the service from creating the user namespace it needs. In Server 0.22.0 the service starts
-but can stop when it opens its first page.
-
-Skip these steps if AppArmor is off, if `sysctl -n kernel.apparmor_restrict_unprivileged_userns`
-doesn't print `1`, or if your machine already has a working profile for Bubblewrap or the
-service. Keep WebKit’s sandbox and Ubuntu’s user namespace restrictions on.
-
-From the directory containing the unpacked download, set `service` to `nappletd` for Applet
-or `nbrowserd` for Browser. Run this once for each service you install, before starting it.
-The profile applies to that service’s executable in its standard location. Ubuntu loads it
-again at boot.
-
-```
-service=nappletd
-sudo install -m 644 "$service/$service.apparmor" "/etc/apparmor.d/$service"
-sudo apparmor_parser -r "/etc/apparmor.d/$service"
-```
-
-**Already running 0.22.0?** That download did not include a profile. Unpack the latest
-download for the same service and follow the steps above. You can keep the installed
-0.22.0 binary and configuration. Restart it with `sudo systemctl restart "$service"`
-when nobody is using it. Open a noodlet or browser page to check that it works.
-
 ## Noodlets
 
 Noodle Server Applet is a download of its own, for Linux on
@@ -716,12 +733,17 @@ sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libeg
   libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
 ```
 
-On Ubuntu 24.04, follow [WebKit on Ubuntu 24.04](#webkit-on-ubuntu-2404) for this service.
+Unpack the download:
+
+```
+tar xzf Noodle-Server-Applet-linux-*.tar.gz
+```
+
+On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404) for `nappletd`.
 
 Give it an account of its own and put it in place. It works only from `/usr/local/lib/nappletd`:
 
 ```
-tar xzf Noodle-Server-Applet-linux-*.tar.gz
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin nappletd
 sudo rm -rf /usr/local/lib/nappletd && sudo cp -r nappletd /usr/local/lib/
 sudo ln -sf /usr/local/lib/nappletd/nappletd /usr/local/bin/
@@ -802,12 +824,17 @@ sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libeg
   libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
 ```
 
-On Ubuntu 24.04, follow [WebKit on Ubuntu 24.04](#webkit-on-ubuntu-2404) for this service.
+Unpack the download:
+
+```
+tar xzf Noodle-Server-Browser-linux-*.tar.gz
+```
+
+On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404) for `nbrowserd`.
 
 Give it an account of its own and put it in place. It works only from `/usr/local/lib/nbrowserd`:
 
 ```
-tar xzf Noodle-Server-Browser-linux-*.tar.gz
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin nbrowserd
 sudo rm -rf /usr/local/lib/nbrowserd && sudo cp -r nbrowserd /usr/local/lib/
 sudo ln -sf /usr/local/lib/nbrowserd/nbrowserd /usr/local/bin/
