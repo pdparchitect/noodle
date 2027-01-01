@@ -242,6 +242,28 @@ test('makes the second of two quick taps a click where a noodlet wants no zoom, 
   assert.deepEqual(tap(new Element('none', true), 3400), left, 'a text field')
 })
 
+test('keeps storage for a noodlet as a browser and Applet do', async () => {
+  const inside = { fetch: () => {}, addEventListener: () => {}, Blob }
+  for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(inside, name, { get() { throw new Error('no origin') }, configurable: true })
+  vm.runInNewContext(Get.STAND_IN, Object.assign(inside, { window: inside }))
+  const { localStorage: kept, sessionStorage: other, noodle } = inside
+  kept.setItem('slot 1', 'level 3')
+  kept.best = 9001
+  assert.deepEqual([...Object.keys(kept)], ['slot 1', 'best'])
+  assert.deepEqual({ ...kept }, { 'slot 1': 'level 3', best: '9001' })
+  assert.deepEqual(['best' in kept, 'getItem' in kept, 'none' in kept], [true, true, false])
+  assert.deepEqual([kept.hasOwnProperty('best'), kept.hasOwnProperty('getItem')], [true, false])
+  assert.deepEqual([kept.length, kept.key(1), kept.getItem('best'), kept.none], [2, 'best', '9001', undefined])
+  delete kept.best
+  assert.deepEqual([...Object.keys(kept)], ['slot 1'])
+  kept.clear()
+  assert.deepEqual([Object.keys(kept).length, kept.length, Object.keys(other).length], [0, 0, 0])
+  await noodle.storage.set('draft', undefined)
+  assert.equal(await noodle.storage.get('draft'), null)
+  await noodle.storage.set('draft', { at: 1 })
+  assert.equal((await noodle.storage.get('draft')).at, 1)
+})
+
 test('lets a noodlet that plays in the page read game controllers', () => {
   // Without the stars WebKit throws from getGamepads() in the sandboxed frame, and a game that asks each frame stays black.
   assert.ok(Get.SCRIPT.includes("frame.allow = 'autoplay *; gamepad *'"))

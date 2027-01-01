@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added

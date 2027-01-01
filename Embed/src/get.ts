@@ -414,10 +414,14 @@ export const STAND_IN = `(() => {
       key: (index) => [...kept.keys()][index] ?? null,
       get length() { return kept.size; },
     };
-    return new Proxy(all, {
+    // As in a browser, what is kept is the storage's own and the methods are inherited.
+    return new Proxy(Object.create(all), {
       get: (_, key) => key in all ? all[key] : kept.get(key),
       set: (_, key, value) => { kept.set(String(key), String(value)); return true; },
       deleteProperty: (_, key) => { kept.delete(key); return true; },
+      has: (_, key) => key in all || kept.has(key),
+      ownKeys: () => [...kept.keys()],
+      getOwnPropertyDescriptor: (_, key) => kept.has(key) ? { value: kept.get(key), writable: true, enumerable: true, configurable: true } : undefined,
     });
   };
   for (const name of ['localStorage', 'sessionStorage']) {
@@ -428,7 +432,7 @@ export const STAND_IN = `(() => {
     version: 1, features: Object.freeze(['storage', 'data']), fetch: window.fetch.bind(window),
     storage: Object.freeze({
       get: async (name) => values.has(String(name)) ? JSON.parse(values.get(String(name))) : null,
-      set: async (name, value) => { values.set(String(name), JSON.stringify(value)); },
+      set: async (name, value) => { values.set(String(name), JSON.stringify(value) ?? 'null'); },
       list: async () => [...values.keys()],
     }),
     data: Object.freeze({
