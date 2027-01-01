@@ -20,6 +20,24 @@ import XCTest
         XCTAssertEqual(loaded.deviceEndpoints, [])
     }
 
+    func testReportUsesOnlyLabelsAndKeepsAWindowOfAttempts() {
+        let history = HubRouteHistory()
+        let a = LinkEndpoint(host: "home.local\nprivate", port: 43210)
+        let b = LinkEndpoint(host: "2001:db8::1", port: 43211)
+        for _ in 0..<64 { history.begin(a, .handshake).finish(.connected) }
+        history.begin(b, .handshake).finish(.unanswered)
+        history.begin(a, .reply).finish(.answered)
+        XCTAssertEqual(history.attempts.count, 64)
+        let report = history.report()
+        XCTAssertTrue(report.contains("Address 2 handshake unanswered"))
+        XCTAssertTrue(report.contains("Address 1 reply answered"))
+        for secret in [a.host, b.host, "private", "43210", "43211"] { XCTAssertFalse(report.contains(secret)) }
+        let late = history.begin(a, .reply)
+        history.clear()
+        late.finish(.answered)
+        XCTAssertTrue(history.attempts.isEmpty)
+    }
+
     #if os(Linux) || os(Windows)
     private var folder: URL!
 
@@ -89,6 +107,9 @@ import XCTest
         await pairing.join(invitation(to: hub), deviceEndpoints: [loopback])
 
         XCTAssertNil(pairing.error)
+        XCTAssertTrue(pairing.routeHistory.attempts.contains { $0.endpoint == loopback && $0.result == .answered })
+        XCTAssertTrue(pairing.routeHistory.attempts.contains { $0.endpoint == loopback && $0.result == .connected })
+        XCTAssertFalse(pairing.routeHistory.report().contains(loopback.host))
         XCTAssertEqual(pairing.endpoint, loopback)
         XCTAssertEqual(pairing.hub?.endpoints, [LinkEndpoint(host: "192.0.2.1", port: 9)], "the Hub's own addresses as it said")
         XCTAssertEqual(pairing.hub?.deviceEndpoints, [loopback])
@@ -119,6 +140,8 @@ import XCTest
 
         XCTAssertNotNil(pairing.error)
         XCTAssertNil(pairing.hub)
+        XCTAssertEqual(pairing.routeHistory.attempts.first?.endpoint, impostor)
+        XCTAssertFalse(pairing.routeHistory.attempts.contains { $0.result == .connected })
     }
 
     /// Addresses set for a Hub already joined are kept and used from then on.

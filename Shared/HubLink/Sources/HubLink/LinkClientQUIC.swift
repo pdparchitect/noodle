@@ -28,6 +28,8 @@ public enum LinkClient {
         let (stream, endpoint) = try await LinkSessions.open(request, finish: true, identity: identity, hubKey: hubKey,
                                                              endpoints: endpoints, timeout: timeout)
         defer { stream.cancel() }
+        let timer = HubRouteHistory.current?.begin(endpoint, .reply)
+        defer { timer?.finish(Task.isCancelled ? .cancelled : .interrupted) }
         var answer = Data()
         do {
             while let piece = try await stream.next(within: answerWait) {
@@ -37,6 +39,7 @@ public enum LinkClient {
         } catch LinkStreamError.silent {
             throw LinkError("The Hub did not answer in time.", isUnreachable: true)
         }
+        timer?.finish(.answered)
         return (answer, endpoint)
     }
 
@@ -441,6 +444,7 @@ enum LinkSessions {
             return try await withCheckedThrowingContinuation { continuation in
                 guard race.start(continuation) else { return }
                 for endpoint in entrants {
+                    let timer = HubRouteHistory.current?.begin(endpoint, .handshake)
                     DispatchQueue.global().async {
                         let pin = Unmanaged.passRetained(Pin(hubKey, trust: identity.peerTrust))
                         defer { pin.release() }
@@ -451,12 +455,17 @@ enum LinkSessions {
                             let pin = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue()
                             return pin.verify(Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0
                         }, pin.toOpaque(), milliseconds, &answered, &error, error.count)
-                        guard let handle else { return race.finish(nil, answered: answered != 0) }
+                        guard let handle else {
+                            timer?.finish(answered != 0 ? .refused : .unanswered)
+                            return race.finish(nil, answered: answered != 0)
+                        }
                         guard let peer = pin.takeUnretainedValue().verified,
                               (try? identity.peerTrust.commit(peer.key, postQuantumKey: peer.postQuantumKey)) != nil else {
+                            timer?.finish(.refused)
                             nq_client_close(handle)
                             return race.finish(nil, answered: true)
                         }
+                        timer?.finish(.connected)
                         race.finish(LinkQUICConnection(handle: handle, endpoint: endpoint, peer: peer, identity: identity), answered: true)
                     }
                 }

@@ -28,6 +28,7 @@ import Observation
         }
     }
 
+    public let routeHistory = HubRouteHistory()
     public private(set) var hub: Hub?
     /// What the Hub last said it lends, kept across launches so it shows before the Hub answers again.
     public private(set) var status: LinkStatus?
@@ -252,6 +253,7 @@ import Observation
 
     /// Forgets the Hub at once, keeping only what telling it takes until `sendLeave` has.
     public func leave() {
+        routeHistory.clear()
         pathRevision &+= 1
         for task in followers.values { task.cancel() }
         checkIn?.cancel()
@@ -570,8 +572,10 @@ import Observation
         case .openSurface, .openOwn: true
         default: false
         }
-        let channel = try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
-                                                   hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
+        let channel = try await HubRouteHistory.$current.withValue(routeHistory) {
+            try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
+                                                       hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
+        }
         return channel
     }
 
@@ -580,8 +584,10 @@ import Observation
     public func stream(_ request: LinkRequest) async throws -> AsyncThrowingStream<LinkEvent, Error> {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         let revision = pathRevision
-        let subscription = try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
-                                                          hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
+        let subscription = try await HubRouteHistory.$current.withValue(routeHistory) {
+            try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
+                                                              hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
+        }
         do {
             try await subscription.heard()
             guard revision == pathRevision, !Task.isCancelled else { throw CancellationError() }
@@ -620,8 +626,10 @@ import Observation
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
         let revision = pathRevision
-        let (data, endpoint) = try await LinkClient.exchange(try LinkProtocol.encode(request), identity: identity,
-                                                             hubKey: key, endpoints: try Self.allowed(endpoints))
+        let (data, endpoint) = try await HubRouteHistory.$current.withValue(routeHistory) {
+            try await LinkClient.exchange(try LinkProtocol.encode(request), identity: identity,
+                                          hubKey: key, endpoints: try Self.allowed(endpoints))
+        }
         // Set only when it changed: every bot's dot and every open conversation reads it.
         if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
         let response = try LinkProtocol.decodeResponse(data)

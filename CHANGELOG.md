@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Hub clients can show recent connection attempts and share their timings and outcomes with address labels (#912).
+
 ### Fixed
 
 - After sleep or a network change, reconnect to each Hub independently without waiting for other Hubs or the next retry (#912).

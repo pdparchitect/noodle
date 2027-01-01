@@ -583,6 +583,8 @@ public enum LinkClient {
         guard !endpoints.isEmpty else { throw LinkError("The Hub has no addresses to try.", isUnreachable: true) }
         let (connection, endpoint) = try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
         defer { connection.cancel() }
+        let timer = HubRouteHistory.current?.begin(endpoint, .reply)
+        defer { timer?.finish(Task.isCancelled ? .cancelled : .interrupted) }
         let silence = LinkSilence(limit: answerWait, connection: connection)
         defer { silence.stop() }
         do {
@@ -593,6 +595,7 @@ public enum LinkClient {
                 // A stream cancelled for its silence reads as one the Hub finished.
                 try Task.checkCancellation()
                 if silence.hasEnded { throw LinkError("The Hub did not answer in time.", isUnreachable: true) }
+                timer?.finish(.answered)
                 return (answer, endpoint)
             } onCancel: {
                 connection.cancel()
@@ -682,9 +685,14 @@ public enum LinkClient {
         return try await withThrowingTaskGroup(of: (NWConnectionGroup, LinkEndpoint)?.self) { attempts in
             for endpoint in endpoints {
                 attempts.addTask {
-                    do { return try await group(to: endpoint, using: parameters, until: deadline).map { ($0, endpoint) } }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { return nil }
+                    let timer = HubRouteHistory.current?.begin(endpoint, .handshake)
+                    do {
+                        let ready = try await group(to: endpoint, using: parameters, until: deadline)
+                        timer?.finish(ready != nil ? .connected : ContinuousClock.now >= deadline ? .unanswered : .refused)
+                        return ready.map { ($0, endpoint) }
+                    }
+                    catch is CancellationError { timer?.finish(.cancelled); throw CancellationError() }
+                    catch { timer?.finish(.interrupted); return nil }
                 }
             }
             var timedOut = false
@@ -775,16 +783,21 @@ public enum LinkClient {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once()
             let failures = Counter()
+            let timers = connections.map { HubRouteHistory.current?.begin($0.1, .handshake) }
             @Sendable func finish(_ result: Result<(NWConnection, LinkEndpoint), Error>) {
                 once.run {
-                    for (connection, _) in connections {
-                        if case .success(let winner) = result, winner.0 === connection { continue }
+                    for (index, (connection, _)) in connections.enumerated() {
+                        if case .success(let winner) = result, winner.0 === connection {
+                            timers[index]?.finish(.connected)
+                            continue
+                        }
+                        timers[index]?.finish(.cancelled)
                         connection.cancel()
                     }
                     continuation.resume(with: result)
                 }
             }
-            for (connection, endpoint) in connections {
+            for (index, (connection, endpoint)) in connections.enumerated() {
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready: finish(.success((connection, endpoint)))
@@ -796,6 +809,7 @@ public enum LinkClient {
                         }
                     case .failed, .waiting:
                         connection.stateUpdateHandler = nil
+                        timers[index]?.finish(.interrupted)
                         if failures.increment() == connections.count {
                             finish(.failure(LinkError("The Hub could not be reached.", isUnreachable: true)))
                         }
@@ -807,6 +821,7 @@ public enum LinkClient {
                 connection.start(queue: LinkQUIC.queue)
             }
             LinkQUIC.queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) {
+                timers.forEach { $0?.finish(.unanswered) }
                 finish(.failure(LinkError("The Hub did not answer in time.", isUnreachable: true)))
             }
         }

@@ -15,6 +15,7 @@ import Observation
     public private(set) var isJoining = false
     /// The invitation being joined, while it is.
     public private(set) var joining: LinkInvitation?
+    public private(set) var joiningRoutes: HubRouteHistory?
     public private(set) var joinError: String?
     /// The invitation of a join that reached no address of its Hub, for working out why.
     public private(set) var unreachableInvitation: LinkInvitation?
@@ -49,6 +50,7 @@ import Observation
     /// addresses for it, such as loopback for a Hub on this computer; nil keeps those of a Hub joined again.
     public func join(_ invitationText: String, deviceEndpoints: [LinkEndpoint]? = nil) async {
         guard !isJoining else { return }
+        joiningRoutes = nil
         isJoining = true
         defer { isJoining = false }
         let invitation: LinkInvitation
@@ -63,6 +65,7 @@ import Observation
         let folder = existing.flatMap { folders[ObjectIdentifier($0)] }
             ?? directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let pairing = existing ?? HubPairing(directory: folder, deviceName: deviceName)
+        joiningRoutes = pairing.routeHistory
         joining = invitation
         defer { joining = nil }
         joinCancelled = false
@@ -79,6 +82,7 @@ import Observation
             folders[ObjectIdentifier(pairing)] = folder
             return
         }
+        if pairing.error == nil { joiningRoutes = nil }
         joinError = pairing.error
         unreachableInvitation = pairing.isUnreachable ? invitation : nil
         guard existing == nil else { return }
@@ -183,6 +187,7 @@ import Observation
     }
 
     public func clearJoinError() {
+        joiningRoutes = nil
         joinError = nil
         unreachableInvitation = nil
     }
