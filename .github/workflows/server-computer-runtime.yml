@@ -40,7 +40,7 @@ jobs:
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
-          apt-get install -y --no-install-recommends build-essential git curl ca-certificates xz-utils bzip2 python3 python3-venv \
+          apt-get install -y --no-install-recommends build-essential patch git curl ca-certificates xz-utils bzip2 python3 python3-venv \
             ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev \
             libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev libssl-dev uuid-dev acpica-tools gawk \
             libsqlite3-dev cmake perl libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev
@@ -87,6 +87,91 @@ jobs:
           path: ${{ runner.temp }}/server-computer-runtime-${{ env.arch }}.tar
           if-no-files-found: error
           retention-days: 7
+
+  # Only for testing a pull request. Build the unsigned guest helper just as Server's release does.
+  trial-macos-agent:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/Agent/NoodleAgent.swift
+      - uses: actions/upload-artifact@v6
+        with:
+          name: trial-macos-agent
+          path: noodle-agent
+          if-no-files-found: error
+          retention-days: 1
+
+  trial:
+    if: github.event_name == 'pull_request'
+    needs: [build, trial-macos-agent]
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Install the packaging tools
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update
+          apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates \
+            libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev python3
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: server-computer-runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}/trial-runtime
+      - uses: actions/download-artifact@v7
+        if: matrix.arch == 'arm64'
+        with:
+          name: trial-macos-agent
+          path: .build/macos-agent
+      - name: Pack both services with this run's runtime
+        env:
+          NOODLE_MACOS_AGENT: ${{ github.workspace }}/.build/macos-agent/noodle-agent
+          NOODLE_SERVER_COMPUTER_RUNTIME: ${{ github.workspace }}/.build/server-computer-runtime-prebuilt
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p "$NOODLE_SERVER_COMPUTER_RUNTIME"
+          tar -xf "$RUNNER_TEMP/trial-runtime/server-computer-runtime-$ARCH.tar" -C "$NOODLE_SERVER_COMPUTER_RUNTIME"
+          check_runtime() {
+            local program
+            program="$1/bin/qemu-system-$(uname -m)"
+            echo "$(cat "$program.noodle-v2.sha256")  $program" | sha256sum -c -
+          }
+          check_runtime "$NOODLE_SERVER_COMPUTER_RUNTIME/runtime"
+          if [[ $ARCH == arm64 ]]; then check_runtime "$NOODLE_SERVER_COMPUTER_RUNTIME/runtime/macos"; fi
+          bash scripts/package-server-release.sh
+          bash scripts/package-server-computer-release.sh
+          dist="dist/server-$(tr -d '[:space:]' < Server/VERSION)"
+          mkdir "$RUNNER_TEMP/trial"
+          cp "$dist"/Noodle-Server{,-Computer}-linux-"$ARCH".tar.gz{,.sha256} "$RUNNER_TEMP/trial/"
+          (cd "$RUNNER_TEMP/trial" && sha256sum -c ./*.sha256)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: server-pr-${{ matrix.arch }}
+          path: ${{ runner.temp }}/trial/
+          if-no-files-found: error
+          retention-days: 2
 
   # As an image of one layer from scratch, tagged with what it is built from.
   publish:
