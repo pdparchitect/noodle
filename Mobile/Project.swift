@@ -49,6 +49,7 @@ let project = Project(
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
                 "UILaunchScreen": [:],
+                "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
                 // Only the system's own encryption, so TestFlight asks no export question.
                 "ITSAppUsesNonExemptEncryption": false,
                 // Invitation links and QR codes are noodle://join-hub links, the same as on the Mac.
@@ -157,7 +158,7 @@ let project = Project(
             ])
         ),
         // Bots on the Home Screen and Lock Screen, as the app last left them in its group; a tap opens the bot's chat.
-        // It reads only that shelf, so it needs neither the Hubs nor HubLink.
+        // HubLink reads status with a separate key. The widget never opens a phone pairing.
         .target(
             name: "NoodleMobileWidgets",
             destinations: .iOS,
@@ -174,7 +175,7 @@ let project = Project(
             ]),
             sources: ["Sources/NoodleMobileWidgets/**", "Sources/Shared/BotWidgets.swift"],
             entitlements: .file(path: "Support/NoodleMobileWidgets.entitlements"),
-            dependencies: [.sdk(name: "WidgetKit", type: .framework), .sdk(name: "AppIntents", type: .framework)],
+            dependencies: [.package(product: "HubLink"), .sdk(name: "WidgetKit", type: .framework), .sdk(name: "AppIntents", type: .framework)],
             settings: .settings(base: [
                 "PRODUCT_BUNDLE_IDENTIFIER": "$(MOBILE_APP_BUNDLE_ID).widgets",
                 "CODE_SIGN_STYLE": "Automatic",

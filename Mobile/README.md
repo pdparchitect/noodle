@@ -5,6 +5,13 @@
 Noodle for iPhone and iPad. This early version joins your Noodle Hub and lets you chat
 with the agents you keep there. [Join the beta on TestFlight](https://testflight.apple.com/join/wYKkNSP9) from your phone. Scan the invitation's QR code, paste its link, choose a photo of the QR
 code, or open the link on the phone. Your first Hub welcomes you with a team of three bots, a personal assistant, a developer and a researcher, in a Team group, made with what your plan on the Hub lends; there is no team if you already have bots there. Join more Hubs, such as a friend's, under ••• > Hubs; their bots all share one list. Tap the title to show one Hub's space instead, whose pins are kept on the Hub for all your devices.
+
+If a Hub goes offline, swipe its notice away or tap Try Again. When three or more
+Hubs go offline, tap the count to see the list. Under ••• > Hubs you can check
+when a connection dropped and try again, even after the notice is gone. A Hub that
+was already unreachable when you opened Noodle says Offline without a time. You can still
+read saved chats. Messages you write there wait on your device.
+
 Pair Another Device in your profile shows an invitation for another of your devices, when
 the Hub allows it. If the Hub made you an admin, Users in its details lists everyone on it:
 add people with +, and tap someone to change their plan and whether they can pair devices,
@@ -19,6 +26,14 @@ shows it live from the Hub instead, and Noodle remembers which you chose. In a b
 may use on the Hub.
 In a live view, tap with two fingers to right-click.
 
+Swipe down from the top of a noodlet or live view, or tap the down arrow, to keep it
+in a corner while you chat. Drag the picture to another corner, or push it past an edge
+and pull the tab back when you want it. Tap the picture to return or × to close it.
+Games usually pause in the corner. Other noodlets can keep going, including their sound.
+On iPad, Open in New Window puts a noodlet running on the iPad beside your chat.
+On supported devices, Picture in Picture lets you watch a live stream over another app.
+Your own noodlets may pause when you leave Noodle.
+
 The Computers list in a Hub's details shows your computers there. Tap ⋯ beside one, then
 Open, and switch at the top between Desktop, to see and use it, Files, to look through its
 folders, change them, and move files between it and the phone, and Terminal, to type
@@ -28,13 +43,30 @@ To send something from another app, such as a screenshot, a photo or a page, tap
 and choose Noodle, then a bot or group. The ones you talk to most also show at the top
 of the share sheet.
 
+Swipe down on the Home Screen and search for a bot, group or noodlet by name.
+Tap the result to open the chat or start the noodlet. Spotlight shows names, pictures
+and the Hub they belong to. Messages stay out of the index. Turn off Show in Spotlight
+in Noodle’s Settings to remove these results.
+
 Noodle's widgets open a chat in one tap. Bot shows one bot on the Home Screen or the
 Lock Screen; Bots shows the bots of All, a Hub or a space you made. Touch and hold a
-widget and choose Edit Widget to pick the bot or space. Widgets follow your bots each
-time you open Noodle.
+widget and choose Edit Widget to pick the bot or space. A short arc means a bot is
+working. Purple means it needs you. Latest First puts those requests first. The Lock
+Screen can show how many bots are waiting. Updates depend on iOS and your Hub.
+A working ring disappears after 15 minutes without an update.
+
+Add Noodlets for one icon, a grid or a picture you can tap to play. Edit the widget
+to choose a category or space, show your pins or latest items, or choose Picked and
+select individual noodlets. Private noodlets appear only when you pick them.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
-cable, and the phone becomes its controller. Show on iPhone brings it back to the phone.
+cable, and the phone becomes its controller. To minimize the game, first bring it back
+with Show on iPhone.
+
+To feel hits and landings in games that support them, turn on **Haptics for Noodlets
+and On-Screen Controls** in Settings. Use the phone’s controls to feel taps on the
+phone, or play with a controller that supports rumble. Feedback stops when you
+minimize the game.
 
 Touch and hold a bot or group in the list to archive it. It keeps everything but stops
 running and leaves the list on all your devices; bring it back from Archived in

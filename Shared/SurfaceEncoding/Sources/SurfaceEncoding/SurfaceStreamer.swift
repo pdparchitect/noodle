@@ -4,6 +4,11 @@
 import Foundation
 import SurfaceWire
 
+/// Only fixed, user-facing refusals cross the socket. Guest error bodies are never trusted.
+public enum SurfacePasteFailure: Error {
+    case clipboardTool
+}
+
 /// A surface's live views, a computer's or a noodlet's, as Noodle Computer's `SurfaceStreamer` serves them on the Mac:
 /// while anyone watches, it
 /// takes the picture on a steady beat, encodes each new one once and pushes it to every viewer. A viewer that joins
@@ -32,6 +37,10 @@ import SurfaceWire
     private let capture: @MainActor () async throws -> SurfaceFrame?
     /// A picture's size in points, which viewers give their input in.
     private let points: (SurfaceFrame) -> (Double, Double)
+    private let canPaste: @MainActor () -> Bool
+    private var pasting = false
+    private var pasteAvailable = false
+    private var pasteMonitor: Task<Void, Never>?
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var loop: Task<Void, Never>?
@@ -44,9 +53,11 @@ import SurfaceWire
     /// `capture` takes the picture, `apply` does what a viewer did.
     public init(capture: @escaping @MainActor () async throws -> SurfaceFrame?,
                 points: @escaping (SurfaceFrame) -> (Double, Double) = { (Double($0.width), Double($0.height)) },
+                canPaste: @escaping @MainActor () -> Bool = { false },
                 apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
         self.capture = capture
         self.points = points
+        self.canPaste = canPaste
         self.apply = apply
     }
 
@@ -59,8 +70,19 @@ import SurfaceWire
     public func attach(_ socket: SurfaceSocket) {
         let id = ObjectIdentifier(socket)
         let first = viewers.isEmpty
+        refreshPaste()
         viewers[id] = Viewer(socket: socket)
-        if first { watchingChanged?(true) }
+        if pasteAvailable { socket.send(SurfacePaste.available(true).encoded) }
+        if first {
+            watchingChanged?(true)
+            // The guest can say hello or restart while even the first screen capture is stalled.
+            pasteMonitor = Task { [weak self] in
+                while self != nil {
+                    do { try await Task.sleep(for: Self.settledInterval) } catch { return }
+                    self?.refreshPaste()
+                }
+            }
+        }
         wantsKeyFrame = true
         wake()
         if loop == nil { start() }
@@ -73,7 +95,17 @@ import SurfaceWire
         }
     }
 
+    private func refreshPaste() {
+        let available = canPaste()
+        guard available != pasteAvailable else { return }
+        pasteAvailable = available
+        let frame = SurfacePaste.available(available).encoded
+        for viewer in viewers.values { viewer.socket.send(frame) }
+    }
+
     public func stop() {
+        pasteMonitor?.cancel()
+        pasteMonitor = nil
         loop?.cancel()
         loop = nil
         viewers.values.forEach { $0.socket.close() }
@@ -84,12 +116,38 @@ import SurfaceWire
 
     private func leave(_ id: ObjectIdentifier) {
         guard viewers.removeValue(forKey: id) != nil else { return }
-        if viewers.isEmpty { watchingChanged?(false) }
+        if viewers.isEmpty {
+            pasteMonitor?.cancel()
+            pasteMonitor = nil
+            watchingChanged?(false)
+        }
         encoding.setBitRate(rate)
     }
 
     private func handle(_ control: SurfaceControl, from id: ObjectIdentifier) async {
         switch control {
+        case .input(.paste(let text)):
+            guard let socket = viewers[id]?.socket, !socket.isClosed else { return }
+            if let reason = SurfacePaste.rejection(for: text) {
+                socket.send(SurfacePaste.failed(reason).encoded)
+                return
+            }
+            guard canPaste(), !pasting else {
+                socket.send(SurfacePaste.failed("Paste is unavailable right now.").encoded)
+                return
+            }
+            pasting = true
+            defer { pasting = false }
+            do {
+                try await apply(.paste(text))
+                wake()
+                socket.send(SurfacePaste.accepted.encoded)
+            } catch SurfacePasteFailure.clipboardTool {
+                socket.send(SurfacePaste.failed("Paste on Ubuntu needs wl-copy (wl-clipboard) on Wayland or xclip on X11.").encoded)
+            } catch {
+                // Page and guest errors can contain the input. Never relay or log them.
+                socket.send(SurfacePaste.failed("Could not paste. Check the focused field and try again.").encoded)
+            }
         case .input(let input):
             wake()
             try? await apply(input)
@@ -125,7 +183,9 @@ import SurfaceWire
 
     /// Reads the picture and sends what changed; whether anything did.
     private func step() async -> Bool {
-        guard let frame = (try? await capture()) ?? nil else { return false }
+        let frame = try? await capture()
+        refreshPaste()
+        guard let frame else { return false }
         let keyFrame = wantsKeyFrame
         guard frame.changed || keyFrame else { return false }
         wantsKeyFrame = false

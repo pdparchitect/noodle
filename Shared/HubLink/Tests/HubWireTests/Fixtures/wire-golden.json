@@ -845,6 +845,18 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.decideNoodletPermission" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "decideNoodletPermission" : {
+        "allow" : true,
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "questionID" : "00000000-0000-0000-0000-000000000043"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.declineCall" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1610,6 +1622,37 @@
       "noodletClip" : {
         "id" : "00000000-0000-0000-0000-0000000000C0",
         "offset" : 4
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.noodletIndex" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodletIndex" : {
+        "_0" : {
+          "grant" : "00000000-0000-0000-0000-0000000000AB",
+          "offset" : 0
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.noodletParts" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodletParts" : {
+        "_0" : {
+          "grant" : "00000000-0000-0000-0000-0000000000AB",
+          "parts" : [
+            {
+              "id" : "abc",
+              "offset" : 524288
+            }
+          ]
+        }
       }
     },
     "version" : 1,
@@ -3793,6 +3836,17 @@
         {
           "id" : "00000000-0000-0000-0000-0000000000C1",
           "manifest" : "e30="
+        }
+      ]
+    }
+  },
+  "response.noodletSlices" : {
+    "noodletSlices" : {
+      "_0" : [
+        {
+          "data" : "AQI=",
+          "id" : "abc",
+          "offset" : 524288
         }
       ]
     }

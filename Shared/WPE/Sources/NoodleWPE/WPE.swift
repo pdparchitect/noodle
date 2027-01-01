@@ -5,6 +5,7 @@
 import Foundation
 import Glibc
 import NoodletWeb
+import SurfaceWire
 
 /// WPE WebKit as every Server host starts it, and the calls into its pages they all make.
 public enum WPEWebKit {
@@ -110,6 +111,16 @@ public enum WPEWebKit {
                     else { box.value.resume(throwing: WPEError(error.map { String(cString: $0) } ?? "The script failed.")) }
                 }
             }
+        }
+    }
+
+    /// Run in an isolated world. Restrict insertion to the current editor and do not use the system clipboard.
+    public static func paste(_ text: String, into page: OpaquePointer) async throws {
+        if let reason = SurfacePaste.rejection(for: text) { throw WPEError(reason) }
+        let encoded = try JSONEncoder().encode(text)
+        let body = "const text = \(String(decoding: encoded, as: UTF8.self));\n" + SurfacePaste.editorScript(for: text)
+        guard (try? await evaluate(page, body, world: "noodle-paste")) == "true" else {
+            throw WPEError("Paste needs a focused editable field.")
         }
     }
 

@@ -55,6 +55,8 @@ private extension Gamepad {
 
 /// Screens the phone app runs on, with the safe areas iOS gives it.
 private let screens: [(String, CGSize, EdgeInsets)] = [
+    ("Compact", CGSize(width: 320, height: 568), EdgeInsets()),
+    ("Compact sideways", CGSize(width: 568, height: 320), EdgeInsets()),
     ("iPhone SE", CGSize(width: 375, height: 667), EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0)),
     ("iPhone", CGSize(width: 402, height: 874), EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)),
     ("iPhone sideways", CGSize(width: 874, height: 402), EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)),
@@ -236,32 +238,92 @@ final class GamepadLayoutTests: XCTestCase {
         }
     }
 
-    /// The left thumb has the first pad and the menu; the right thumb has the rest.
-    func testEachThumbKeepsToItsSide() {
-        check { name, _, layout, safe in
-            guard let pad = layout.frames[.pad(0)] else { return }
-            XCTAssertEqual(pad.minX, safe.minX + GamepadLayout.margin, accuracy: 0.5, name)
-            XCTAssertEqual(pad.maxY, safe.maxY - GamepadLayout.margin, accuracy: 0.5, name)
-            for (control, frame) in layout.frames where control != .pad(0) && control != .menu {
-                XCTAssertGreaterThan(frame.minX, pad.maxX, "\(control) of \(name)")
-            }
-            if let menu = layout.frames[.menu] { XCTAssertLessThan(menu.midX, safe.midX, name) }
+    func testShortLandscapeFallsBackWhenShouldersWouldCoverMenu() throws {
+        let layout = GamepadLayout(.everything, in: CGSize(width: 568, height: 300), safeArea: EdgeInsets())
+        let menu = try XCTUnwrap(layout.frames[.menu])
+        for index in 0..<8 {
+            XCTAssertFalse(try XCTUnwrap(layout.frames[.button(index)]).intersects(menu))
         }
     }
 
-    func testTheFirstButtonIsNearestTheRightThumb() {
-        check { name, gamepad, layout, safe in
-            guard gamepad.buttons.count > 1, let first = layout.frames[.button(0)] else { return }
-            let thumb = layout.frames[.pad(1)].map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: safe.maxX, y: safe.maxY)
-            func distance(_ frame: CGRect) -> CGFloat { hypot(frame.midX - thumb.x, frame.midY - thumb.y) }
-            for index in gamepad.buttons.indices.dropFirst() {
-                XCTAssertLessThanOrEqual(distance(first), distance(layout.frames[.button(index)]!) + 0.5, "button \(index) of \(name)")
+    func testEveryButtonCountWithOneOrTwoPads() throws {
+        for (screen, size, insets) in screens {
+            let safe = CGRect(x: insets.leading, y: insets.top, width: size.width - insets.leading - insets.trailing,
+                              height: size.height - insets.top - insets.bottom)
+            for pads in [[Gamepad.arrows], [Gamepad.wasd, Gamepad.arrows]] {
+                for count in 1...8 {
+                    let gamepad = Gamepad(pads: pads, buttons: Gamepad.buttons(count), menu: "escape")
+                    let layout = GamepadLayout(gamepad, in: size, safeArea: insets)
+                    let name = "\(screen), \(pads.count) pads, \(count) buttons"
+                    XCTAssertEqual(Set(layout.frames.keys), controls(gamepad), name)
+                    for (key, frame) in layout.frames {
+                        XCTAssertTrue(safe.contains(frame), name)
+                        XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44, name)
+                        XCTAssertFalse(layout.frames.contains { $0.key != key && frame.intersects($0.value) }, name)
+                    }
+                    let buttons = try gamepad.buttons.indices.map { try XCTUnwrap(layout.frames[.button($0)]) }
+                    let pad = try XCTUnwrap(layout.frames[.pad(0)])
+                    XCTAssertEqual(pad.minX, safe.minX + GamepadLayout.margin, accuracy: 0.5, name)
+                    XCTAssertEqual(pad.maxY, safe.maxY - GamepadLayout.margin, accuracy: 0.5, name)
+                    let menu = try XCTUnwrap(layout.frames[.menu])
+                    XCTAssertLessThan(menu.midX, safe.midX, name)
+                    XCTAssertGreaterThanOrEqual(menu.minY, safe.minY + 44, name)
+                    if pads.count == 2 && safe.width < 500 {
+                        let second = try XCTUnwrap(layout.frames[.pad(1)])
+                        // The old grid chooses the shorter stack, above or alongside the stick.
+                        XCTAssertTrue(buttons.allSatisfy { $0.maxY < second.minY } ||
+                                      buttons.allSatisfy { $0.maxX < second.minX }, name)
+                        XCTAssertLessThanOrEqual(Set(buttons.map(\.minX)).count, 2, name)
+                        continue
+                    }
+                    XCTAssertTrue(buttons.prefix(4).allSatisfy { $0.minX > pad.maxX }, name)
+                    if count == 1 {
+                        if let second = layout.frames[.pad(1)] {
+                            XCTAssertEqual(buttons[0].midY, second.midY, accuracy: 0.5, name)
+                        } else {
+                            XCTAssertEqual(buttons[0].maxY, pad.maxY, accuracy: 0.5, name)
+                        }
+                    }
+                    if count == 2 { XCTAssertLessThan(buttons[0].midY, buttons[1].midY, name) }
+                    guard count >= 3 else { continue }
+                    XCTAssertLessThan(buttons[2].midX, buttons[0].midX, name)
+                    XCTAssertGreaterThan(buttons[1].midX, buttons[0].midX, name)
+                    XCTAssertEqual(buttons[2].midY, buttons[1].midY, accuracy: 0.5, name)
+                    XCTAssertGreaterThan(buttons[0].midY, buttons[1].midY, name)
+                    if count >= 4 {
+                        XCTAssertLessThan(buttons[3].midY, buttons[1].midY, name)
+                        XCTAssertEqual(buttons[3].midX, buttons[0].midX, accuracy: 0.5, name)
+                    }
+                    for index in buttons.indices.dropFirst(4) {
+                        XCTAssertEqual(buttons[index].midX < safe.midX, index.isMultiple(of: 2), name)
+                        let below = index.isMultiple(of: 2) ? pad : layout.frames[.pad(1)] ?? buttons[3]
+                        let reach = below.minY - buttons[index].maxY
+                        XCTAssertGreaterThan(reach, 0, name)
+                        XCTAssertLessThanOrEqual(reach, 12, name)
+                        XCTAssertGreaterThanOrEqual(buttons[index].minY, safe.minY + 44, name)
+                    }
+                }
             }
         }
     }
+
 }
 
 extension GamepadLayoutTests {
+    func testClassicButtonOrdersInTheGuide() throws {
+        for (screen, size, insets) in screens {
+            for labels in [["A", "B"], ["B", "A", "Y", "X"]] {
+                let buttons = labels.map { Gamepad.Button(key: $0.lowercased(), label: $0) }
+                let layout = GamepadLayout(Gamepad(pads: [Gamepad.arrows], buttons: buttons), in: size, safeArea: insets)
+                let frames = try labels.indices.map { try XCTUnwrap(layout.frames[.button($0)]) }
+                let right = try XCTUnwrap(frames.indices.max { frames[$0].midX < frames[$1].midX })
+                let bottom = try XCTUnwrap(frames.indices.max { frames[$0].midY < frames[$1].midY })
+                XCTAssertEqual(labels[right], "A", screen)
+                XCTAssertEqual(labels[bottom], "B", screen)
+            }
+        }
+    }
+
     /// Two buttons sit on a slant, as on a Nintendo pad: the main one higher and to the right.
     func testTwoButtonsSitOnASlant() {
         check { name, gamepad, layout, _ in

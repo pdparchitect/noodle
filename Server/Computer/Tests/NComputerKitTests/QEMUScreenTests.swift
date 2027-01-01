@@ -64,6 +64,13 @@ final class QEMUScreenTests: XCTestCase {
         XCTAssertEqual(QEMUScreen.events(for: .hold(key: "w", pressed: false), width: 800, height: 600), [[.key("w", down: false)]])
     }
 
+    func testGuestClipboardShortcutUsesOneMachineKeyChord() {
+        for modifier in ["ctrl", "meta_l"] {
+            XCTAssertEqual(QEMUScreen.pasteEvents(command: modifier == "meta_l"),
+                           [.key(modifier, down: true), .key("v", down: true), .key("v", down: false), .key(modifier, down: false)])
+        }
+    }
+
     func testEventsAreWhatQEMUsMonitorTakes() throws {
         let events: [QEMUScreen.Event] = [.key("a", down: true), .abs("x", 5), .button("left", down: false)]
         let json = String(decoding: try JSONEncoder.sorted.encode(events), as: UTF8.self)

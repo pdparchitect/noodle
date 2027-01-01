@@ -208,6 +208,7 @@ extension LibrarySection {
     private var pins: [String]?
     private var names: [String: String] = [:]
     private var metadata: [CustomSpace.Member: String] = [:]
+    private var assignments: [CustomSpace.Member: AssignedBots] = [:]
     private var screenRevisions: [ObjectIdentifier: Int] = [:]
     private var found: [LibraryListing] = []
     private var appending = false
@@ -285,6 +286,7 @@ extension LibrarySection {
         else { back?(); return }
         let names = Dictionary(space.hubs.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         var metadata: [CustomSpace.Member: String] = [:]
+        var assignments: [CustomSpace.Member: AssignedBots] = [:]
         var revisions: [ObjectIdentifier: Int] = [:]
         for chats in hubs.hubs.chats {
             guard let key = chats.spaceKey else { continue }
@@ -292,8 +294,10 @@ extension LibrarySection {
             case .computers:
                 revisions[chats.id] = hubs.library(on: chats).screens.revision
                 for pc in chats.computers { metadata[CustomSpace.Member(hub: key, id: pc.id)] = pc.state }
+                for (id, users) in chats.assignments(.computer) { assignments[.init(hub: key, id: id)] = users }
             case .browsers:
                 for browser in chats.browsers where browser.paused { metadata[CustomSpace.Member(hub: key, id: browser.id)] = "Paused for bots" }
+                for (id, users) in chats.assignments(.browser) { assignments[.init(hub: key, id: id)] = users }
             default:
                 for item in hubs.library(on: chats).cache.noodlets {
                     metadata[CustomSpace.Member(hub: key, id: item.id)] = item.pictureRevision
@@ -301,7 +305,8 @@ extension LibrarySection {
             }
         }
         guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata
-            || revisions != screenRevisions else { return }
+            || revisions != screenRevisions || assignments != self.assignments else { return }
+        self.assignments = assignments
         screenRevisions = revisions
         self.metadata = metadata
         items = shelf.items
@@ -466,8 +471,19 @@ extension LibrarySection {
         (Xaml.find(tile, "Name") as TextBlock).text = item.title
         (Xaml.find(tile, "Detail") as TextBlock).text = detail
         let button: Button = Xaml.find(tile, "Open")
-        try? ToolTipService.setToolTip(button, item.title + "\n" + detail)
-        try? AutomationProperties.setName(button, "Open \(item.title), \(item.kindName.lowercased()), \(detail)")
+        let assigned = assignments[item.pin]
+        let label = "Open \(item.title), \(item.kindName.lowercased()), \(detail)"
+        try? ToolTipService.setToolTip(button, [item.title, detail, assigned?.users.usage].compactMap { $0 }.joined(separator: "\n"))
+        try? AutomationProperties.setName(button, assigned?.label(label) ?? label)
+        if let assigned {
+            let badge = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" IsHitTestVisible="False"
+                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="2,2,5,2" CornerRadius="16"
+                  Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"/>
+            """) as! Grid
+            badge.children.append(assigned.faces())
+            tile.children.append(badge)
+        }
         let pin: Button = Xaml.find(tile, "Pin")
         let index = buttons.count
         buttons.append((item.sidebarID, button, pin))

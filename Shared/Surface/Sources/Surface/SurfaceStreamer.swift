@@ -28,6 +28,15 @@ import Foundation
     private static let behind = 3
 
     private let capture: @MainActor () async throws -> (image: CGImage, size: CGSize)?
+    private let canPaste: @MainActor () -> Bool
+    private var pasteAvailable = false
+    private var pasteGeneration = 0
+
+    /// A host waiting for ordered input must check that the originating viewer is still there.
+    @TaskLocal private static var validPaste: (@MainActor @Sendable () -> Bool)?
+    public static var pasteViewerConnected: Bool { validPaste?() ?? true }
+
+    private var pasting = false
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private let encoder: EncoderQueue
     private let fps: Int
@@ -61,7 +70,9 @@ import Foundation
     /// `fullSize` is for text, as `SurfaceEncoder` has it.
     public init(fps: Int = 60, maxPixelSize: Int = 1600, fullSize: Bool = false,
                 capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
+                canPaste: @escaping @MainActor () -> Bool = { false },
                 apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
+        self.canPaste = canPaste
         self.capture = capture
         self.apply = apply
         encoder = EncoderQueue(SurfaceEncoder(maxPixelSize: maxPixelSize, fps: Int32(fps), fullSize: fullSize))
@@ -90,7 +101,9 @@ import Foundation
     public func attach(_ socket: SurfaceSocket) {
         let id = ObjectIdentifier(socket)
         let first = viewers.isEmpty
+        refreshPasteAvailability()
         viewers[id] = Viewer(socket: socket)
+        if pasteAvailable { socket.send(SurfacePaste.available(true).encoded) }
         if notice != nil { socket.send(SurfaceStatus(notice: notice).encoded) }
         wantsKeyFrame = true
         wake()
@@ -120,8 +133,42 @@ import Foundation
         if viewers.isEmpty { watchingChanged?(false) }
     }
 
+    /// Sample on the existing video beat, even when there is nothing new to draw.
+    private func refreshPasteAvailability() {
+        let available = canPaste()
+        guard available != pasteAvailable else { return }
+        pasteAvailable = available
+        pasteGeneration += 1
+        let message = SurfacePaste.available(available).encoded
+        for viewer in viewers.values { viewer.socket.send(message) }
+    }
+
     private func handle(_ control: SurfaceControl, from id: ObjectIdentifier) async {
         switch control {
+        case .input(.paste(let text)):
+            guard let socket = viewers[id]?.socket, !socket.isClosed else { return }
+            if let reason = SurfacePaste.rejection(for: text) {
+                socket.send(SurfacePaste.failed(reason).encoded)
+                return
+            }
+            refreshPasteAvailability()
+            guard !pasting, pasteAvailable else {
+                socket.send(SurfacePaste.failed("Paste is unavailable right now.").encoded)
+                return
+            }
+            pasting = true
+            defer { pasting = false }
+            let generation = pasteGeneration
+            let valid: @MainActor @Sendable () -> Bool = { [weak self] in
+                !socket.isClosed && self?.pasteGeneration == generation
+            }
+            do {
+                try await Self.$validPaste.withValue(valid) { try await apply(.paste(text)) }
+                if valid() { socket.send(SurfacePaste.accepted.encoded) }
+                wake()
+            } catch {
+                if valid() { socket.send(SurfacePaste.failed("Couldn’t paste. Check the focused field and try again.").encoded) }
+            }
         case .input(let input):
             wake()
             try? await apply(input)
@@ -184,6 +231,7 @@ import Foundation
     }
 
     private func step() async {
+        refreshPasteAvailability()
         let now = ContinuousClock.now
         if settled, !wantsKeyFrame, !wantsRecovery, now >= busyUntil, let lastCapture, now - lastCapture < Self.settledInterval { return }
         guard !encoding else { return }

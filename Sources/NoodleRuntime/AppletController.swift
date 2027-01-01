@@ -26,6 +26,42 @@ import ProductIdentity
     @ObservationIgnored public var onGrantsChange: (([UUID: Set<String>]) -> Void)?
     /// Hands on noodlets bots opened and then left running unused, so each bot is asked to close its own.
     @ObservationIgnored public var onIdle: (([AppletIdleNotice]) -> Void)?
+    @ObservationIgnored private var questionsChanged: (([AppletPermissionQuestion]) -> Void)?
+    @ObservationIgnored private var watching: Task<Void, Never>?
+    @ObservationIgnored private var openings = 0
+    @ObservationIgnored private var snapshot = [AppletPermissionQuestion]()
+    @ObservationIgnored private var generation = 0
+
+    public func observePermissionQuestions(_ changed: @escaping ([AppletPermissionQuestion]) -> Void) {
+        questionsChanged = changed
+        changed(snapshot)
+        watchQuestions()
+    }
+
+    /// Read the running companion only. A previous Applet has no such request.
+    public func refreshPermissionQuestions() async {
+        guard questionsChanged != nil else { return }
+        generation += 1
+        let reading = generation
+        let current = await answer(AppletRequest(.permissionQuestions))?.permissionQuestions ?? []
+        guard reading == generation, current != snapshot else { return }
+        snapshot = current
+        questionsChanged?(current)
+        if !current.isEmpty { watchQuestions() }
+    }
+
+    /// No polling over HubLink. Only check locally while a bot opens a noodlet or a sheet is up.
+    private func watchQuestions() {
+        guard questionsChanged != nil, watching == nil else { return }
+        watching = Task { [weak self] in
+            repeat {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                await self?.refreshPermissionQuestions()
+            } while (self?.openings ?? 0) > 0 || self?.snapshot.isEmpty == false
+            self?.watching = nil
+        }
+    }
+
     /// `connection` and `surface` reach Noodle Applet on this Mac unless given; one given is there unless `isInstalled` says no.
     public init(
         connection: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil,
@@ -68,6 +104,7 @@ import ProductIdentity
     }
     /// Never launches Noodle Applet: a noodlet only runs while it is open.
     public func checkIdle() async {
+        await refreshPermissionQuestions()
         guard let idle = await answer(AppletRequest(.idle))?.idle, !idle.isEmpty else { return }
         onIdle?(idle)
     }
@@ -191,14 +228,34 @@ import ProductIdentity
         request.cancelPlay = id
         _ = await answer(request)
     }
+
+    /// Stop withdraws permission questions without launching Applet or closing any running pages.
+    public func cancelPermissions(for agent: UUID) {
+        var request = AppletRequest(.close)
+        request.cancelPermissionsFor = agent
+        Task { _ = await answer(request) }
+    }
+
     /// A request of the app itself, trusted by Applet as a local caller. Never on a bot's behalf.
     public func companion(_ request: AppletRequest) async throws -> AppletResponse {
-        try await call(request).checked()
+        if request.operation == .permissionQuestions {
+            guard let response = await answer(request), response.permissionQuestions != nil else {
+                await refreshPermissionQuestions()
+                throw AppletError("This permission question is no longer open.")
+            }
+            await refreshPermissionQuestions()
+            return response
+        }
+        return try await call(request).checked()
     }
     /// A bot's request from the applet tool, which names the bot as its owner. Errors come back
     /// in the response, with whatever session they concern.
     public func tool(_ request: AppletRequest) async throws -> AppletResponse {
         try request.checkedForBot()
+        guard request.operation == .open || request.operation == .restart else { return try await call(request) }
+        openings += 1
+        watchQuestions()
+        defer { openings -= 1 }
         return try await call(request)
     }
     /// A live view of a noodlet session for a person, never for a bot: video down the socket,
@@ -219,6 +276,6 @@ import ProductIdentity
         if let connection { return try await connection(request) }
         return try await provider.call(request)
     }
-    deinit { monitor?.cancel() }
+    deinit { monitor?.cancel(); watching?.cancel() }
 }
 #endif

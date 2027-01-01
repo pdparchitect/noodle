@@ -80,6 +80,7 @@ final class UbuntuMachineTests: XCTestCase {
         XCTAssertTrue(data.contains("- name: agent"), data)
         XCTAssertTrue(data.contains(#"password: "Nd-secret""#), data)
         XCTAssertTrue(data.contains("ubuntu-desktop-minimal"), data)
+        XCTAssertTrue(data.contains("wl-clipboard, xclip"))
         XCTAssertTrue(data.contains("/setup.sh"), data)
         XCTAssertTrue(data.contains("mode: reboot"), data)
     }

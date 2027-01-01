@@ -31,7 +31,19 @@ public struct Wordmark: Shape {
     ]
 
     /// The whole word in design units. The strokes use only absolute M, L and C commands.
-    public static let skeleton: Path = {
+    public static let skeleton = draw(strokes)
+
+    /// The app symbol is the first stroke of the wordmark.
+    private static let initial = draw(strokes.prefix(1)).strokedPath(StrokeStyle(lineWidth: pen, lineCap: .round, lineJoin: .round))
+
+    public static func symbol(size: CGFloat) -> Path {
+        let box = initial.boundingRect
+        let scale = size / max(box.width, box.height)
+        return initial.applying(CGAffineTransform(translationX: size / 2, y: size / 2)
+            .scaledBy(x: scale, y: scale).translatedBy(x: -box.midX, y: -box.midY))
+    }
+
+    private static func draw(_ strokes: some Sequence<String>) -> Path {
         var path = Path()
         for stroke in strokes {
             var command: Character = "M"
@@ -58,7 +70,7 @@ public struct Wordmark: Shape {
             flush()
         }
         return path
-    }()
+    }
 
     /// How wide the word is drawn, centred in the shape's rect.
     public var wordWidth: CGFloat

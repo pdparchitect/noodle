@@ -160,8 +160,42 @@ public struct NoodletCache: Sendable {
 
     public init(root: URL) { self.root = root }
 
-    /// Up to how large, unpacked, a new revision is waited for rather than the one this device has
-    /// played at once while it downloads.
+    /// The link is a hint for reading local metadata, never permission to launch.
+    public struct Copy: Sendable {
+        let id: UUID
+        let folder: URL
+        let manifest: NoodletManifest
+
+        public func matches(_ id: UUID, revision: String, manifest: NoodletManifest) -> Bool {
+            self.id == id && folder.lastPathComponent == revision && self.manifest == manifest
+        }
+    }
+
+    public func revisions(_ id: UUID) -> [URL] {
+        guard let folder = try? NoodletPath.child(id.uuidString.lowercased(), in: root) else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name in
+            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  let url = try? NoodletPath.child(name, in: folder),
+                  let file = try? NoodletPath.child("noodlet.json", in: url),
+                  FileManager.default.fileExists(atPath: file.path) else { return nil }
+            return url
+        }
+    }
+
+    /// Read only small manifests on the cooperative executor while the Hub checks access.
+    public func readAhead(_ id: UUID?) async -> [Copy] {
+        guard let id else { return [] }
+        return revisions(id).prefix(4).compactMap { folder in
+            guard !Task.isCancelled, let file = try? NoodletPath.open("noodlet.json", in: folder) else { return nil }
+            defer { try? file.close() }
+            guard let data = try? file.read(upToCount: 65_537), data.count <= 65_536,
+                  let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: data) else { return nil }
+            return Copy(id: id, folder: folder, manifest: manifest)
+        }
+    }
+
+    /// Whether to wait for the remaining download instead of playing the previous revision at once.
     public static func worthWaiting(for byteCount: Int) -> Bool { byteCount < 25_000_000 }
 
     /// The noodlet's folder at `revision`, fetching its archive piece by piece from `offset` when
@@ -174,6 +208,8 @@ public struct NoodletCache: Sendable {
     public func package(_ id: UUID, revision: String, keepingOthers: Bool = false,
                         pauses: [Duration] = [.seconds(1), .seconds(3), .seconds(10)],
                         packingPause: Duration = .seconds(1),
+                        partial: URL? = nil,
+                        planned: @Sendable (Int) async -> Void = { _ in },
                         progress: @Sendable (NoodletArrival) -> Void = { _ in },
                         fetch: @Sendable (_ offset: Int) async throws -> (data: Data, total: Int)) async throws -> URL {
         guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
@@ -184,13 +220,27 @@ public struct NoodletCache: Sendable {
         let package = folder.appendingPathComponent(revision)
         if !fm.fileExists(atPath: package.appendingPathComponent("noodlet.json").path) {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let download = folder.appendingPathComponent(".\(UUID().uuidString)")
-            defer { try? fm.removeItem(at: download) }
-            fm.createFile(atPath: download.path, contents: nil)
+            // The partial belongs to this revision alone. Only resume a regular file
+            // shorter than the recorded total, then confirm that total with the Hub.
+            let download = partial ?? folder.appendingPathComponent(".\(UUID().uuidString)")
+            defer { if partial == nil { try? fm.removeItem(at: download) } }
+            let stamp = download.appendingPathExtension("size")
+            var start = 0, expected: Int?
+            if partial != nil, let input = try? NoodletPath.open(stamp.lastPathComponent, in: download.deletingLastPathComponent()) {
+                defer { try? input.close() }
+                if let bytes = try input.read(upToCount: 24), let total = Int(String(decoding: bytes, as: UTF8.self)),
+                   let info = try? download.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                   info.isRegularFile == true, let count = info.fileSize, count > 0, count < total {
+                    start = count
+                    expected = total
+                }
+            }
+            if start == 0 { try Data().write(to: download, options: .atomic) }
             let output = try FileHandle(forWritingTo: download)
-            var received = 0
+            var received = start
             var size: Int?
             do {
+                try output.seek(toOffset: UInt64(start))
                 progress(.preparing)
                 var tries = pauses[...]
                 while size.map({ received < $0 }) ?? true {
@@ -207,13 +257,18 @@ public struct NoodletCache: Sendable {
                         try await Task.sleep(for: packingPause)
                         continue
                     }
-                    guard !piece.data.isEmpty, size.map({ $0 == piece.total }) ?? true else {
+                    guard !piece.data.isEmpty, piece.total > received, piece.data.count <= piece.total - received,
+                          (size ?? expected ?? piece.total) == piece.total else {
                         throw AppletError("The noodlet arrived incomplete.")
+                    }
+                    if size == nil {
+                        if partial != nil { try Data(String(piece.total).utf8).write(to: stamp, options: .atomic) }
+                        await planned(piece.total - start)
                     }
                     size = piece.total
                     try output.write(contentsOf: piece.data)
                     received += piece.data.count
-                    progress(.downloading(received: received, total: piece.total))
+                    progress(.downloading(received: received - start, total: piece.total - start))
                 }
                 try output.close()
             } catch {
@@ -225,9 +280,15 @@ public struct NoodletCache: Sendable {
         }
         if keepingOthers { return package }
         for old in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where old != revision && !old.hasPrefix(".") {
-            try? fm.removeItem(at: folder.appendingPathComponent(old))
+            Self.removeRevision(folder.appendingPathComponent(old))
         }
         return package
+    }
+
+    public static func removeRevision(_ url: URL) {
+        guard !url.lastPathComponent.hasPrefix(".") else { return }
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: NoodletUpdate.indexURL(for: url))
     }
 
     /// A whole revision of the noodlet this device has other than `revision`, to play while that

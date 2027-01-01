@@ -7,6 +7,7 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+import PushWire
 #if canImport(ImageIO)
 import ImageIO
 #endif
@@ -185,6 +186,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Approves or declines a call one of this user's bots is holding for them, listed in `LinkBot.approvals`.
     /// An approved one runs on the Hub before this answers `done`; the bot is woken with the outcome.
     case decideApproval(LinkApprovalDecision)
+    /// The owner's one-time choice on a Mac Applet sheet, separate from tool approvals.
+    case decideNoodletPermission(botID: UUID, questionID: UUID, allow: Bool)
     /// Approves a bot's calls to one tool for a while: those waiting, before this answers `done`, and new ones as the bot
     /// makes them. Only for a bot listed with `approvalGrants`.
     case allowApprovals(LinkApprovalAllowance)
@@ -213,6 +216,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Lets the Hub ring this device through Noodle Push while it is away or Noodle is closed, or with no
     /// grant stops it. Answered with `done`. Only a Hub whose status says `ringsThroughPush` knows it.
     case callPush(LinkCallPush)
+    /// The phone grants a separate key read-only access to its bot summaries. Nil revokes it.
+    case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
+    case widgetBots
     /// This user's tool connections on the Hub.
     case connections
     /// Adds a connection, or changes one of this user's. It reaches no bot until assigned.
@@ -326,6 +332,10 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// A piece of the noodlet a `noodlet` answer readied, starting at `offset`. Answered with `chunk`,
     /// empty and with no total while the Hub is still packing it.
     case noodletArchive(grant: UUID, offset: Int)
+    /// A page of the exact index bytes named on opening. Answered with chunk.
+    case noodletIndex(LinkNoodletIndexRequest)
+    /// Ordered ranges of this revision’s files or parts. Answered with noodletSlices.
+    case noodletParts(LinkNoodletPartsRequest)
     /// A piece of one call a noodlet running on this device makes on its data and secrets, which
     /// stay on the Hub. Answered with `done` until the last piece, then with `noodletAnswer`.
     case noodletCall(LinkNoodletCall)
@@ -665,7 +675,17 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
     /// Its noodlet.json, which says how it wants to run before its files are fetched.
     public var manifest: Data
 
-    public init(grant: UUID, noodletID: UUID, revision: String, byteCount: Int, manifest: Data) {
+    /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
+    public var indexDigest: String?
+    /// True only while an index is being built. Reopen the same source for a fresh grant.
+    public var indexPending: Bool?
+    public var archiveBytes: Int?
+
+    public init(grant: UUID, noodletID: UUID, revision: String, byteCount: Int, manifest: Data,
+                indexDigest: String? = nil, archiveBytes: Int? = nil, indexPending: Bool? = nil) {
+        self.indexDigest = indexDigest
+        self.indexPending = indexPending
+        self.archiveBytes = archiveBytes
         self.grant = grant
         self.noodletID = noodletID
         self.revision = revision
@@ -919,6 +939,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case ownerAway(LinkOwnerAway?)
     case status(LinkStatus)
     case bots([LinkBot])
+    case widgetBots([LinkWidgetBot])
     case bot(LinkBot)
     case groups([LinkGroup])
     case group(LinkGroup)
@@ -948,6 +969,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case people([LinkPerson])
     case kickConfirmation(LinkKickConfirmation)
     case noodlet(LinkNoodlet)
+    case noodletSlices([LinkNoodletSlice])
     /// What a noodlet's call answered, as its app encodes it.
     case noodletAnswer(Data)
     case background(LinkBackground)
@@ -1547,6 +1569,10 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// When the grant the Hub keeps for this device runs out. Nil while it keeps none, as before the first or
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
+    public var supportsWidgets: Bool { widgetAccess == true }
+    public var supportsWidgetPush: Bool { supportsWidgets && ringsThroughPush }
+    public var widgetAccess: Bool?
+    public var widgetPushExpiresAt: Date?
     /// Whether the Hub says why a bot does not answer for now, as each `LinkBot.pause`, so a bot it lists without one runs.
     public var explainsPauses: Bool
     /// Whether the Hub keeps how each group notifies its user, as `LinkGroup.notifications`, and takes
@@ -1630,7 +1656,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
@@ -1652,6 +1678,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         keepsAnnotations = try c.decode(.keepsAnnotations, or: false)
         signsInToBrowsers = try c.decode(.signsInToBrowsers, or: false)
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
+        widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
+        widgetPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .widgetPushExpiresAt)
         callPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .callPushExpiresAt)
         explainsPauses = try c.decode(.explainsPauses, or: false)
         mutesGroups = try c.decode(.mutesGroups, or: false)
@@ -1888,6 +1916,8 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
     /// For its owner: the tools they approved for a while, the first to end first. Nil where that can't be done, as for a
     /// bot the Hub itself runs, for someone it is shared with, and from a Hub from before it.
     public var approvalGrants: [LinkApprovalGrant]?
+    /// Only on the owner's current bot list. Older Hubs and guest copies omit these.
+    public var permissionQuestions: [LinkNoodletPermission]?
     /// For its owner: what they share with it privately and what it asks for, oldest first, with what ended lately.
     public var shares: [LinkShare]
 
@@ -1921,7 +1951,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, draft, createdAt, phase, readUpTo, status, statusSetAt, statusStaleAt, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
-             suspendedUntil, tasks, approvals, approvalGrants, shares
+             suspendedUntil, tasks, approvals, approvalGrants, shares, permissionQuestions
     }
 
     public init(from decoder: Decoder) throws {
@@ -1946,6 +1976,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
         approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
+        permissionQuestions = try c.decodeIfPresent([LinkNoodletPermission].self, forKey: .permissionQuestions)
         shares = try c.decode(.shares, or: [])
     }
 
@@ -2005,11 +2036,25 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct LinkNoodletPermission: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let text: String
+    public let macOnly: Bool
+
+    public init(id: UUID, title: String, text: String, macOnly: Bool) {
+        self.id = id
+        self.title = title
+        self.text = text
+        self.macOnly = macOnly
+    }
+}
+
 extension LinkApproval {
     /// What a device tells its person as a list of held calls comes, against the IDs it knew pending: the new ones,
     /// oldest first, to announce once; the IDs decided or gone since, to take back; and the IDs pending now, to keep.
-    public static func changes(listed: [LinkApproval], known: Set<UUID>) -> (new: [LinkApproval], gone: Set<UUID>, pending: Set<UUID>) {
-        let pending = Set(listed.map(\.id))
+    public static func changes(listed: [LinkApproval], known: Set<UUID>, questions: [LinkNoodletPermission] = []) -> (new: [LinkApproval], gone: Set<UUID>, pending: Set<UUID>) {
+        let pending = Set(listed.map(\.id)).union(questions.filter { !$0.macOnly }.map(\.id))
         return (listed.filter { !known.contains($0.id) }.sorted { $0.createdAt < $1.createdAt }, known.subtracting(pending), pending)
     }
 

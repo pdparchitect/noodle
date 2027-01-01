@@ -144,6 +144,79 @@ import XCTest
         XCTAssertEqual(host.started, 1)
     }
 
+    func testLivePasteTracksLateHelloRestartAndReconnectWithoutReplaying() async throws {
+        let host = StandInAgentHost()
+        let computers = try LinuxComputers(data: data, windows: host, openH264: try ciscosOpenH264())
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        var fds = [Int32](repeating: -1, count: 2)
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0]), viewer = SurfaceSocket(fd: fds[1])
+        let opened = await computers.surface(ComputerRequest(.surfaceStream, computerID: made.id), peer: peer, socket: companion)
+        XCTAssertNil(opened.error)
+        var updates = [SurfacePaste]()
+        let reading = Task {
+            for await frame in viewer.frames {
+                if let update = SurfacePaste(frame) { updates.append(update) }
+            }
+        }
+        defer { reading.cancel(); viewer.close(); companion.close() }
+        try host.connectPasteAgent()
+        try await waitUntil { updates == [.available(true)] }
+        guard !updates.isEmpty else { return }
+        viewer.send(SurfaceControl.input(.paste("first")).encoded)
+        try await waitUntil { updates.last == .accepted }
+        host.disconnectAgent()
+        try await waitUntil { updates.last == .available(false) }
+        viewer.send(SurfaceControl.input(.paste("discard")).encoded)
+        try await waitUntil { if case .failed = updates.last { return true }; return false }
+        try host.connectPasteAgent()
+        try await waitUntil { updates.last == .available(true) }
+        viewer.send(SurfaceControl.input(.paste("second")).encoded)
+        try await waitUntil { updates.last == .accepted }
+        XCTAssertEqual(updates.count, 6)
+        XCTAssertEqual(host.pasted, [Data("first".utf8), Data("second".utf8)])
+    }
+
+    func testLivePasteUsesOnlyTheInstalledAgentAndNeverTypesClipboardText() async throws {
+        for template in ["windows", "macos", "ubuntu-24.04"] {
+            let host = StandInAgentHost()
+            host.supportsPaste = template == "windows"
+            let computers = try LinuxComputers(data: data.appendingPathComponent(template), windows: host, macOS: host,
+                                               linux: host, openH264: try ciscosOpenH264())
+            var request = ComputerRequest(.create)
+            request.computer = ComputerDraft(template: template, name: "Box", description: "", symbol: "pc", colour: 1)
+            let result = try await computers.handle(request, peer: peer)
+            let id = try XCTUnwrap(result.computers?.first?.id)
+            try await waitUntil { host.isInstalling }
+            host.finish()
+            try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+            var fds = [Int32](repeating: -1, count: 2)
+            XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+            let companion = SurfaceSocket(fd: fds[0]), viewer = SurfaceSocket(fd: fds[1])
+            defer { viewer.close(); companion.close() }
+            let opened = await computers.surface(ComputerRequest(.surfaceStream, computerID: id), peer: peer, socket: companion)
+            XCTAssertNil(opened.error)
+            var frames = viewer.frames.makeAsyncIterator()
+            let first = await frames.next()
+            XCTAssertEqual(first.flatMap(SurfacePaste.init), .available(true))
+            let clipboard = String(repeating: "é🙂\n", count: 2048)
+            viewer.send(SurfaceControl.input(.paste(clipboard)).encoded)
+            while let frame = await frames.next() {
+                if let paste = SurfacePaste(frame) { XCTAssertEqual(paste, .accepted); break }
+            }
+            XCTAssertEqual(host.pasted, [Data(clipboard.utf8)])
+            XCTAssertFalse(host.commands.contains { $0.contains(clipboard) })
+            if template == "macos" {
+                XCTAssertTrue(host.commands.contains { $0.contains("LC_ALL=en_US.UTF-8") && $0.contains("/usr/bin/pbcopy") })
+            }
+            XCTAssertEqual(host.screen.shortcuts, template == "windows" ? [] : [template == "macos"])
+            XCTAssertTrue(host.screen.applied.isEmpty)
+        }
+    }
+
     /// A person sees Windows' screen live, from the machine's own display, and can work alongside a bot.
     func testWindowsIsShownLiveFromItsScreen() async throws {
         let host = StandInAgentHost()
@@ -167,8 +240,10 @@ import XCTest
         XCTAssertEqual(packet.width, 160)
         XCTAssertEqual(packet.height, 120)
 
+        viewer.send(SurfaceControl.input(.paste("unavailable")).encoded)
         viewer.send(SurfaceControl.input(.text("hi")).encoded)
         try await waitUntil { host.screen.applied == [.text("hi")] }
+        XCTAssertTrue(host.pasted.isEmpty)
 
         var open = ComputerRequest(.terminalOpen, computerID: made.id)
         open.agentID = UUID()

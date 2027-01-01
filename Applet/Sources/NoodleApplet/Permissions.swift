@@ -68,8 +68,21 @@ import NoodletRuntime
       alert.messageText = NoodletGrants.question(package.manifest)
       alert.addButton(withTitle: "Allow")
       alert.addButton(withTitle: "Don’t Allow")
+      AppletDispatcher.onPermissionFocus { [weak window = alert.window] in
+        guard let window, let parent = window.sheetParent else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        parent.orderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+      }
+      AppletDispatcher.showPermission(alert.messageText) { [weak window = alert.window] allow in
+        guard let window, let parent = window.sheetParent, parent.attachedSheet === window else { return false }
+        parent.endSheet(window, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        return true
+      }
+      defer { AppletDispatcher.hidePermission() }
       NSApp.activate(ignoringOtherApps: true)
-      guard await PlayAlert.ask(alert, permission: true) else {
+      guard await PlayAlert.ask(alert, permission: true, cancellable: AppletDispatcher.askingForBot),
+            !Task.isCancelled else {
         return NoodletGrants.refusal(package.manifest)
       }
       defaults.set(wanted.sorted(), forKey: key)
@@ -80,11 +93,14 @@ import NoodletRuntime
   /// Only reached after the person has agreed to this particular noodlet.
   static func systemRefusal(for wanted: Set<String>, checker: AppPermissionChecker) async -> String? {
     for permission in checker.permissions where wanted.contains(permission.rawValue) {
+      guard !Task.isCancelled else { return "Opening cancelled." }
       // Bluetooth asks on the first device request. Local Network asks on first use.
       if permission == .localNetwork { continue }
       var status = await checker.currentStatus(of: permission)
-      if status == .notRequested {
+      if status == .notRequested, !Task.isCancelled {
         if permission == .bluetooth { continue }
+        AppletDispatcher.showPermission("Noodle Applet needs access to " + permission.name + ".", answer: nil)
+        defer { AppletDispatcher.hidePermission() }
         await checker.request(permission)
         status = await checker.currentStatus(of: permission)
       }

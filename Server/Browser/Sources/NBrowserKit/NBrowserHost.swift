@@ -55,7 +55,7 @@ import SurfaceEncoding
 
     private func liveView(of browserID: UUID) -> any BrowserLiveViewing {
         let view = BrowserLiveView(browserID: browserID, dispatcher: dispatcher)
-        return SurfaceStreamer(capture: view.picture, apply: view.apply)
+        return SurfaceStreamer(capture: view.picture, canPaste: { true }, apply: view.deliver)
     }
 }
 

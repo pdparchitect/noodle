@@ -574,8 +574,13 @@ struct HubsView: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            let connection = HubConnection(pairing)
-                            Text(connection.title).font(.subheadline).foregroundStyle(connection.color)
+                            if let hub = chats.first(where: { $0.pairing === pairing }), hub.outage.isOffline {
+                                OfflineHubStatus(since: hub.outage.offlineSince, reason: hub.connectionProblem,
+                                                 retrying: hub.isConnecting, retry: hub.tryAgain)
+                            } else {
+                                let connection = HubConnection(pairing)
+                                Text(connection.title).font(.subheadline).foregroundStyle(connection.color)
+                            }
                             Button { details = pairing.directory } label: { Image(systemName: "info.circle") }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Details")
@@ -613,6 +618,33 @@ struct HubsView: View {
             .wordmarkRefreshable { await hubs.refreshAll() }
             .pairing(isPresented: $adding, problem: $problem)
         }
+    }
+}
+
+private struct OfflineHubStatus: View {
+    let since: Date?
+    let reason: String?
+    let retrying: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Group {
+                if let since {
+                    Text("Offline since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened))")
+                } else {
+                    Text("Offline")
+                }
+            }
+            .font(.subheadline).foregroundStyle(.orange)
+            if let reason {
+                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Button("Try Again", action: retry)
+                .buttonStyle(.borderless)
+                .disabled(retrying)
+        }
+        .multilineTextAlignment(.trailing)
     }
 }
 
@@ -1131,6 +1163,7 @@ struct SettingsView: View {
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
+    @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
     @State private var downloaded: Int64?
@@ -1157,6 +1190,7 @@ struct SettingsView: View {
                         ForEach(TaskListFilter.allCases) { Text($0.name).tag($0) }
                     }
                     Toggle("Show Library", isOn: $showsLibrary)
+                    Toggle("Show in Spotlight", isOn: $showsInSpotlight)
                 } header: {
                     Text("Conversation List")
                 } footer: {
@@ -1231,7 +1265,7 @@ struct SettingsView: View {
                     Text("Web links open in a preview first, with a button to continue in Safari. When off, they open in Safari.")
                 }
                 Section {
-                    Toggle("Haptics for On-Screen Controls", isOn: $haptics)
+                    Toggle("Haptics for Noodlets and On-Screen Controls", isOn: $haptics)
                 }
                 Section {
                     NavigationLink { DownloadedNoodletsView() } label: {

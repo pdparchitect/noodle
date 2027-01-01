@@ -6,6 +6,30 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.122.0] - 2027-01-01
+
+### Added
+
+- When a bot opens a noodlet, its owner can answer the permission question in the bot’s chat on an iPhone or iPad paired directly with this Mac.
+- A phone updates a noodlet it already has by downloading only what changed, not the whole noodlet again.
+- Home Screen widgets on a paired iPhone show which bots are working and which are waiting for you.
+- See which bots use a computer or browser in Hub settings and when choosing one for a bot. The first three pictures appear together, with a count for the rest.
+- On Windows, computers and browsers show pictures of the bots that use them. Narrator reads their names.
+- Paste plain text into a live computer, browser or noodlet with ⌘V or Edit → Paste, also on a Noodle Server. Your clipboard is read only when you paste, and Noodle tells you if a paste fails. Each paste takes up to 160 KiB.
+- On Windows, press Ctrl+V or choose Paste to send text to a supported live desktop. Your clipboard stays private until you paste.
+
+### Changed
+
+- In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+- New games use the buttons of a standard controller by default: A, B, X and Y, then the shoulder buttons and triggers.
+- Noodle tries the Hub address that worked best lately first, and looks for another way when the current one stops answering.
+
+### Fixed
+
+- Bots can keep working while a noodlet waits for permission. They hear the answer later, and Stop withdraws the question.
+- Moving back up to the first row or the tabs in Play brings the whole top row into view.
+- After sleep or a change of network, Noodle reconnects to each Hub by itself, so one that’s off no longer holds up the others. What you were just sending still goes out, once.
+
 ## [0.121.0] - 2027-01-01
 
 ### Added

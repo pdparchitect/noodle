@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppIntents
+import CoreSpotlight
 import HubLink
 import UIKit
 import UniformTypeIdentifiers
@@ -10,7 +11,7 @@ import UniformTypeIdentifiers
 // link a widget uses, so the app does the calling; Send to Agent sends straight to the Hub, as the share sheet does.
 
 /// A bot or group, as the share sheet offers it.
-struct ConversationEntity: AppEntity {
+struct ConversationEntity: IndexedEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(
         name: "Noodle Conversation",
         numericFormat: "\(placeholder: .int) Noodle conversations"
@@ -23,6 +24,7 @@ struct ConversationEntity: AppEntity {
     let isGroup: Bool
     /// Its Hub's name, when bots of several Hubs are offered.
     let hubName: String?
+    var picture: Data?
 
     var displayRepresentation: DisplayRepresentation {
         let kind = isGroup ? "Group" : "Agent"
@@ -229,6 +231,12 @@ struct NoodleShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Open Chat",
             systemImageName: "bubble.left.and.bubble.right.fill"
+        )
+        AppShortcut(
+            intent: OpenNoodletIntent(),
+            phrases: ["Open noodlet \(\.$target) in \(.applicationName)"],
+            shortTitle: "Open Noodlet",
+            systemImageName: "square.grid.2x2"
         )
         AppShortcut(
             intent: CallAgentIntent(),

@@ -71,6 +71,17 @@ enum PreviewPicture {
 extension SurfaceStreamer {
     /// A Desktop's, from its surface.
     convenience init(surface: DesktopSurfaceConnection) {
-        self.init(capture: { try await surface.frame() }, apply: { try await surface.send($0) })
+        // A dial may fail while the desktop starts. Only a good frame confirms the helper is ready.
+        var ready = false
+        self.init(capture: {
+            do {
+                let frame = try await surface.frame()
+                ready = true
+                return frame
+            } catch { ready = false; throw error }
+        }, canPaste: { ready }, apply: {
+            do { try await surface.send($0) }
+            catch { ready = false; throw error }
+        })
     }
 }

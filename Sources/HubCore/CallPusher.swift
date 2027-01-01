@@ -95,6 +95,19 @@ public struct NoodlePushTransport: CallPushTransport {
         return result
     }
 
+    /// Use the same signed envelope and replay protection as calls, but no caller data.
+    /// Push checks the token and grant are both for widgets and sends a fixed APNs body.
+    func refreshWidgets(_ grant: CallGrant) async -> PushRingResult? {
+        guard grant.widgets == true else { return nil }
+        do {
+            let request = try PushRingRequest.signed(grant: grant, callID: UUID(), secondsLeft: 60,
+                                                      timestamp: Int64(now().timeIntervalSince1970), blob: Data(), by: key)
+            let answer = try await transport.post(try JSONEncoder().encode(request), to: service.appendingPathComponent("v1/ring"),
+                                                  timeout: Self.timeout)
+            return (try? JSONDecoder().decode(PushRingResult.self, from: answer.body)) ?? Self.result(forStatus: answer.status)
+        } catch { return nil }
+    }
+
     /// Whether the device's grant can never ring again, so the Hub forgets it. The device then sees in its
     /// status that the Hub has none and registers with Push again on its next connect.
     static func dropsGrant(_ result: PushRingResult?) -> Bool {

@@ -8,6 +8,7 @@ import ComputerService
 import Foundation
 import Glibc
 import SurfaceWire
+import SurfaceEncoding
 import Synchronization
 import XCTest
 @testable import NComputerKit
@@ -147,6 +148,50 @@ import XCTest
         XCTAssertEqual(leftovers, [])
     }
 
+    func testDesktopPasteWaitsForAFrameAndTracksTheHelperReturning() async throws {
+        _ = try ciscosOpenH264()
+        let connections = Mutex<[FileHandle]>([])
+        let surface = DesktopSurfaceConnection {
+            try connections.withLock { handles in
+                guard !handles.isEmpty else { throw ComputerError("Desktop starting") }
+                return handles.removeFirst()
+            }
+        }
+        func connect() throws -> FileHandle {
+            var fds = [Int32](repeating: -1, count: 2)
+            XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+            let helper = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+            try helper.write(contentsOf: [UInt32(160), 120, 0].withUnsafeBytes { Data($0) })
+            connections.withLock { $0.append(FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)) }
+            return helper
+        }
+        let streamer = SurfaceStreamer(surface: surface)
+        var fds = [Int32](repeating: -1, count: 2)
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let viewer = SurfaceSocket(fd: fds[0])
+        streamer.attach(SurfaceSocket(fd: fds[1]))
+        var updates = [SurfacePaste]()
+        let reading = Task {
+            for await frame in viewer.frames {
+                if let status = SurfacePaste(frame) { updates.append(status) }
+            }
+        }
+        defer { reading.cancel(); viewer.close(); streamer.stop() }
+        viewer.send(SurfaceControl.input(.paste("discard")).encoded)
+        try await waitUntil { !updates.isEmpty }
+        guard case .failed = updates.first else { return XCTFail("Pasted before the helper connected") }
+        let first = try connect()
+        try await waitUntil { updates.last == .available(true) }
+        // End this helper session with an invalid frame. A new dial cannot succeed until the next connect.
+        try first.write(contentsOf: Data(repeating: 0, count: 12))
+        try await waitUntil { updates.last == .available(false) }
+        let second = try connect()
+        try await waitUntil { updates.last == .available(true) }
+        XCTAssertEqual(Array(updates.dropFirst()), [.available(true), .available(false), .available(true)])
+        streamer.stop()
+        try second.write(contentsOf: Data(repeating: 0, count: 12))
+    }
+
     /// A person watching a Desktop sees it live, as H.264 from its surface, while a bot uses its shell.
     func testADesktopIsShownLiveAndItsCardIsAPicture() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
@@ -172,6 +217,8 @@ import XCTest
         companion.start(with: try JSONEncoder().encode(opened))
         var frames = viewer.frames.makeAsyncIterator()
         _ = await frames.next()  // The answer.
+        let capability = await frames.next()
+        XCTAssertEqual(capability.flatMap(SurfacePaste.init), .available(true))
         let next = await frames.next()
         let video = try XCTUnwrap(next)
         let packet = try XCTUnwrap(SurfacePacket.decode(video)?.first)
@@ -183,6 +230,9 @@ import XCTest
         // What the person types reaches the desktop.
         viewer.send(SurfaceControl.input(.text("hi")).encoded)
         try await waitUntil { StandInDesktop.typed.withLock { $0 } == ["hi"] }
+        let long = String(repeating: "é🙂\n", count: 1024)
+        viewer.send(SurfaceControl.input(.paste(long)).encoded)
+        try await waitUntil { StandInDesktop.pasted.withLock { $0 } == [long] }
 
         var open = start
         open.operation = .terminalOpen
@@ -563,6 +613,7 @@ private final class StandInDesktop: @unchecked Sendable {
     let connection: DesktopSurfaceConnection
     /// Text typed into any stand-in desktop.
     static let typed = Mutex<[String]>([])
+    static let pasted = Mutex<[String]>([])
 
     init() {
         var fds: [Int32] = [0, 0]
@@ -589,6 +640,7 @@ private final class StandInDesktop: @unchecked Sendable {
                 case 4: _ = take(4)
                 default:
                     guard let length = take(4), let text = take(Int(length.withUnsafeBytes { $0.load(as: UInt32.self) })) else { return }
+                    if request == 6 { StandInDesktop.pasted.withLock { $0.append(String(decoding: text, as: UTF8.self)) } }
                     if request == 5 { StandInDesktop.typed.withLock { $0.append(String(decoding: text, as: UTF8.self)) } }
                 }
             }

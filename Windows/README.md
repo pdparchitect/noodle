@@ -50,6 +50,9 @@ To pair another device with this PC, open **Settings › Hub**, turn on **Let my
 and choose **Add Device**. Hosting is off by default. Keep Noodle open and the PC awake while using it
 from another device. Use **Remove** beside a device to revoke its access.
 
+To paste text into a computer on a Hub, focus the destination in its live desktop and press **Ctrl+V**
+or choose **Paste**. The clipboard is sent only when you paste. The desktop must support pasting text.
+
 **Tasks** lists open and waiting work from this PC and joined Hubs. Select a task to reply or open
 its conversation.
 

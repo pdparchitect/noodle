@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import SwiftUI
+import HubLink
 import UIKit
 import WidgetKit
 
@@ -10,6 +11,7 @@ struct NoodleMobileWidgets: WidgetBundle {
     var body: some Widget {
         BotWidget()
         BotsWidget()
+        NoodletsWidget()
         AgentControl()
     }
 }
@@ -30,9 +32,10 @@ struct BotEntry: TimelineEntry {
     let hasBots: Bool
     /// The widget's Show Call Button.
     var showsCallButton = true
+    var row: LinkWidgetBot?
 }
 
-/// The app writes the bots and reloads the widgets when they change, so there is nothing to schedule.
+/// Refresh just the selected Hub and schedule the moment its working ring expires.
 struct BotProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> BotEntry { BotEntry(date: Date(), bot: Samples.bots[0], hasBots: true) }
 
@@ -41,7 +44,21 @@ struct BotProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: BotWidgetIntent, in context: Context) async -> Timeline<BotEntry> {
-        Timeline(entries: [entry(for: configuration, preview: false)], policy: .never)
+        let shelf = Shelf.load()
+        guard let id = configuration.bot?.id, let bot = shelf.bot(id) else {
+            return Timeline(entries: [entry(for: configuration, preview: false)], policy: .never)
+        }
+        let snapshots = await BotWidgetShelf.configured()?.snapshots(for: shelf, space: bot.hub, refresh: true) ?? [:]
+        let now = Date()
+        var dates = [now]
+        if let heard = snapshots[bot.hub]?.heardAt, heard.addingTimeInterval(LinkWidgetBot.workingLifetime) > now {
+            dates.append(heard.addingTimeInterval(LinkWidgetBot.workingLifetime))
+        }
+        let entries = dates.map { date in
+            let activity = shelf.activity(in: bot.hub, snapshots: snapshots, now: date, latest: false)?.first { $0.bot.id == id }
+            return BotEntry(date: date, bot: activity?.bot, hasBots: true, showsCallButton: configuration.showCallButton, row: activity?.row)
+        }
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(LinkWidgetBot.workingLifetime)))
     }
 
     private func entry(for configuration: BotWidgetIntent, preview: Bool) -> BotEntry {
@@ -60,6 +77,7 @@ struct BotWidget: Widget {
         .configurationDisplayName("Bot")
         .description("Open your chat with a bot you choose, or call it.")
         .supportedFamilies([.systemSmall, .accessoryCircular])
+        .pushHandler(BotsPushHandler.self)
     }
 }
 
@@ -69,18 +87,19 @@ struct BotWidgetView: View {
 
     var body: some View {
         if let bot = entry.bot {
+            let activity = WidgetActivity(bot: bot, row: entry.row)
             Group {
                 if family == .accessoryCircular {
                     ZStack {
                         AccessoryWidgetBackground()
-                        BotPicture(bot: bot)
+                        StatusPicture(activity: activity, showStatus: true).aspectRatio(1, contentMode: .fit).padding(4)
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(bot.name)
+                    .accessibilityLabel(activity.summary)
                 } else {
                     // The picture takes what room is left; a call button sits in the corner beside the name.
                     VStack(spacing: 6) {
-                        BotPicture(bot: bot).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+                        StatusPicture(activity: activity, showStatus: true).aspectRatio(1, contentMode: .fit).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
                         if bot.showsCallButton(setting: entry.showsCallButton) {
                             HStack(spacing: 6) {
                                 BotName(name: bot.name).frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +112,7 @@ struct BotWidgetView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .widgetURL(WidgetLink(bot).url)
+            .widgetURL(activity.link.url)
         } else if family == .accessoryCircular {
             ZStack {
                 AccessoryWidgetBackground()
@@ -110,30 +129,65 @@ struct BotWidgetView: View {
 struct BotsEntry: TimelineEntry {
     let date: Date
     let spaceName: String
-    /// Nil for a space no longer there.
-    let bots: [WidgetBot]?
+    let bots: [WidgetActivity]?
     let hasBots: Bool
+    var showStatus: Bool
+    var staleSince: Date?
 }
 
 struct BotsProvider: AppIntentTimelineProvider {
-    private static var sample: BotsEntry { BotsEntry(date: Date(), spaceName: SpaceEntity.all.name, bots: Samples.bots, hasBots: true) }
+    private static var sample: BotsEntry {
+        var bots = Samples.bots.map { WidgetActivity(bot: $0) }
+        let now = Date()
+        for index in bots.indices {
+            let bot = bots[index].bot
+            let task = LinkTask(id: UUID(), title: "Check the draft", state: .waiting, waitingOn: .you,
+                                conversationID: bot.conversationID, updatedAt: now)
+            let agent = LinkBot(id: UUID(), conversationID: bot.conversationID, draft: LinkBotDraft(name: bot.name, provider: "sample"),
+                                createdAt: now, phase: index == 1 ? .working : nil, status: index == 1 ? "Preparing a summary" : nil,
+                                tasks: index == 0 ? [task] : [])
+            bots[index].row = LinkWidgetBot(bot: agent, latest: now, unread: index == 2)
+        }
+        return BotsEntry(date: now, spaceName: SpaceEntity.all.name, bots: bots, hasBots: true, showStatus: true)
+    }
 
     func placeholder(in context: Context) -> BotsEntry { Self.sample }
 
     func snapshot(for configuration: BotsWidgetIntent, in context: Context) async -> BotsEntry {
-        entry(for: configuration, preview: context.isPreview)
+        if context.isPreview { return Self.sample }
+        return await entries(for: configuration, refresh: false)[0]
     }
 
     func timeline(for configuration: BotsWidgetIntent, in context: Context) async -> Timeline<BotsEntry> {
-        Timeline(entries: [entry(for: configuration, preview: false)], policy: .never)
+        let entries = await entries(for: configuration, refresh: true)
+        // The precomputed entries expire working rings even if WidgetKit defers the next network refresh.
+        return Timeline(entries: entries, policy: .after(Date().addingTimeInterval(LinkWidgetBot.workingLifetime)))
     }
 
-    private func entry(for configuration: BotsWidgetIntent, preview: Bool) -> BotsEntry {
+    private func entries(for configuration: BotsWidgetIntent, refresh: Bool) async -> [BotsEntry] {
         let shelf = Shelf.load()
-        if shelf.bots.isEmpty, preview { return Self.sample }
         let space = configuration.space ?? .all
         let name = shelf.spaces.first { $0.id == space.id }?.name ?? space.name
-        return BotsEntry(date: Date(), spaceName: name, bots: shelf.bots(in: space.id), hasBots: !shelf.bots.isEmpty)
+        let snapshots = await BotWidgetShelf.configured()?.snapshots(for: shelf, space: space.id, refresh: refresh) ?? [:]
+        let now = Date()
+        let dates = Set(snapshots.values.map { $0.heardAt.addingTimeInterval(LinkWidgetBot.workingLifetime) }.filter { $0 > now })
+        return ([now] + dates.sorted()).map { date in
+            let bots = shelf.activity(in: space.id, snapshots: snapshots, now: date, latest: configuration.order == .latest).map {
+                configuration.order.items($0, id: \.bot.id, pins: shelf.pins?[space.id] ?? [], picks: configuration.picks?.map(\.id) ?? [])
+            }
+            let last = bots?.compactMap(\.heardAt).min()
+            let stale = last.flatMap { date.timeIntervalSince($0) >= LinkWidgetBot.workingLifetime ? $0 : nil }
+            return BotsEntry(date: date, spaceName: name, bots: bots, hasBots: !shelf.bots.isEmpty,
+                             showStatus: configuration.showStatus, staleSince: stale)
+        }
+    }
+}
+
+/// Only the app registers the current token, using the phone's pairing. A change here can refresh
+/// the widget independently, including before the app next comes to the foreground.
+struct BotsPushHandler: WidgetPushHandler {
+    func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {
+        for kind in Set(widgets.map(\.kind)) { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
 }
 
@@ -143,8 +197,9 @@ struct BotsWidget: Widget {
             BotsWidgetView(entry: entry).containerBackground(.background, for: .widget)
         }
         .configurationDisplayName("Bots")
-        .description("Open your chat with any bot of a space.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .description("See who’s working, who’s waiting for you and what’s unread.")
+        .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular])
+        .pushHandler(BotsPushHandler.self)
     }
 }
 
@@ -154,21 +209,147 @@ struct BotsWidgetView: View {
 
     var body: some View {
         if let bots = entry.bots, !bots.isEmpty {
-            // Rows of four, each bot its own link: two rows in a medium widget, four under the space's name in a large one.
-            let rows = family == .systemLarge ? 4 : 2
-            VStack(alignment: .leading, spacing: 10) {
-                if family == .systemLarge {
-                    Text(entry.spaceName).font(.headline).lineLimit(1)
+            if family == .accessoryRectangular {
+                let waiting = bots.filter { $0.row?.waiting != nil }
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("\(waiting.count) waiting", systemImage: "exclamationmark.circle.fill")
+                        .font(.headline).widgetAccentable()
+                    if let date = entry.staleSince { updated(date) } else {
+                        Text(entry.spaceName).font(.caption).foregroundStyle(.secondary).privacySensitive()
+                    }
                 }
-                BotGrid(bots: Array(bots.prefix(rows * BotGrid.columns)), rows: rows)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .widgetURL(waiting.first?.link.url)
+            } else {
+                let large = family == .systemLarge
+                VStack(alignment: .leading, spacing: large ? 8 : 2) {
+                    if large || (entry.showStatus && entry.staleSince != nil) {
+                        HStack {
+                            Text(entry.spaceName).font(large ? .headline : .caption2)
+                            Spacer()
+                            if entry.showStatus, let date = entry.staleSince { updated(date) }
+                        }.lineLimit(1)
+                    }
+                    if large && entry.showStatus {
+                        GeometryReader { proxy in
+                            let count = max(1, min(6, Int(proxy.size.height / 46)))
+                            let height = proxy.size.height / CGFloat(count)
+                            VStack(spacing: 0) {
+                                ForEach(Array(bots.prefix(count)), id: \.bot.id) { activity in
+                                    BotLink(activity: activity, showStatus: true) {
+                                        StatusLine(activity: activity, now: entry.date, size: min(height - 10, 42))
+                                    }
+                                    .frame(height: height)
+                                }
+                            }
+                        }
+                    } else {
+                        BotGrid(bots: bots, rows: large ? 4 : 2, showStatus: entry.showStatus)
+                    }
+                }
             }
         } else if !entry.hasBots {
             Hint(text: "Open Noodle to see your bots here.")
         } else if entry.bots == nil {
             Hint(text: "Touch and hold to choose a space.")
         } else {
-            Hint(text: "No bots in \(entry.spaceName).")
+            Hint(text: "Touch and hold to choose bots in \(entry.spaceName).")
         }
+    }
+
+    private func updated(_ date: Date) -> some View {
+        Text("Updated \(Text.widgetAge(since: date)) ago").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
+private extension Text {
+    static func widgetAge(since date: Date) -> Text {
+        Text(.currentDate, format: .offset(to: date, allowedFields: [.year, .month, .day, .hour, .minute],
+                                           maxFieldCount: 1, sign: .never))
+    }
+}
+
+private struct StatusLine: View {
+    let activity: WidgetActivity
+    let now: Date
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: 12) {
+            StatusPicture(activity: activity, showStatus: true).frame(width: size, height: size)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack {
+                    Text(activity.bot.name).font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 4)
+                    if let date = activity.staleDate(now) ?? activity.row?.waiting?.since ?? activity.row?.statusSetAt {
+                        Text.widgetAge(since: date).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                if let date = activity.staleDate(now) {
+                    Text("Last updated \(date, style: .time)").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(activity.detail).font(.caption).foregroundStyle(activity.row?.waiting == nil ? Color.secondary : .purple)
+                        .privacySensitive()
+                }
+            }
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 3)
+    }
+}
+
+private extension WidgetActivity {
+    func staleDate(_ now: Date) -> Date? {
+        guard let heardAt, now.timeIntervalSince(heardAt) >= LinkWidgetBot.workingLifetime else { return nil }
+        return heardAt
+    }
+
+    var detail: String {
+        guard let row else { return bot.hubName }
+        if let request = row.waiting {
+            if let title = request.title, !title.isEmpty { return "Waiting for you · \(title)" }
+            return "Waiting for you"
+        }
+        return row.status ?? (row.working ? "Working" : row.unread ? "Unread" : bot.hubName)
+    }
+
+    var summary: String {
+        var words = [bot.name]
+        if row?.waiting != nil { words.append("Waiting for you") }
+        if row?.working == true { words.append("Working") }
+        if row?.unread == true { words.append("Unread") }
+        return words.joined(separator: ", ")
+    }
+}
+
+private struct StatusPicture: View {
+    let activity: WidgetActivity
+    let showStatus: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        BotPicture(bot: activity.bot)
+            .overlay {
+                let working = activity.row?.working == true
+                Circle().trim(from: 0, to: 0.28)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(working ? -120 : -200)).opacity(working ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: working)
+                    .padding(-2).widgetAccentable()
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showStatus && activity.row?.waiting != nil {
+                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.purple).background(.background, in: Circle()).widgetAccentable()
+                        .offset(x: 3, y: 2)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if showStatus && activity.row?.unread == true {
+                    Circle().fill(.blue).frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(.background, lineWidth: 1.5)).widgetAccentable()
+                }
+            }
     }
 }
 
@@ -179,8 +360,9 @@ struct BotGrid: View {
     /// A caption line under each picture.
     private static let nameHeight: CGFloat = 18
 
-    let bots: [WidgetBot]
+    let bots: [WidgetActivity]
     let rows: Int
+    let showStatus: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -193,10 +375,10 @@ struct BotGrid: View {
                         ForEach(0..<Self.columns, id: \.self) { column in
                             let index = row * Self.columns + column
                             if index < bots.count {
-                                BotLink(bot: bots[index]) {
+                                BotLink(activity: bots[index], showStatus: showStatus) {
                                     VStack(spacing: 2) {
-                                        BotPicture(bot: bots[index]).frame(width: picture, height: picture)
-                                        Text(bots[index].name).font(.caption).lineLimit(1)
+                                        StatusPicture(activity: bots[index], showStatus: showStatus).frame(width: picture, height: picture)
+                                        Text(bots[index].bot.name).font(.caption).lineLimit(1)
                                     }
                                 }
                             } else {
@@ -216,7 +398,8 @@ struct BotGrid: View {
 /// Accented images lose a wrapping Link's URL in WidgetKit's archived view, so the picture stays outside the
 /// link's label and a clear link covers the cell, as in the Mac's widgets. https://developer.apple.com/forums/thread/795408
 private struct BotLink<Content: View>: View {
-    let bot: WidgetBot
+    let activity: WidgetActivity
+    let showStatus: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -224,11 +407,11 @@ private struct BotLink<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)
             .overlay {
-                Link(destination: WidgetLink(bot).url) {
+                Link(destination: activity.link.url) {
                     Rectangle().fill(.clear).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(bot.name)
+                .accessibilityLabel(showStatus ? activity.summary : activity.bot.name)
             }
     }
 }

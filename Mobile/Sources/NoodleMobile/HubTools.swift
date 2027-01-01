@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AuthenticationServices
+import AVKit
 import HubLink
 import SwiftUI
 
@@ -142,9 +143,13 @@ extension HubChats {
         try await loadBrowsers()
     }
 
+    func users(of ids: [UUID], editing: UUID? = nil) -> CompanionUsers {
+        CompanionUsers(botIDs: ids, editing: editing) { agent($0)?.name }
+    }
+
     /// What deleting one of this user's connections, computers or browsers does, naming the bots that lose it.
     func deletionSummary(_ kind: HubTool, _ id: UUID) -> String {
-        func bots(_ ids: [UUID]?) -> [String] { (ids ?? []).compactMap { agent($0)?.name } }
+        func bots(_ ids: [UUID]?) -> [String] { users(of: ids ?? []).names }
         return switch kind {
         case .connection: LinkConnection.deletionSummary(bots: bots(connections.first { $0.id == id }?.botIDs))
         case .computer: LinkComputer.deletionSummary(bots: bots(computers.first { $0.id == id }?.botIDs))
@@ -293,14 +298,14 @@ struct HubToolsScreen: View {
         }
     }
 
-    private var rows: [(id: UUID, name: String, detail: String?, assigned: Bool, needsSignIn: Bool)] {
+    private var rows: [(id: UUID, name: String, detail: String?, botIDs: [UUID], needsSignIn: Bool)] {
         switch kind {
         case .connection:
-            chats.connections.map { ($0.id, $0.draft.name, $0.problem, $0.botIDs.contains(agent.id), !$0.signedIn) }
+            chats.connections.map { ($0.id, $0.draft.name, $0.problem, $0.botIDs, !$0.signedIn) }
         case .computer:
-            chats.computers.map { ($0.id, $0.name, $0.state, $0.botIDs.contains(agent.id), false) }
+            chats.computers.map { ($0.id, $0.name, $0.state, $0.botIDs, false) }
         case .browser:
-            chats.browsers.map { ($0.id, $0.name, $0.paused ? "Paused" : nil, $0.botIDs.contains(agent.id), false) }
+            chats.browsers.map { ($0.id, $0.name, $0.paused ? "Paused" : nil, $0.botIDs, false) }
         }
     }
 
@@ -317,13 +322,10 @@ struct HubToolsScreen: View {
                         run(row.id) { try await chats.toggle(kind, row.id, for: agent) }
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.name).foregroundStyle(.primary)
-                                if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
+                            HubToolLabel(chats: chats, name: row.name, detail: row.detail,
+                                         botIDs: kind == .connection ? [] : row.botIDs, editing: agent.id)
                             if busy == row.id { ProgressView() }
-                            else if row.assigned { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            else if row.botIDs.contains(agent.id) { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
                     }
                     if row.needsSignIn, let connection = chats.connections.first(where: { $0.id == row.id }) {
@@ -401,17 +403,46 @@ struct HubToolsScreen: View {
     }
 }
 
+private struct HubToolLabel: View {
+    let chats: HubChats
+    let name: String
+    let detail: String?
+    let botIDs: [UUID]
+    var editing: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let users = chats.users(of: botIDs, editing: editing)
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout())
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).foregroundStyle(.primary)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(editing == nil ? 2 : nil)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            CompanionPictures(users) { id, size in
+                if let bot = chats.agent(id) { AgentAvatar(face: BotFace(bot), size: size) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One of this user's computers or browsers on the Hub, as its list and editor show it.
 struct HubCompanion: Identifiable, Hashable {
     let id: UUID
     let name: String
     let description: String?
+    let botIDs: [UUID]
     /// Under its name: its description, or else what it is doing.
     let detail: String?
 
     init(_ computer: LinkComputer) {
         id = computer.id
         name = computer.name
+        botIDs = computer.botIDs
         description = computer.description
         detail = computer.description ?? computer.state
     }
@@ -419,6 +450,7 @@ struct HubCompanion: Identifiable, Hashable {
     init(_ browser: LinkBrowser) {
         id = browser.id
         name = browser.name
+        botIDs = browser.botIDs
         description = browser.description
         detail = browser.description ?? (browser.paused ? "Paused" : nil)
     }
@@ -431,6 +463,7 @@ struct HubCompanionsScreen: View {
     let kind: HubTool
     @State private var editing: HubCompanion?
     @State private var deleting: HubCompanion?
+    @Environment(\.floatingPlayer) private var player
     @State private var opening: HubCompanion?
     @State private var busy: UUID?
     @State private var problem: String?
@@ -451,14 +484,8 @@ struct HubCompanionsScreen: View {
             ForEach(items) { item in
                 HStack {
                     Button { editing = item } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).foregroundStyle(.primary)
-                            if let detail = item.detail {
-                                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
+                        HubToolLabel(chats: chats, name: item.name, detail: item.detail, botIDs: item.botIDs)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     if busy == item.id { ProgressView() } else if canOpen(item) { menu(for: item) }
@@ -474,7 +501,12 @@ struct HubCompanionsScreen: View {
         }
         .navigationTitle(kind == .computer ? "Computers" : "Browsers")
         .sheet(item: $editing) { HubCompanionEditor(chats: chats, kind: kind, item: $0).formSheetSizing() }
-        .fullScreenCover(item: $opening) { ComputerScreen(chats: chats, id: $0.id, name: $0.name) }
+        .onChange(of: opening?.id) {
+            guard let computer = opening else { return }
+            opening = nil
+            let item = LiveItem(source: .own(.computer(computer.id)), kind: .computer, title: computer.name, symbol: "desktopcomputer")
+            player?.open(chats, item) { ComputerScreen(chats: chats, id: computer.id, name: computer.name) }
+        }
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
@@ -972,6 +1004,12 @@ struct LiveItem: Identifiable, Equatable {
     var title: String
     var symbol: String
     var image: Data?
+    /// The card URL can suggest a local folder to look in while its attachment is authorised.
+    var cardNoodletID: UUID?
+    var cacheHint: UUID? {
+        if case .own(.noodlet(let id)) = source { return id }
+        return cardNoodletID
+    }
 
     var id: LinkSource { source }
 }
@@ -981,7 +1019,8 @@ extension LinkAttachment {
     func live(in conversation: some HubConversation) -> LiveItem? {
         liveKind.map {
             LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
-                     title: liveTitle, symbol: liveSymbol, image: card?.image)
+                     title: liveTitle, symbol: liveSymbol, image: card?.image,
+                     cardNoodletID: $0 == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil)
         }
     }
 }
@@ -999,6 +1038,12 @@ struct LiveSurfaceScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
+    @Environment(\.floatingPlayer) private var player
+    @Environment(\.floatingSession) private var owner
+    private var small: Bool { player?.small == true }
+    @State private var pip = StreamPicture()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var streamID: UUID?
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
@@ -1029,10 +1074,10 @@ struct LiveSurfaceScreen: View {
     @Environment(\.verticalSizeClass) private var verticalSize
 
     /// Sideways, the picture gets the whole screen and the buttons float over its corners.
-    private var fullScreen: Bool { verticalSize == .compact || onTV }
+    private var fullScreen: Bool { !small && (verticalSize == .compact || onTV) }
 
     /// A game plays on a connected TV, and the phone is its controller.
-    private var onTV: Bool { ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
+    private var onTV: Bool { !small && ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
 
     /// What goes on the screen: everything, or with a controller in hand only what it has no room for.
     private var screenControls: Gamepad? {
@@ -1057,6 +1102,14 @@ struct LiveSurfaceScreen: View {
             if controls != nil {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
+            Button("Paste", systemImage: "doc.on.clipboard") {
+                feed.paste.paste(focused: {
+                    scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
+                }, read: { UIPasteboard.general.string }, send: { text in
+                    channel?.send(LinkSurface.control(.input(.paste(text))))
+                })
+            }
+            .disabled(!showing || channel == nil || feed.paste.pending)
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
         if item.kind == .browser, chats.signsInToBrowsers, showing {
@@ -1120,7 +1173,7 @@ struct LiveSurfaceScreen: View {
                     SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, showing { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
+                if let screenControls, showing, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
@@ -1136,31 +1189,48 @@ struct LiveSurfaceScreen: View {
             .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, fullScreen ? 44 : 0) }
             .overlay(alignment: .top) {
                 if fullScreen {
-                    HStack {
-                        Button("Done", action: close)
-                        Spacer()
-                        if let partSwitch, still == nil {
-                            partSwitch.background(.regularMaterial, in: .capsule)
+                    if let partSwitch, still == nil {
+                        ComputerBar(selection: partSwitch) { buttons }
+                    } else {
+                        HStack {
+                            Button("Done", action: close)
                             Spacer()
+                            buttons.labelStyle(.iconOnly)
                         }
-                        buttons.labelStyle(.iconOnly)
+                        .buttonStyle(.glass).padding(.horizontal, 12)
                     }
-                    .buttonStyle(.glass).padding(.horizontal, 12)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !fullScreen, let partSwitch, still == nil {
+                    ComputerBar(selection: partSwitch) { buttons }.background(.bar)
                 }
             }
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
+            .toolbar(fullScreen || (partSwitch != nil && still == nil) ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
-                // Nothing but Mark Up while something is being marked.
-                if let partSwitch, still == nil { ToolbarItem(placement: .principal) { partSwitch } }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }
+        .toolbar(small ? .hidden : .automatic, for: .navigationBar)
+        .overlay(alignment: .bottomTrailing) {
+            if !onTV && !small && showing && still == nil && pip.available && player?.call != true {
+                Button { pip.start() } label: {
+                    Image(systemName: "pip.enter").frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: .circle)
+                }
+                .accessibilityLabel("Picture in Picture")
+                .padding(.trailing, 12).padding(.bottom, 4)
+            }
+        }
+        .alert("Picture in Picture Unavailable", isPresented: $pip.failed) {
+            Button("OK") {}
+        }
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
-        .externalScreen(enabled: Binding(get: { controls != nil && !onPhone }, set: { onPhone = !$0 }), available: $tvAvailable) {
+        .externalScreen(enabled: Binding(get: { controls != nil && !onPhone && !small }, set: { onPhone = !$0 }), available: $tvAvailable) {
             SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
@@ -1185,16 +1255,33 @@ struct LiveSurfaceScreen: View {
         .alert("Can't Mark Up", isPresented: $cannotFreeze) {
             Button("OK") {}
         } message: { Text("The picture didn't arrive in time. Try again.") }
+        .alert("Can’t Paste", isPresented: Binding(get: { feed.paste.problem != nil }, set: { if !$0 { feed.paste.problem = nil } })) {
+            Button("OK") {}
+        } message: { Text(feed.paste.problem ?? "") }
         .task { await follow() }
         // The phone turns sideways as a controller does.
-        .onChange(of: onTV) {
+        .onChange(of: small) {
+            if small { hardware.detach() }
+            else if item.kind == .noodlet { hardware.attach(controls ?? Gamepad(), onKey: hold) }
+        }
+        .onChange(of: onTV, initial: true) {
+            player?.onTV = onTV
             ScreenOrientation.hold(onTV ? .landscape : nil)
         }
-        .onChange(of: NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController), initial: true) { _, awake in
+        .onChange(of: !small && NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController), initial: true) { _, awake in
             KeepAwake.set(awake)
         }
         .onDisappear {
-            hardware.detach(); channel?.cancel(); ScreenOrientation.hold(nil)
+            streamID = nil
+            feed.paste.disconnect()
+            pip.stop()
+            feed.onFirstPicture = nil
+            hardware.detach()
+            channel?.cancel()
+            guard player?.owns(owner) != false else { return }
+            player?.picture = nil
+            player?.onTV = false
+            ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
     }
@@ -1210,29 +1297,56 @@ struct LiveSurfaceScreen: View {
     }
 
     private func follow() async {
-        feed.onFirstPicture = { showing = true }
+        let id = UUID()
+        streamID = id
+        feed.paste.disconnect()
+        showing = false
+        defer {
+            if streamID == id {
+                feed.paste.disconnect()
+                channel = nil
+                if !Task.isCancelled {
+                    showing = false
+                    pip.stop()
+                }
+            }
+        }
+        feed.resetPicture()
+        feed.onFirstPicture = { [weak feed] in
+            guard let feed else { return }
+            showing = true
+            if let layer = feed.displayLayer { pip.prepare(layer, player: player) }
+        }
         do {
             let channel = try await chats.pairing.open(item.source)
-            self.channel = channel
             defer { channel.cancel() }
+            guard !Task.isCancelled, streamID == id else { return }
             // A noodlet with no keys still gets the View button's menu.
             if item.kind == .noodlet {
-                hardware.attach(Gamepad(), onKey: hold)
+                if !small { hardware.attach(Gamepad(), onKey: hold) }
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
+            self.channel = channel
             for try await frame in channel.frames {
+                guard !Task.isCancelled, streamID == id else { return }
                 switch LinkSurface.message(frame) {
-                case .packets(let packets)?: feed.receive(packets)
-                case .failed(let reason)?: failure = reason; showing = false
+                case .paste(let reply)?: feed.paste.receive(reply)
+                case .packets(let packets)?:
+                    let previous = feed.size
+                    feed.receive(packets)
+                    if previous != feed.size && player?.owns(owner) == true { player?.picture = feed.size }
+                case .failed(let reason)?: failure = reason; showing = false; return
                 case .controls(let gamepad)?:
                     controls = gamepad
-                    hardware.attach(gamepad, onKey: hold)
+                    if !small { hardware.attach(gamepad, onKey: hold) }
                 case .notice(let next)?: notice = next
                 default: break
                 }
             }
-            failure = LinkSurface.ending(reason: failure, showing: showing)
+            guard streamID == id else { return }
+            failure = LinkSurface.ending(reason: failure, showing: showing) ?? "The live view ended."
         } catch {
+            guard streamID == id else { return }
             failure = error.localizedDescription
         }
     }
@@ -1314,4 +1428,73 @@ extension LinkAttachment {
     static func arranged(_ attachments: [LinkAttachment]) -> (alone: [LinkAttachment], together: [LinkAttachment]) {
         (attachments.filter { !$0.joinsPreviewGallery }, attachments.filter(\.joinsPreviewGallery))
     }
+}
+
+/// The system's watch-only player consumes the stream's existing video layer. There is no recording or seekable timeline.
+@MainActor @Observable final class StreamPicture: NSObject, @MainActor AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    private weak var player: FloatingPlayer?
+    private var owner: UUID?
+    private var controller: AVPictureInPictureController?
+    var failed = false
+    var available: Bool { controller != nil }
+
+    func prepare(_ layer: AVSampleBufferDisplayLayer, player: FloatingPlayer?) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        self.player = player
+        owner = player?.active?.id
+        let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.requiresLinearPlayback = true
+        controller.delegate = self
+        self.controller = controller
+    }
+
+    func start() {
+        NoodletSound.start()
+        guard let controller, controller.isPictureInPicturePossible else {
+            NoodletSound.stop()
+            failed = true
+            return
+        }
+        controller.startPictureInPicture()
+    }
+
+    func stop() {
+        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.systemPicture == true) {
+            player?.systemPicture = false
+            controller?.stopPictureInPicture()
+            NoodletSound.stop()
+        }
+        controller?.delegate = nil
+        controller = nil
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        player?.minimize()
+        player?.systemPicture = true
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        NoodletSound.stop()
+        failed = true
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        NoodletSound.stop()
+        player?.systemPicture = false
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler complete: @escaping (Bool) -> Void) {
+        player?.restore()
+        complete(true)
+    }
+
+    nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        CMTimeRange(start: .zero, duration: .positiveInfinity)
+    }
+
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime, completion: @escaping () -> Void) { completion() }
 }

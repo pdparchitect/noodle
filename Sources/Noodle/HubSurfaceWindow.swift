@@ -260,6 +260,7 @@ struct HubSurfaceWindow: View {
     let open: @MainActor (NoodleStore) async throws -> HubLiveStream
     /// Signing in to a browser's page, which the header's button starts.
     var signIn: HubBrowserSignIn?
+    @State private var streamID: UUID?
     @State private var feed = SurfaceFeed()
     @State private var channel: HubLiveStream?
     @State private var showing = false
@@ -300,28 +301,47 @@ struct HubSurfaceWindow: View {
             Button("OK") {}
         } message: { Text(signIn?.problem ?? "") }
         .onChange(of: showing) { signIn?.showing = showing }
+        .alert("Can’t Paste", isPresented: Binding(get: { feed.paste.problem != nil }, set: { if !$0 { feed.paste.problem = nil } })) {
+            Button("OK") {}
+        } message: { Text(feed.paste.problem ?? "") }
         .task { await follow() }
-        .onDisappear { channel?.close() }
+        .onDisappear { streamID = nil; feed.paste.disconnect(); channel?.close() }
     }
 
     private func follow() async {
         defer { if !Task.isCancelled { playGame?.finish(failure) } }
+        let id = UUID()
+        streamID = id
+        feed.paste.disconnect()
+        showing = false
+        defer {
+            if streamID == id {
+                feed.paste.disconnect()
+                channel = nil
+            }
+        }
+        feed.resetPicture()
         feed.onFirstPicture = { showing = true }
         do {
             let channel = try await open(store)
-            self.channel = channel
             defer { channel.close() }
+            guard !Task.isCancelled, streamID == id else { return }
+            self.channel = channel
             for try await frame in channel.frames {
+                guard !Task.isCancelled, streamID == id else { return }
                 switch LinkSurface.message(frame) {
+                case .paste(let reply)?: feed.paste.receive(reply)
                 case .packets(let packets)?: feed.receive(packets)
-                case .failed(let reason)?: failure = reason; showing = false
+                case .failed(let reason)?: failure = reason; showing = false; return
                 case .controls(let gamepad)?: controls = gamepad
                 case .notice(let next)?: notice = next
                 default: break
                 }
             }
+            guard streamID == id else { return }
             failure = LinkSurface.ending(reason: failure, showing: showing)
         } catch {
+            guard streamID == id else { return }
             failure = error.localizedDescription
         }
     }

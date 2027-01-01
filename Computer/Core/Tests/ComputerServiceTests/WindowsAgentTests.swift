@@ -28,6 +28,34 @@ final class WindowsAgentTests: XCTestCase {
         await fulfillment(of: [finished], timeout: 5)
     }
 
+    func testPasteRequiresTheActiveGuestAndNeverReplaysOrEchoesFailures() async throws {
+        let agent = WindowsAgent()
+        let text = "private-clipboard-🪴\n" + String(repeating: "é", count: 6000)
+        let sent = LockedFrames()
+        agent.log = { message in XCTAssertFalse(message.contains("private-clipboard")) }
+        let guest = StandInGuest(agent.guest!) { frame, guest in
+            sent.append(frame)
+            if sent.frames.count == 1 { guest.send(110, channel: frame.channel, payload: Data("true".utf8)) }
+            else { guest.send(111, channel: frame.channel, payload: frame.payload) }
+        }
+        defer { withExtendedLifetime(guest) {} }
+        guest.hello()
+        _ = try await agent.waitForHello()
+        XCTAssertFalse(agent.canPaste)
+        do { try await agent.paste(text); XCTFail("Sent to an old guest") } catch {}
+        agent.disconnected("Restarting")
+        guest.send(100, channel: 0, payload: Data(#"{"agent":"test","computer":"desktop","user":"me","home":"/","canPaste":true}"#.utf8))
+        _ = try await agent.waitForHello()
+        XCTAssertTrue(agent.canPaste)
+        try await agent.paste(text)
+        do { try await agent.paste(text); XCTFail("Ignored refusal") }
+        catch { XCTAssertFalse(error.localizedDescription.contains("private-clipboard")) }
+        agent.disconnected("Stopped")
+        XCTAssertFalse(agent.canPaste)
+        XCTAssertEqual(sent.frames.map(\.type), [25, 25])
+        XCTAssertTrue(sent.frames.allSatisfy { $0.payload == Data(text.utf8) })
+    }
+
     func testItWaitsForTheAgentsHelloAndAnswersCalls() async throws {
         let agent = WindowsAgent()
         let guest = StandInGuest(agent.guest!) { frame, guest in

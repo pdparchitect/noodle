@@ -98,6 +98,7 @@ import NoodleVoicePeer
         let appletTool = HubAppletTool(tools: tools, assignments: assignments, bots: bots, runtime: self.runtime,
                                        repository: self.repository) { [applets] in try await applets.tool($0) }
         applets.onGrantsChange = { appletTool.grant($0) }
+        self.runtime.onStopTurn = { [weak applets] in applets?.cancelPermissions(for: $0) }
         applets.onIdle = { appletTool.wake($0) }
         // The models are the Hub's, for every person's bots; each bot is granted the tool on its own.
         imageGeneration = ImageGenerationController(repository: repository)

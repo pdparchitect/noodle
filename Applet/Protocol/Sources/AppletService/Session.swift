@@ -4,10 +4,72 @@
 import Foundation
 import NoodletWeb
 
+/// A single permission decision can outlive the command that opened this session.
+@MainActor final class PermissionQuestion {
+    let title: String
+    let agent: UUID
+    let caller: String
+    var ask: Task<Void, Never>?
+    var deadline: Task<Void, Never>?
+    var reply: CheckedContinuation<AppletResponse, Never>?
+    var notify = false
+    var visible: AppletPermissionQuestion?
+    var decide: (@MainActor (Bool) -> Bool)?
+
+    /// Consume the answer on the same actor as the Mac sheet, before any suspension.
+    func answer(_ reply: AppletPermissionAnswer) -> Bool {
+        guard visible?.id == reply.id, let decide else { return false }
+        self.decide = nil
+        visible = nil
+        return decide(reply.allow)
+    }
+    var focus: (@MainActor () -> Void)?
+    private var foregroundReplies: [CheckedContinuation<AppletResponse, Never>] = []
+    var hasForegroundRequest: Bool { !foregroundReplies.isEmpty }
+    var retirePrevious: (() -> Void)?
+
+    init(agent: UUID, caller: String, title: String) {
+        self.title = title
+        self.agent = agent
+        self.caller = caller
+    }
+
+    /// Only the bot has a deadline. Every Library open waits for the same final result.
+    func joinFromLibrary() async -> AppletResponse {
+        await withCheckedContinuation {
+            foregroundReplies.append($0)
+            focus?()
+        }
+    }
+
+    func respond(_ response: AppletResponse) {
+        reply?.resume(returning: response)
+        reply = nil
+    }
+
+    func finish(_ response: AppletResponse) {
+        retirePrevious?()
+        retirePrevious = nil
+        respond(response)
+        for waiting in foregroundReplies { waiting.resume(returning: response) }
+        foregroundReplies.removeAll()
+        visible = nil
+        decide = nil
+        focus = nil
+    }
+
+    func cancel() {
+        deadline?.cancel()
+        ask?.cancel()
+        finish(AppletResponse(error: "Session closed before permission was given.", errorCode: "session-not-running"))
+    }
+}
+
 /// One run of a noodlet: its page in the host's engine, its log, and whose it is.
 @MainActor public final class NoodletSession {
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
     var lock: InstanceLock?
+    var question: PermissionQuestion?
     public internal(set) var state = "starting"
     public internal(set) var mode: String
     /// Read from every file off the main thread, so a big noodlet comes up at once.
@@ -36,13 +98,13 @@ import NoodletWeb
     public var annotation: AppletAnnotation?
 
     init(package: NoodletPackage, owner: String, mode: String, size: CGSize, root: URL,
-         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) -> String = { $0.revision }) throws {
+         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
         self.package = package
         self.owner = owner
         self.mode = mode
         self.testClock = testClock
         self.size = size
-        self.revision = Task.detached { revision(package) }
+        self.revision = Task.detached { await revision(package) }
         dataRoot = try Self.dataRoot(of: package, test: mode == "headless", root: root)
         log = AppletLog(url: root.appendingPathComponent("Logs/\(id.uuidString).jsonl"))
         lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks"))
@@ -196,6 +258,8 @@ import NoodletWeb
         liveView = nil
         lock = nil
         state = "stopped"
+        question?.cancel()
+        question = nil
         log.append("lifecycle", "Stopped.")
     }
 }

@@ -5,6 +5,7 @@
 import Foundation
 @testable import HubLink
 import HubWire
+import SurfaceWire
 import XCTest
 
 /// A device's link to its Hub on Linux, against the Hub's own listener there: the Hub is pinned by
@@ -136,6 +137,25 @@ final class LinkClientTests: XCTestCase {
         XCTAssertEqual(asked.all, [Data([1])])
     }
 
+    func testNetworkChangeSeesSameInterfaceRenumberingAndGatewayButIgnoresOrder() {
+        let a = LinkInterfaceAddress(interface: "wifi", address: "192.0.2.1")
+        let b = LinkInterfaceAddress(interface: "wifi", address: "192.0.2.2")
+        let initial = HubNetworkChanges(interfaces: [a, b], routes: ["wifi", "gw"])
+        XCTAssertEqual(initial, HubNetworkChanges(interfaces: [b, a], routes: ["gw", "wifi"]))
+        XCTAssertNotEqual(initial, HubNetworkChanges(interfaces: [b], routes: ["wifi", "gw"]))
+        XCTAssertNotEqual(initial, HubNetworkChanges(interfaces: [a, b], routes: ["wifi", "other"]))
+    }
+
+    func testACachedConnectionIsNotUsedAfterItsEndpointWasRemoved() async throws {
+        let old = try await listen { _, _ in .response(Data([1])) }
+        let current = try await listen { _, _ in .response(Data([2])) }
+        let first = try await exchange(Data([0]), endpoints: [old])
+        XCTAssertEqual(first.response, Data([1]))
+        let next = try await exchange(Data([0]), endpoints: [current])
+        XCTAssertEqual(next.endpoint, current)
+        XCTAssertEqual(next.response, Data([2]))
+    }
+
     func testARequestIsAnsweredByThePinnedHub() async throws {
         let hub = try await listen { key, request in .response(Data("\(key.x963.count):".utf8) + request) }
         let (response, endpoint) = try await exchange(Data("hello".utf8), endpoints: [hub])
@@ -241,6 +261,48 @@ final class LinkClientTests: XCTestCase {
             XCTAssertEqual(error.message, "The Hub stopped answering.")
         }
     }
+
+    #if os(Linux)
+    func testLivePasteBoundariesAndNextFrameOverQUIC() async throws {
+        var fds = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds) == 0 else { return XCTFail("socketpair") }
+        let companion = SurfaceSocket(fd: fds[0]), host = SurfaceSocket(fd: fds[1])
+        defer { host.close(); companion.close() }
+        let endpoint = try await listen { _, _ in .stream { LinkSurface.relay(companion, to: $0) } }
+        let channel = try await LinkClient.channel(Data("live".utf8), identity: device, hubKey: hub.publicKey, endpoints: [endpoint])
+        defer { channel.cancel() }
+        let limit = SurfacePaste.maximumBytes
+        let texts = ["a", "\"\n", "\u{1}"].map { String(repeating: $0, count: limit / $0.utf8.count) }
+        let received = Asked()
+        let reader = Task {
+            for await frame in host.frames {
+                switch SurfaceControl(frame) {
+                case .input(.paste(let text))?:
+                    received.record(Data(text.utf8))
+                    host.send(SurfacePaste.accepted.encoded)
+                case .input(.key(.enter))?:
+                    host.send(SurfaceStatus(notice: .starting).encoded)
+                default: break
+                }
+            }
+        }
+        defer { reader.cancel() }
+        var replies = channel.frames.makeAsyncIterator()
+        for text in texts {
+            channel.send(LinkSurface.control(.input(.paste(text))))
+            let frame = try await replies.next()
+            XCTAssertEqual(frame.flatMap(LinkSurface.message), .paste(.accepted))
+        }
+        let oversize = texts[2] + "x"
+        channel.send(LinkSurface.control(.input(.paste(oversize))))
+        let refusal = try await replies.next()
+        XCTAssertEqual(refusal.flatMap(LinkSurface.message), .paste(.failed(try XCTUnwrap(SurfacePaste.rejection(for: oversize)))))
+        channel.send(LinkSurface.control(.input(.key(.enter))))
+        let next = try await replies.next()
+        XCTAssertEqual(next.flatMap(LinkSurface.message), .notice(.starting))
+        XCTAssertEqual(received.all, texts.map { Data($0.utf8) })
+    }
+    #endif
 
     func testAChannelCarriesFramesBothWays() async throws {
         let hub = try await listen { _, request in

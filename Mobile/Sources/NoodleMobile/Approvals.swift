@@ -191,8 +191,17 @@ enum ApprovalNotifications {
     @MainActor static func sync(_ chats: HubChats) {
         let directory = chats.pairing.directory
         let entries = ApprovalEntry.listed(in: [chats])
-        let changes = LinkApproval.changes(listed: entries.map(\.approval), known: AppBadge.pendingApprovals(in: directory))
+        let known = AppBadge.pendingApprovals(in: directory)
+        let questions = chats.agents.filter { $0.owner == nil && $0.archivedAt == nil }.flatMap { bot in
+            (bot.permissionQuestions ?? []).map { (bot, $0) }
+        }
+        let changes = LinkApproval.changes(listed: entries.map(\.approval), known: known, questions: questions.map { $0.1 })
         let topic = PushTopic.topic(for: chats.pairing)
+        for (bot, question) in questions where !question.macOnly && !known.contains(question.id) {
+            let content = HeldCallNotification.permission(question, bot: bot, topic: topic)
+            let identifier = LinkApproval.notificationIdentifier(question.id)
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+        }
         for approval in changes.new {
             guard let entry = entries.first(where: { $0.id == approval.id }) else { continue }
             let content = HeldCallNotification.content(approval, botID: entry.bot.id, botName: entry.bot.draft.name, topic: topic)

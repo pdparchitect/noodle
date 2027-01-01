@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2027-01-01
+
+### Added
+
+- When a bot opens a noodlet, its owner can answer Applet’s question from a phone or tablet paired directly with the Mac. macOS still asks for system permissions on the Mac.
+- A phone updates a noodlet it already has by downloading only what changed, not the whole noodlet again.
+- Noodlets can request a light tap, a confirmation or a short pattern of vibrations on devices that support haptics.
+- Paste plain text into a focused field while watching a noodlet live.
+
+### Changed
+
+- Opening a large noodlet from a phone is much faster when nothing changed, as its files are no longer all read again.
+- In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+- Bots now give new games familiar controller labels by default and explain the actions in the game.
+
+### Fixed
+
+- If you need time to answer a permission request, the bot can continue other work. Open the noodlet in Library to bring the same question forward. Allow then opens the noodlet in front of you. Closing the session withdraws the request.
+- Moving back up to the first row or the tabs in Play brings the whole top row into view.
+
 ## [0.42.0] - 2027-01-01
 
 ### Added

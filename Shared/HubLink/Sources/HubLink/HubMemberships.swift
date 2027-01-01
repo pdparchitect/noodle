@@ -7,10 +7,24 @@ import Observation
 /// Every Hub this device joined, such as its own and a friend's. Each keeps its own folder
 /// and key, so Hubs cannot tell they are talking to the same device.
 @MainActor @Observable public final class HubMemberships {
-    public private(set) var hubs: [HubPairing] = []
+    public private(set) var hubs: [HubPairing] = [] {
+        didSet {
+            for pairing in hubs {
+                pairing.setForeground(foreground)
+                pairing.routeHistory.setNetwork(network)
+            }
+            if watching > 0 { updateCheckIns() }
+        }
+    }
+    @ObservationIgnored private var watching = 0
+    @ObservationIgnored private var changes: Task<Void, Never>?
+    @ObservationIgnored private var foreground = false
+    @ObservationIgnored private var network: HubRouteHistory.Network = .unknown
+    @ObservationIgnored private var checkIns: [ObjectIdentifier: Task<Void, Never>] = [:]
     public private(set) var isJoining = false
     /// The invitation being joined, while it is.
     public private(set) var joining: LinkInvitation?
+    public private(set) var joiningRoutes: HubRouteHistory?
     public private(set) var joinError: String?
     /// The invitation of a join that reached no address of its Hub, for working out why.
     public private(set) var unreachableInvitation: LinkInvitation?
@@ -45,6 +59,7 @@ import Observation
     /// addresses for it, such as loopback for a Hub on this computer; nil keeps those of a Hub joined again.
     public func join(_ invitationText: String, deviceEndpoints: [LinkEndpoint]? = nil) async {
         guard !isJoining else { return }
+        joiningRoutes = nil
         isJoining = true
         defer { isJoining = false }
         let invitation: LinkInvitation
@@ -59,6 +74,8 @@ import Observation
         let folder = existing.flatMap { folders[ObjectIdentifier($0)] }
             ?? directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let pairing = existing ?? HubPairing(directory: folder, deviceName: deviceName)
+        pairing.routeHistory.setNetwork(network)
+        joiningRoutes = pairing.routeHistory
         joining = invitation
         defer { joining = nil }
         joinCancelled = false
@@ -75,6 +92,7 @@ import Observation
             folders[ObjectIdentifier(pairing)] = folder
             return
         }
+        if pairing.error == nil { joiningRoutes = nil }
         joinError = pairing.error
         unreachableInvitation = pairing.isUnreachable ? invitation : nil
         guard existing == nil else { return }
@@ -127,15 +145,62 @@ import Observation
     }
 
     public func refreshAll() async {
-        await sendLeaves()
-        for pairing in hubs { await pairing.refresh() }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.sendLeaves() }
+            for hub in hubs { group.addTask { await hub.refresh() } }
+        }
     }
 
-    /// Checks in with every Hub until cancelled, which is how each knows this device is connected.
+    /// Only interactive clients look for a better path while one is still working.
+    public func setForeground(_ active: Bool) {
+        foreground = active
+        for hub in hubs { hub.setForeground(active) }
+    }
+
+    public func setNetwork(_ kind: HubRouteHistory.Network) {
+        network = kind
+        for hub in hubs { hub.routeHistory.setNetwork(kind) }
+    }
+
+    /// Hosts can also signal a resume from sleep, even when the interface has the same name.
+    public func networkChanged() {
+        for hub in hubs { hub.pathChanged() }
+    }
+
+    /// A slow or absent Hub never holds up another Hub's next check-in.
+    private func updateCheckIns() {
+        for (id, task) in checkIns where !hubs.contains(where: { ObjectIdentifier($0) == id }) {
+            task.cancel()
+            checkIns[id] = nil
+        }
+        for hub in hubs where checkIns[ObjectIdentifier(hub)] == nil {
+            checkIns[ObjectIdentifier(hub)] = Task { await hub.stayConnected() }
+        }
+    }
+
     public func stayConnected() async {
+        watching += 1
+        updateCheckIns()
+        if changes == nil {
+            changes = Task {
+                for await path in HubNetworkChanges.live() {
+                    guard !Task.isCancelled else { break }
+                    setNetwork(path.kind)
+                    if path.changed { networkChanged() }
+                }
+            }
+        }
+        defer {
+            watching -= 1
+            if watching == 0 {
+                changes?.cancel()
+                changes = nil
+                for task in checkIns.values { task.cancel() }
+                checkIns.removeAll()
+            }
+        }
         while !Task.isCancelled {
             await sendLeaves()
-            for pairing in hubs { await pairing.refresh(quietly: true) }
             try? await Task.sleep(for: HubPairing.checkInInterval)
         }
     }
@@ -147,6 +212,7 @@ import Observation
     }
 
     public func clearJoinError() {
+        joiningRoutes = nil
         joinError = nil
         unreachableInvitation = nil
     }

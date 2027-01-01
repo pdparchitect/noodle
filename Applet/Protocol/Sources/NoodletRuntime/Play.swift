@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import GameController
+import NoodleBrand
 import Surface
 import SwiftUI
 
@@ -44,6 +45,43 @@ struct PlayButtons: Equatable {
         default: break
         }
         if !hasView { leave = "Hold \(exit)" }
+    }
+}
+
+/// Keep the shoulders next to the tabs when they fit, and in sight when the tabs scroll.
+public struct PlayTabs<ID: Hashable, Tabs: View>: View {
+    let pad: HardwareGamepad
+    let selection: ID
+    let scale: CGFloat
+    let tabs: Tabs
+
+    public init(_ pad: HardwareGamepad, selection: ID, scale: CGFloat, @ViewBuilder tabs: () -> Tabs) {
+        self.pad = pad
+        self.selection = selection
+        self.scale = scale
+        self.tabs = tabs()
+    }
+
+    public var body: some View {
+        HStack(spacing: 10 * scale) {
+            if let symbols = pad.shoulderSymbols { hint(symbols.left) }
+            ViewThatFits(in: .horizontal) {
+                tabs.fixedSize()
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) { tabs }
+                        .scrollIndicators(.never)
+                        .onChange(of: selection, initial: true) { reader.scrollTo(selection, anchor: .center) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let symbols = pad.shoulderSymbols { hint(symbols.right) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func hint(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 22 * scale, weight: .medium))
+            .fixedSize().accessibilityHidden(true)
     }
 }
 
@@ -182,15 +220,14 @@ struct PlayHints {
             if input == .choose && !loading { openLibrary() }
             return
         }
+        if input == .leftShoulder || input == .rightShoulder || (onTabs && (input == .left || input == .right)) {
+            guard let index = tabs.firstIndex(of: category) else { return }
+            let next = index + (input == .left || input == .leftShoulder ? -1 : 1)
+            if tabs.indices.contains(next) { category = tabs[next] }
+            return
+        }
         if onTabs {
-            switch input {
-            case .left, .right:
-                guard let index = tabs.firstIndex(of: category) else { return }
-                let next = index + (input == .left ? -1 : 1)
-                if tabs.indices.contains(next) { category = tabs[next] }
-            case .choose, .down: onTabs = false
-            default: break
-            }
+            if input == .choose || input == .down { onTabs = false }
             return
         }
         let i = index, last = items.count - 1
@@ -314,37 +351,33 @@ public struct PlayScreen: View {
     private func header(_ scale: CGFloat) -> some View {
         HStack(spacing: 20 * scale) {
             HStack {
-                Text("Play").font(.system(size: 33 * scale, weight: .heavy, design: .rounded))
+                Wordmark.symbol(size: 32 * scale).fill(.white)
+                    .frame(width: 32 * scale, height: 32 * scale)
+                    .accessibilityElement().accessibilityLabel("Noodle Play")
                 if local { Text("This Mac").opacity(0.8) }
             }.fixedSize()
             if !board.tabs.isEmpty && board.problem == nil {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 0) {
-                            ForEach(board.tabs, id: \.self) { category in
-                                let selected = category == board.category
-                                Button {
-                                    if display == .tablet { board.controller = false }
-                                    board.show(category)
-                                } label: {
-                                    Text(PlayCategories.title(for: category)).bold().fixedSize()
-                                        .padding(.horizontal, 22 * scale).padding(.vertical, 8 * scale)
-                                        .foregroundStyle(selected ? Color.black : .white)
-                                        .background(selected ? Color.white : .clear, in: Capsule())
-                                }
-                                .accessibilityAddTraits(selected ? .isSelected : [])
-                                .id(category)
+                PlayTabs(board.pad, selection: board.category, scale: scale) {
+                    HStack(spacing: 0) {
+                        ForEach(board.tabs, id: \.self) { category in
+                            let selected = category == board.category
+                            Button {
+                                if display == .tablet { board.controller = false }
+                                board.show(category)
+                            } label: {
+                                Text(PlayCategories.title(for: category)).bold().fixedSize()
+                                    .padding(.horizontal, 22 * scale).padding(.vertical, 8 * scale)
+                                    .foregroundStyle(selected ? Color.black : .white)
+                                    .background(selected ? Color.white : .clear, in: Capsule())
                             }
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .id(category)
                         }
-                        .background(.white.opacity(0.15), in: Capsule())
-                        .overlay(Capsule().inset(by: -5).stroke(.white, lineWidth: board.onTabs ? 3 : 0))
-                        .padding(6)
                     }
-                    .scrollIndicators(.never)
-                    .defaultScrollAnchor(.center, for: .alignment)
-                    .onChange(of: board.category, initial: true) { reader.scrollTo(board.category, anchor: .center) }
+                    .background(.white.opacity(0.15), in: Capsule())
+                    .overlay(Capsule().inset(by: -5).stroke(.white, lineWidth: board.onTabs ? 3 : 0))
+                    .padding(6)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             } else { Spacer() }
             if board.pad.hasController { Image(systemName: "gamecontroller.fill") }
             TimelineView(.everyMinute) { Text($0.date, style: .time).monospacedDigit() }.fixedSize()
@@ -363,6 +396,15 @@ public struct PlayScreen: View {
                     .background(.white, in: Capsule())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private enum GridAnchor { case top }
+
+    private struct GridFocus: Equatable {
+        let id: String?
+        let index: Int
+        let columns: Int
+        let onTabs: Bool
     }
 
     private func grid(width: CGFloat, columns: Int, scale: CGFloat) -> some View {
@@ -385,15 +427,21 @@ public struct PlayScreen: View {
                         }
                         .id(item.id)
                     }
-                }.padding(.vertical, 10 * scale)
+                }.padding(.vertical, 10 * scale).id(GridAnchor.top)
             }
             .scrollIndicators(.never)
             .defaultScrollAnchor(.center, for: .alignment)
-            .onChange(of: columns) {
-                if let selected { reader.scrollTo(selected, anchor: .center) }
-            }
-            .onChange(of: items.firstIndex { $0.id == selected }, initial: true) {
-                if let selected { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { reader.scrollTo(selected) } }
+            .onChange(of: GridFocus(id: selected, index: board.index, columns: columns, onTabs: board.onTabs),
+                      initial: true) { old, focus in
+                // Reveal the padding above the first row too, even when a held direction
+                // reaches the tabs before the last card has finished scrolling.
+                if focus.onTabs || focus.index < columns {
+                    reader.scrollTo(GridAnchor.top, anchor: .top)
+                } else if let selected {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        reader.scrollTo(selected, anchor: old.columns != columns ? .center : nil)
+                    }
+                }
             }
         }
     }

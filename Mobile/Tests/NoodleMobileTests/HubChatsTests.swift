@@ -593,12 +593,18 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try await Self.waitUntil { pauses.all.count >= 6 }
         #expect(Array(pauses.all.prefix(6)) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)])
         #expect(chats.connectionProblem != nil)
+        #expect(chats.outage.isOffline)
+        #expect(chats.outage.offlineSince == nil)
+        #expect(!chats.outage.showsBanner)
+        #expect(chats.outage.nextChange == nil)
         #expect(!chats.isConnected)
 
         await hub.refuseFollows(false)
         try await Self.waitUntil { chats.isConnected }
         #expect(chats.isConnected)
         #expect(chats.connectionProblem == nil)
+        #expect(!chats.outage.isOffline)
+        #expect(chats.outage.offlineSince == nil)
         let connected = pauses.all.count
         await hub.endStreams()
         try await Self.waitUntil { pauses.all.count > connected }
@@ -981,6 +987,13 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.browsers.map(\.name) == ["Office"])
         #expect(chats.browsers.first?.description == nil)
 
+        #expect(chats.users(of: HubCompanion(computer).botIDs).pictureIDs == [scout.id])
+        #expect(chats.users(of: HubCompanion(browser).botIDs).usage == nil)
+        let shared = LinkBrowser(id: UUID(), name: "Web", botIDs: [UUID(), scout.id])
+        let users = chats.users(of: HubCompanion(shared).botIDs, editing: scout.id)
+        #expect(users.pictureIDs == [scout.id])
+        #expect(users.otherCount == 1)
+        #expect(users.usage == "Used by Scout and one other bot")
         #expect(chats.deletionSummary(.computer, computer.id) == "It moves to the Trash on the Hub, and Scout loses it.")
         #expect(chats.deletionSummary(.browser, browser.id) == "Its sign-ins and history are erased for good.")
         try await chats.deleteBrowser(try #require(chats.browsers.first))

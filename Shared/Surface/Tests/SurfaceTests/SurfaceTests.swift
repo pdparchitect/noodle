@@ -8,9 +8,256 @@ import Darwin
 import Foundation
 @testable import Surface
 import VideoToolbox
+import WebKit
 import XCTest
 
 final class SurfaceTests: XCTestCase {
+    @MainActor func testPasteRequiresLiveCapabilityAndFocusWithoutKeepingTextForReconnect() {
+        let session = SurfacePasteSession()
+        let text = String(repeating: "é😄\n", count: 3000)
+        var focused = true, reads = 0, sent = 0
+        func paste(loseFocus: Bool = false) {
+            session.paste(focused: { focused }, read: {
+                reads += 1
+                if loseFocus { focused = false }
+                return text
+            }, send: { XCTAssertEqual($0, text); sent += 1 })
+        }
+        paste()
+        XCTAssertEqual(reads, 0)
+        session.receive(.available(true))
+        paste(loseFocus: true)
+        paste()
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(sent, 0)
+        focused = true
+        paste()
+        paste()
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(sent, 1)
+        session.disconnect()
+        session.receive(.accepted)
+        paste()
+        XCTAssertEqual(reads, 2)
+        session.receive(.available(true))
+        XCTAssertEqual(sent, 1)
+        paste()
+        session.receive(.failed("Unavailable"))
+        XCTAssertNotNil(session.problem)
+        XCTAssertEqual(sent, 2)
+    }
+
+    @MainActor func testPendingPasteLosesItsTargetWhenTheViewerCloses() async throws {
+        let (host, viewer) = try pair()
+        let finished = expectation(description: "Paste stopped when its socket closed")
+        let streamer = SurfaceStreamer(capture: { nil }, canPaste: { true }, apply: { _ in
+            XCTAssertTrue(SurfaceStreamer.pasteViewerConnected)
+            viewer.close()
+            for _ in 0..<100 where SurfaceStreamer.pasteViewerConnected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(SurfaceStreamer.pasteViewerConnected)
+            finished.fulfill()
+        })
+        streamer.attach(host)
+        defer { streamer.stop() }
+        viewer.send(SurfaceControl.input(.paste("fixture")).encoded)
+        await fulfillment(of: [finished], timeout: 3)
+    }
+
+    @MainActor func testPasteAvailabilityFollowsHelperAcrossRestartWithNoPicture() async throws {
+        var beat = 0
+        let streamer = SurfaceStreamer(capture: { beat += 1; return nil },
+                                       canPaste: { (2...4).contains(beat) || beat >= 7 },
+                                       apply: { _ in XCTFail("No paste was requested") })
+        let (host, viewer) = try pair()
+        streamer.attach(host)
+        defer { streamer.stop() }
+        let timeout = Task { try await Task.sleep(for: .seconds(2)); viewer.close() }
+        defer { timeout.cancel() }
+        var changes = [SurfacePaste]()
+        for await frame in viewer.frames {
+            if let change = SurfacePaste(frame) { changes.append(change) }
+            if changes.count == 3 { break }
+        }
+        XCTAssertEqual(changes, [.available(true), .available(false), .available(true)])
+    }
+
+    @MainActor func testStreamPasteIsBoundedAndErrorsDoNotEchoText() async throws {
+        let text = String(repeating: "é", count: SurfacePaste.maximumBytes / 2)
+        var calls = 0
+        let streamer = SurfaceStreamer(capture: { nil }, canPaste: { true }, apply: { input in
+            calls += 1
+            if calls == 1 { throw NSError(domain: text, code: 5) }
+            XCTAssertEqual(input, .paste(text))
+        })
+        defer { streamer.stop() }
+        let (host, viewer) = try pair()
+        streamer.attach(host)
+        for value in [text + "x", text, text] { viewer.send(SurfaceControl.input(.paste(value)).encoded) }
+        let task = Task {
+            var replies = [SurfacePaste]()
+            for await frame in viewer.frames {
+                if let message = SurfacePaste(frame) { replies.append(message) }
+                if replies.count == 4 { break }
+            }
+            return replies
+        }
+        let timeout = Task { try await Task.sleep(for: .seconds(5)); task.cancel() }
+        defer { timeout.cancel() }
+        let replies = await task.value
+        XCTAssertEqual(replies.count, 4)
+        XCTAssertEqual(replies.first, .available(true))
+        XCTAssertEqual(replies.last, .accepted)
+        XCTAssertEqual(calls, 2)
+        for reply in replies.dropFirst().dropLast() {
+            guard case .failed(let why) = reply else { return XCTFail() }
+            XCTAssertFalse(why.contains("é"))
+        }
+    }
+
+    @MainActor func testPasteMenuAndShortcutUseOnlyTheFocusedView() throws {
+        final class Window: NSWindow { override var isKeyWindow: Bool { true } }
+        _ = NSApplication.shared
+        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                            styleMask: .borderless, backing: .buffered, defer: true)
+        let feed = SurfaceFeed()
+        feed.receive([SurfacePacket(sequence: 1, keyFrame: true, width: 100, height: 50, parameterSets: [], sample: Data())])
+        let view = SurfaceNSView(feed: feed)
+        window.contentView = view
+        let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                    timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                    characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        let value = "é🙂\nNext"
+        var reads = 0, sends = 0
+        view.clipboardText = { reads += 1; return value }
+        view.control = { if case .input(.paste(let text)) = $0 { XCTAssertEqual(text, value); sends += 1 } }
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertTrue(view.performKeyEquivalent(with: shortcut))
+        XCTAssertEqual(reads, 0, "An old peer cannot receive Paste")
+        feed.paste.receive(.available(true))
+        XCTAssertTrue(view.performKeyEquivalent(with: shortcut))
+        feed.paste.receive(.accepted)
+        XCTAssertTrue(view.tryToPerform(#selector(NSText.paste(_:)), with: nil))
+        feed.paste.receive(.accepted)
+        window.makeFirstResponder(nil)
+        view.paste(nil)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(sends, 2)
+    }
+
+    @MainActor func testPasteIntoFocusedEditorOnly() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let text = String(repeating: "🌊 é' <b>", count: 600) + "\nSecond line"
+        _ = try await web.evaluateJavaScript("document.body.innerHTML='<textarea></textarea><div contenteditable></div><input readonly>'")
+        for selector in ["textarea", "div"] {
+            _ = try await web.evaluateJavaScript("document.querySelector('\(selector)').focus()")
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value ?? document.activeElement.innerText")
+            try checkPaste(result, expected: text, editor: selector)
+        }
+        for action in ["document.querySelector('input').focus()", "document.activeElement.blur()"] {
+            _ = try await web.evaluateJavaScript(action)
+            do { try await SurfaceEditor.paste(text, in: web); XCTFail("No editable focus") } catch {}
+        }
+    }
+
+    @MainActor func testLargePastePreservesWhitespaceAndLiteralMarkup() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let text = String(repeating: "a  b\t<em>&amp;</em>\n", count: 1024)
+        for editor in ["textarea", "div contenteditable"] {
+            let tag = editor == "textarea" ? "textarea" : "div"
+            _ = try await web.evaluateJavaScript("""
+                document.body.innerHTML = '<\(editor)></\(tag)>';
+                document.body.firstChild.focus();
+                window.edits = 0;
+                document.body.oninput = () => window.edits++;
+                true
+                """)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value ?? document.activeElement.innerText")
+            try checkPaste(result, expected: text, editor: editor)
+            let edits = try await web.evaluateJavaScript("window.edits")
+            XCTAssertEqual(edits as? Int, 1, editor)
+        }
+    }
+
+    @MainActor func testPasteWithTrustedTypes() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        web.loadHTMLString("""
+            <!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+            <div contenteditable></div>
+            """, baseURL: nil)
+        while web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        for text in ["Hello 👋", String(repeating: "x", count: 4_001)] {
+            _ = try await web.evaluateJavaScript("""
+                var editor = document.querySelector("div");
+                editor.textContent = "";
+                editor.focus();
+                window.edits = [];
+                editor.oninput = event => window.edits.push(event.inputType);
+                true
+                """)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("editor.innerText")
+            try checkPaste(result, expected: text, editor: "Trusted Types")
+            let edits = try await web.evaluateJavaScript("window.edits") as? [String]
+            if text.count <= 4_000 { XCTAssertEqual(edits, ["insertText"]) }
+            else { XCTAssertEqual(edits?.count, 1) }
+        }
+    }
+
+    @MainActor func testPasteFallsBackOnlyBeforeAnEdit() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let text = String(repeating: "x", count: 4_001)
+        for (refusal, expected) in [("return false", text), ("throw new TypeError()", text),
+                                    ("field.value = 'handled'; return false", "handled")] {
+            _ = try await web.callAsyncJavaScript("""
+                const field = document.createElement("textarea");
+                document.body.replaceChildren(field);
+                field.focus();
+                document.execCommand = function(command, ...args) {
+                    if (command === "insertHTML") { \(refusal) }
+                    return Document.prototype.execCommand.call(document, command, ...args);
+                };
+                """, arguments: [:], in: nil, contentWorld: .defaultClient)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value")
+            try checkPaste(result, expected: expected, editor: refusal)
+        }
+    }
+
+    @MainActor func testPasteChoosesCommandByCharacterCount() async throws {
+        let web = WKWebView()
+        _ = try await web.callAsyncJavaScript("""
+            const field = document.createElement("textarea");
+            document.body.append(field);
+            field.focus();
+            document.execCommand = command => { field.value = command; return true; };
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let short = String(repeating: "🌊", count: 4_000)
+        for (text, expected) in [(short, "insertText"), (short + "a", "insertHTML"),
+                                 (String(repeating: "🌊 é' <b>", count: 600) + "\nSecond line", "insertHTML")] {
+            try await SurfaceEditor.paste(text, in: web)
+            let command = try await web.evaluateJavaScript("document.activeElement.value")
+            XCTAssertEqual(command as? String, expected)
+        }
+    }
+
+    private func checkPaste(_ result: Any?, expected: String, editor: String,
+                            file: StaticString = #filePath, line: UInt = #line) throws {
+        let actual = try XCTUnwrap(result as? String, editor, file: file, line: line)
+        let offset = zip(expected.unicodeScalars, actual.unicodeScalars).prefix(while: ==).count
+        let wanted = expected.unicodeScalars.dropFirst(offset).first
+        let received = actual.unicodeScalars.dropFirst(offset).first
+        func code(_ scalar: Unicode.Scalar?) -> String {
+            scalar.map { String(format: "U+%04X", $0.value) } ?? "end of text"
+        }
+        if wanted != received {
+            XCTFail("\(editor) at scalar \(offset): expected \(code(wanted)), got \(code(received))", file: file, line: line)
+        }
+    }
+
     private func image(width: Int, height: Int, gray: CGFloat) -> CGImage {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

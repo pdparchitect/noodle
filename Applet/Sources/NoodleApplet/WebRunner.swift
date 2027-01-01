@@ -376,7 +376,10 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     return try actions.perform(operation, body: body)
   }
   /// What a person watching remotely did, as real events in the page.
-  func deliver(_ input: SurfaceInput) async throws { try injector.deliver(input) }
+  func deliver(_ input: SurfaceInput) async throws {
+    if case .paste(let text) = input { return try await SurfaceEditor.paste(text, in: web) }
+    try injector.deliver(input)
+  }
   func evaluate(_ source: String) async throws -> String { try await page.evaluate(source) }
   func answer() async {
     await withCheckedContinuation { done in

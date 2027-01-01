@@ -18,6 +18,9 @@ struct LiveStream {
     private(set) var picture: LivePicture?
     private(set) var failure: String?
     private(set) var notice: SurfaceNotice?
+    private(set) var pasteAvailable = false
+    private(set) var pastePending = false
+    private(set) var pasteProblem: String?
     var changed: (() -> Void)?
     private(set) lazy var gamepad = LiveGamepad { [weak self] in self?.send(.input($0)) }
     var size: CGSize = .zero {
@@ -37,6 +40,7 @@ struct LiveStream {
 
     func close() {
         closed = true
+        resetPaste()
         changed = nil
         gamepad.controls = nil
         stream?.cancel()
@@ -55,6 +59,36 @@ struct LiveStream {
 
     func send(_ control: SurfaceControl) { stream?.send(LinkSurface.control(control)) }
 
+    // A clipboard owner can delay rendering. Check the focused view and this channel again
+    // after reading, and keep no copy for a retry or a new connection.
+    func paste(focused: () -> Bool, read: () -> String?) {
+        guard !closed, picture != nil, focused(), !pastePending else { return }
+        defer { changed?() }
+        guard pasteAvailable else {
+            pasteProblem = "Paste isn’t available on this connection."
+            return
+        }
+        let text = read()
+        guard !closed, stream != nil, picture != nil, pasteAvailable, focused() else { return }
+        guard let text else {
+            pasteProblem = "Couldn’t read text from the clipboard."
+            return
+        }
+        if let reason = SurfacePaste.rejection(for: text) {
+            pasteProblem = reason
+            return
+        }
+        pasteProblem = nil
+        pastePending = true
+        send(.input(.paste(text)))
+    }
+
+    private func resetPaste() {
+        pasteAvailable = false
+        pastePending = false
+        pasteProblem = nil
+    }
+
     private func reportSize() {
         guard size.width > 0, size.height > 0 else { return }
         send(.view(width: size.width, height: size.height))
@@ -62,9 +96,11 @@ struct LiveStream {
 
     func follow(_ channel: LiveStream) async {
         guard !closed else { return channel.cancel() }
+        resetPaste()
         stream = channel
         let worker = VideoWorker()
         defer {
+            resetPaste()
             gamepad.controls = nil
             worker.stop()
             stream?.cancel()
@@ -81,6 +117,23 @@ struct LiveStream {
                 case .opened?: reportSize()
                 case .failed(let reason)?: return fail(reason)
                 case .controls(let layout)?: gamepad.controls = layout
+                case .paste(let reply)?:
+                    switch reply {
+                    case .available(let available):
+                        pasteAvailable = available
+                        if !available && pastePending {
+                            pastePending = false
+                            pasteProblem = "Paste is no longer available."
+                        } else if available && !pastePending {
+                            pasteProblem = nil
+                        }
+                    case .accepted:
+                        pastePending = false
+                    case .failed(let reason):
+                        pastePending = false
+                        pasteProblem = reason
+                    }
+                    changed?()
                 case .notice(let value)?:
                     notice = value
                     changed?()

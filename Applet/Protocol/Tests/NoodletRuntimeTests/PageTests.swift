@@ -70,6 +70,17 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         return (page, store, root)
     }
 
+    func testHapticCallsWithoutAnOutputAreHarmless() async throws {
+        let (page, _, _) = try page(files: ["index.html": "<title>Quiet</title>"])
+        try await page.load()
+        let result = try await page.evaluate("""
+            return [noodle.features.includes('haptics'), noodle.haptics.tap('selection'),
+                    noodle.haptics.pattern([{time:0,strength:1,sharpness:0.2}]),
+                    noodle.haptics.stop(), typeof navigator.vibrate];
+            """)
+        XCTAssertEqual(result, #"[false,false,false,false,"function"]"#)
+    }
+
     /// What the system shows as playing is the noodlet, by its name and icon, until the page says what it plays.
     func testWhatPlaysIsShownAsTheNoodletUnlessThePageSays() async throws {
         let (page, _, _) = try page(files: ["index.html": "<title>Page</title><audio id=a></audio>"])

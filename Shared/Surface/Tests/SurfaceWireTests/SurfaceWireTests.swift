@@ -6,6 +6,25 @@ import Foundation
 import XCTest
 
 final class SurfaceWireTests: XCTestCase {
+    func testExplicitPasteIsWholeAndPrivate() {
+        let marker = "private-clipboard-🪴"
+        let text = marker + "\n" + String(repeating: "é", count: 6000)
+        let input = SurfaceInput.paste(text)
+        let control = SurfaceControl.input(input)
+        XCTAssertEqual(SurfaceControl(control.encoded), control)
+        XCTAssertFalse(String(describing: control).contains(marker))
+        XCTAssertFalse(String(reflecting: input).contains(marker))
+        XCTAssertNil(SurfaceControl(control.encoded.dropLast()))
+        XCTAssertNil(SurfacePaste.rejection(for: text))
+        let limit = String(repeating: "é", count: SurfacePaste.maximumBytes / 2)
+        XCTAssertNil(SurfacePaste.rejection(for: limit))
+        for invalid in ["", "\0", limit + marker] {
+            let rejection = SurfacePaste.rejection(for: invalid)
+            XCTAssertNotNil(rejection)
+            XCTAssertFalse(rejection?.contains(marker) == true)
+        }
+    }
+
     func testPlayShowsOnlyCategoriesWithControllerSupport() {
         let game = Gamepad.playCategory(category: "games", hasControls: true)
         let player = Gamepad.playCategory(category: "media", hasControls: true)

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 struct ComputerFilesScreen: View {
     /// Holds the folder, its transfer and the file to share, which last while another part of the computer shows.
     @Bindable var open: OpenComputer
+    let partSwitch: ComputerPartSwitch?
     /// The item being renamed, or nil while a new folder is named.
     @State private var renaming: LinkComputerFile?
     @State private var naming = false
@@ -49,17 +50,10 @@ struct ComputerFilesScreen: View {
         }
         .navigationTitle(files.isLoaded ? Self.title(of: files.path, on: open.name) : open.name)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu("Add", systemImage: "plus") {
-                    Button("New Folder…", systemImage: "folder.badge.plus") { ask(nil) }
-                    Group {
-                        Button("Upload Files…", systemImage: "square.and.arrow.up") { importing = true }
-                        Button("Upload Photos…", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-                    }
-                    .disabled(files.transfer != nil || preparing)
-                }
-                .disabled(!files.isLoaded)
-            }
+            if partSwitch == nil { ToolbarItem(placement: .primaryAction) { addMenu } }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let partSwitch { ComputerBar(selection: partSwitch) { addMenu }.background(.bar) }
         }
         .safeAreaInset(edge: .bottom) {
             if let transfer = files.transfer { progress(transfer) } else if preparing {
@@ -107,6 +101,18 @@ struct ComputerFilesScreen: View {
                 .ignoresSafeArea()
                 .onDisappear { shared.delete() }
         }
+    }
+
+    private var addMenu: some View {
+        Menu("Add", systemImage: "plus") {
+            Button("New Folder…", systemImage: "folder.badge.plus") { ask(nil) }
+            Group {
+                Button("Upload Files…", systemImage: "square.and.arrow.up") { importing = true }
+                Button("Upload Photos…", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+            }
+            .disabled(files.transfer != nil || preparing)
+        }
+        .disabled(!files.isLoaded)
     }
 
     /// What an item's menu offers. A link is only renamed or deleted, as the computer copies and sends files alone.

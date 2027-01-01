@@ -23,15 +23,19 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case surfaceStream = "surface-stream"
     /// A noodlet's files as one archive, read with `artifact`, for a person's device to run it itself.
     case archive
+    /// An index page or verified slices from an archive granted to this device.
+    case noodletUpdate = "noodlet-update"
     /// One call of a noodlet's page on another device on the data and secrets it keeps here.
     case store
     /// Shows the item `text` names in the noodlet's data in this Mac's Finder. Only the noodlet's own app asks.
     case reveal
     /// The sessions the caller's bots opened and then left running unused, each told once.
     case idle
+    /// A signed host reading or answering its own bot’s open permission sheet.
+    case permissionQuestions
     public var isSurface: Bool { self == .surfaceStream }
     /// Asked by Noodle and Noodle Hub for a person, never by a bot or the command.
-    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .reveal, .idle].contains(self) }
+    public var isAppOnly: Bool { [.surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle, .permissionQuestions].contains(self) }
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
@@ -84,7 +88,40 @@ public struct AppletAnnotation: Codable, Sendable, Equatable {
     }
 }
 
+public struct AppletPartRequest: Codable, Sendable {
+    public let id: String
+    public let offset: Int
+    public init(id: String, offset: Int) { self.id = id; self.offset = offset }
+}
+
+public struct AppletPartSlice: Codable, Sendable {
+    public let id: String
+    public let offset: Int
+    public let data: Data
+    public init(id: String, offset: Int, data: Data) { self.id = id; self.offset = offset; self.data = data }
+}
+
+public struct AppletPermissionQuestion: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let agentID: UUID
+    public let title: String
+    public let text: String
+    public let macOnly: Bool
+    public init(id: UUID, agentID: UUID, title: String, text: String, macOnly: Bool) {
+        self.agentID = agentID; self.title = title
+        self.id = id; self.text = text; self.macOnly = macOnly
+    }
+}
+
+public struct AppletPermissionAnswer: Codable, Sendable {
+    public let id: UUID
+    public let allow: Bool
+    public init(id: UUID, allow: Bool) { self.id = id; self.allow = allow }
+}
+
 public struct AppletRequest: Codable, Sendable {
+    public var permissionAnswer: AppletPermissionAnswer?
+    public var partRequests: [AppletPartRequest]?
     public var id = UUID()
     public var version = 1
     public var operation: AppletOperation
@@ -124,6 +161,8 @@ public struct AppletRequest: Codable, Sendable {
     public var playDisplay: UInt32?
     /// A close for this one Play launch, even if it has not returned a session yet.
     public var cancelPlay: UUID?
+    /// A person stopped this bot. Withdraw only its outstanding permission questions on this host.
+    public var cancelPermissionsFor: UUID?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
     /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
@@ -182,6 +221,17 @@ public struct AppletRequest: Codable, Sendable {
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
         }
+        if operation == .permissionQuestions {
+            guard permissionAnswer == nil || agentID != nil, owner == nil, sessionID == nil, path == nil, noodletID == nil else {
+                throw AppletError("Only the host can ask about permission for a bot.")
+            }
+        } else if permissionAnswer != nil {
+            throw AppletError("Unexpected permission answer.")
+        }
+        if cancelPermissionsFor != nil, operation != .close || owner != nil || sessionID != nil || path != nil
+            || noodletID != nil || agentID != nil || cancelPlay != nil {
+            throw AppletError("Only the host can withdraw a stopped bot’s permission questions.")
+        }
         if cancelPlay != nil, operation != .close || sessionID != nil || owner != nil {
             throw AppletError("Cancel only the requested Play launch.")
         }
@@ -235,6 +285,11 @@ public struct AppletRequest: Codable, Sendable {
 }
 
 public struct AppletResponse: Codable, Sendable {
+    public var indexDigest: String?
+    public var indexPending: Bool?
+    public var archiveBytes: Int?
+    public var permissionQuestions: [AppletPermissionQuestion]?
+    public var partSlices: [AppletPartSlice]?
     public var version = 1
     public var error: String?
     public var errorCode: String?
@@ -292,7 +347,7 @@ public struct AppletResponse: Codable, Sendable {
     /// Where a session's page and its window are while on screen, in screen coordinates.
     public var screenFrame: CGRect?
     public var windowFrame: CGRect?
-    /// On `idle`, sessions the caller's bots opened and then left running unused.
+    /// On `idle`, late permission results and reminders about sessions the caller's bots left unused.
     public var idle: [AppletIdleNotice]?
     public init(error: String? = nil, errorCode: String? = nil) {
         self.error = error
@@ -306,7 +361,7 @@ public struct AppletResponse: Codable, Sendable {
     public var preview: Data? { mediaType == "image/png" ? data : nil }
 }
 
-/// A session a bot opened and then left running unused, with the note the bot is given.
+/// A one-time notice for a bot about a session it opened.
 public struct AppletIdleNotice: Codable, Equatable, Sendable {
     public var sessionID: UUID
     public var agentID: UUID

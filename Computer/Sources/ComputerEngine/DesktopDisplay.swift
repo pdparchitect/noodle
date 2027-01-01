@@ -2,8 +2,39 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import Surface
 import SwiftUI
 import Virtualization
+
+/// One explicit paste at a time. Check the same view and computer both before reading
+/// the clipboard and on the main actor just before handing the text to the running guest.
+@MainActor final class DesktopPaste {
+    private var busy = false
+
+    func perform(in view: NSView, ready: @escaping () -> Bool,
+                 read: () -> String? = { NSPasteboard.general.string(forType: .string) },
+                 write: @escaping (String) async throws -> Void) {
+        func focused() -> Bool { view.window?.isKeyWindow == true && view.window?.firstResponder === view }
+        func report(_ message: String) {
+            guard let window = view.window, focused() else { return }
+            let alert = NSAlert()
+            alert.messageText = "Can’t Paste"
+            alert.informativeText = message
+            alert.beginSheetModal(for: window)
+        }
+        guard !busy, focused() else { return }
+        guard ready() else { report("Paste is unavailable. Check that the computer and its helper are up to date."); return }
+        busy = true
+        let text = read() ?? ""
+        if let why = SurfacePaste.rejection(for: text) { busy = false; report(why); return }
+        Task { @MainActor in
+            defer { self.busy = false }
+            guard focused(), ready() else { report("The computer is no longer available."); return }
+            do { try await write(text) }
+            catch { report("Couldn’t paste. Check the focused field and try again.") }
+        }
+    }
+}
 
 public struct VirtualMachineDisplay: NSViewRepresentable {
   let machine: VZVirtualMachine
@@ -50,6 +81,7 @@ final class DesktopMachineView: VZVirtualMachineView, DesktopDisplayView {
 
   // The Edit menu, and its ⌘C and ⌘V, reach the focused view as these actions.
   @objc func copy(_ sender: Any?) { transfer(copying: true) }
+  private let pasteAction = DesktopPaste()
   @objc func paste(_ sender: Any?) { transfer(copying: false) }
 
   // Without a menu item the keys arrive here, where the guest would otherwise get them.
@@ -65,7 +97,7 @@ final class DesktopMachineView: VZVirtualMachineView, DesktopDisplayView {
   }
 
   private func clipboardKey(_ event: NSEvent) -> Bool? {
-    guard native != nil, event.type == .keyDown,
+    guard window?.firstResponder === self, native != nil, event.type == .keyDown,
           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return nil }
     switch event.charactersIgnoringModifiers?.lowercased() {
     case "c": return true
@@ -77,11 +109,13 @@ final class DesktopMachineView: VZVirtualMachineView, DesktopDisplayView {
   private func transfer(copying: Bool) {
     guard let native else { return }
     let pasteboard = pasteboard
+    if !copying {
+      pasteAction.perform(in: self, ready: { self.native === native && native.machine != nil },
+                read: { pasteboard.string(forType: .string) }, write: { try await native.surface.paste($0) })
+      return
+    }
     Task { @MainActor in
-      if !copying {
-        guard let text = pasteboard.string(forType: .string) else { return }
-        try? await native.surface.paste(text)
-      } else if let text = try? await native.surface.copy(), !text.isEmpty {
+      if let text = try? await native.surface.copy(), !text.isEmpty {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
       }

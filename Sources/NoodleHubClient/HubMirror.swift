@@ -1042,13 +1042,13 @@ import Observation
         let hosted = Task { await hosting.run() }
         let relayed = Task { await relayOwnReactionsAndEffects() }
         defer { hosted.cancel(); relayed.cancel() }
-        var delay: Duration = .seconds(1)
-        while !Task.isCancelled {
+        await pairing.follow(backoff: HubBackoff(longest: .seconds(60), jitter: { 1 })) { [self] in
+            var opened = false
             do {
                 let events = try await pairing.subscribe()
                 isConnected = true
                 hosting.isConnected = true
-                delay = .seconds(1)
+                opened = true
                 await sync()
                 for try await event in events {
                     hosting.heard(event)
@@ -1111,12 +1111,11 @@ import Observation
                     }
                 }
             } catch {
-                self.error = error.localizedDescription
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
             isConnected = false
             hosting.isConnected = false
-            try? await Task.sleep(for: delay)
-            delay = min(delay * 2, .seconds(60))
+            return opened
         }
         isConnected = false
         hosting.isConnected = false

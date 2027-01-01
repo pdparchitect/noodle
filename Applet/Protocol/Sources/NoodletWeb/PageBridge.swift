@@ -26,6 +26,7 @@ import NoodletFormat
     public private(set) var stopped = false
     /// The noodlet's data and secrets.
     public let store: any NoodletStore
+    private let haptics: NoodletHaptics?
     private let network: WebNetwork
     private let offline: Bool
     private let log: (String, String) -> Void
@@ -34,20 +35,24 @@ import NoodletFormat
     /// as it declared; `features` are what the app adds to those every page has; `cache` keeps what its
     /// web requests may use again.
     public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false, cache: URLCache? = nil,
-                responses: NoodletResponses? = nil, tokened: Bool = false, log: @escaping (String, String) -> Void) {
+                responses: NoodletResponses? = nil, tokened: Bool = false, haptics: NoodletHaptics? = nil,
+                log: @escaping (String, String) -> Void) {
         token = tokened ? UUID().uuidString + UUID().uuidString : nil
         self.store = store
         self.offline = offline
         self.responses = responses ?? NoodletResponses()
         self.log = log
         network = WebNetwork(localNetwork: localNetwork, cache: cache)
-        self.features = offline ? ["storage", "data"] + features : Self.commonFeatures + (localNetwork ? ["local-network"] : []) + features
+        self.haptics = haptics
+        let common = offline ? ["storage", "data"] : Self.commonFeatures + (localNetwork ? ["local-network"] : [])
+        self.features = common + features + (haptics == nil ? [] : ["haptics"])
     }
 
     /// Ends the page's web requests and the responses it never read.
     public func stop() {
         guard !stopped else { return }
         stopped = true
+        haptics?.stop()
         network.stop()
         responses.discard()
     }
@@ -59,6 +64,8 @@ import NoodletFormat
                 throw AppletError("Unavailable in offline applets.")
             }
             switch operation {
+            case "haptics":
+                return (!stopped && haptics?.play(body) == true, nil)
             case "fetch":
                 // The body waits in a file, for the page to read from the package's own site.
                 var reply = try await network.fetch(body)

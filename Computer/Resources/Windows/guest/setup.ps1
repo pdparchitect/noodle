@@ -5,7 +5,7 @@ $n = 'C:\noodle'
 Start-Transcript -Path "$n\setup.log" -Append
 $csc = "$env:WINDIR\Microsoft.NET\FrameworkArm64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" }
-& $csc /nologo /target:winexe /optimize+ /r:System.Web.Extensions.dll "/out:$n\NoodleAgent.exe" "$n\NoodleAgent.cs"
+& $csc /nologo /target:winexe /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll "/out:$n\NoodleAgent.exe" "$n\NoodleAgent.cs"
 
 powercfg /change monitor-timeout-ac 0
 powercfg /change standby-timeout-ac 0

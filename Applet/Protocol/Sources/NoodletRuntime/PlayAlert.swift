@@ -10,10 +10,24 @@ import Surface
     /// Applet may be asking over a loading window that belongs to Noodle.
     @TaskLocal public static var display: UInt32?
 
-    public static func ask(_ alert: NSAlert, permission: Bool = false) async -> Bool {
+    public static func ask(_ alert: NSAlert, permission: Bool = false, cancellable: Bool = false) async -> Bool {
         guard !Task.isCancelled else { return false }
         let play = NSApp.windows.compactMap { $0 as? PlayWindow }.first { $0.isVisible && $0.playing != nil }
-        guard let display = display ?? play?.display else { return alert.runModal() == .alertFirstButtonReturn }
+        guard let display = display ?? play?.display else {
+            guard cancellable else { return alert.runModal() == .alertFirstButtonReturn }
+            // A bot can ask with no window open. A sheet on a small transparent anchor
+            // leaves the main actor free for the command's deadline and for Close.
+            let anchor = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            anchor.isReleasedWhenClosed = false
+            anchor.isOpaque = false
+            anchor.backgroundColor = .clear
+            anchor.hasShadow = false
+            anchor.center()
+            anchor.orderFront(nil)
+            defer { anchor.close() }
+            return await askSheet(alert, over: anchor)
+        }
         let question = Question(alert, permission: permission)
         let window = alert.window
         let key = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
@@ -53,7 +67,19 @@ import Surface
             parent.orderFront(nil)
         }
         defer { if parent !== play { parent.close() } }
-        let response = await alert.beginSheetModal(for: parent)
+        return await askSheet(alert, over: parent)
+    }
+
+    private static func askSheet(_ alert: NSAlert, over parent: NSWindow) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let window = alert.window
+        let response = await withTaskCancellationHandler {
+            await alert.beginSheetModal(for: parent)
+        } onCancel: {
+            Task { @MainActor in
+                window.sheetParent?.endSheet(window, returnCode: .cancel)
+            }
+        }
         return response == .alertFirstButtonReturn && !Task.isCancelled
     }
 

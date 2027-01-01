@@ -8,6 +8,54 @@ import XCTest
 
 /// Reaching a Hub again, as a client's Try Again asks.
 extension ChatsTests {
+    func testNetworkChangeEndsTheWaitAndChecksInWithoutWaitingForTheNextInterval() async throws {
+        let list = try await joined()
+        let pairing = try XCTUnwrap(list.memberships.hubs.first)
+        let waits = Waits()
+        var attempts = 0
+        let following = Task {
+            await pairing.follow(pause: { _ in
+                await waits.count()
+                try await Task.sleep(for: .seconds(60))
+            }) {
+                attempts += 1
+                return false
+            }
+        }
+        defer { following.cancel() }
+        let end = ContinuousClock.now + .seconds(5)
+        while await waits.number < 1, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+        list.memberships.networkChanged()
+        try await waitUntil { attempts == 2 && self.hub.requests.contains { if case .status = $0 { true } else { false } } }
+    }
+
+    func testNetworkChangeInterruptsAnOpenSubscriptionWithoutAnExtraBackoff() async throws {
+        let pairing = try await joinedChats().pairing
+        var attempts = 0
+        let waits = Waits()
+        let following = Task {
+            await pairing.follow(pause: { _ in
+                await waits.count()
+                try await Task.sleep(for: .seconds(60))
+            }) {
+                attempts += 1
+                try? await Task.sleep(for: .seconds(60))
+                return true
+            }
+        }
+        defer { following.cancel() }
+        try await waitUntil { attempts == 1 }
+        pairing.networkChanged()
+        try await waitUntil { attempts == 2 }
+        let count = await waits.number
+        XCTAssertEqual(count, 0)
+        following.cancel()
+        await following.value
+        pairing.networkChanged()
+        await Task.yield()
+        XCTAssertEqual(attempts, 2)
+    }
+
     func testTryingAgainEndsTheWaitBeforeTheNextTry() async throws {
         let joined = try await joinedChats()
         hub.stop()

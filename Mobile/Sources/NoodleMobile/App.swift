@@ -10,6 +10,7 @@ import UIKit
 struct NoodleMobileApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @Environment(\.scenePhase) private var phase
+    @State private var floatingWindow = FloatingWindow()
     @State private var notifications = HubNotifications()
     @State private var hubs: HubMemberships
     /// The first Hub joined, until its welcome is done.
@@ -28,9 +29,11 @@ struct NoodleMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
+            @Bindable var search = PhoneSearch.shared
             Group {
                 if hubs.hubs.isEmpty {
                     JoinView()
+                        .modifier(PhoneSearchSource(chats: [], ready: true) { _ in })
                 } else if let welcoming {
                     HubWelcomeView(pairing: welcoming) { group in
                         if let group { delegate.opening = NotificationRoute(topic: PushTopic.topic(for: welcoming), conversation: group.id) }
@@ -41,6 +44,10 @@ struct NoodleMobileApp: App {
                 }
             }
             .environment(hubs)
+            .environment(floatingWindow)
+            .alert("This item is no longer available.", isPresented: $search.unavailable) {
+                Button("OK", role: .cancel) {}
+            }
             // Only a phone with no other Hub is welcomed; the welcome makes the team only for someone with no bots there.
             .onChange(of: hubs.hubs.count) { before, after in
                 if before == 0, after == 1 { welcoming = hubs.hubs.first }
@@ -53,7 +60,11 @@ struct NoodleMobileApp: App {
             // A bot tapped in a widget opens like a tapped notification, and its call button calls the bot as well.
             // Any other link is an invitation, opened from Messages, Mail or a QR code in the Camera app.
             .onOpenURL { url in
-                if let link = WidgetLink(url: url) {
+                if let target = WidgetNoodlet.target(url) {
+                    if let hub = hubs.hubs.first(where: { CurrentHub.space(of: $0) == target.hub }) {
+                        delegate.opening = NotificationRoute(topic: PushTopic.topic(for: hub), conversation: target.id, noodlet: target.id)
+                    }
+                } else if let link = WidgetLink(url: url) {
                     if let route = CurrentHub.route(to: link, in: hubs.hubs) { delegate.opening = route }
                 } else {
                     hubs.offer(url.absoluteString)
@@ -74,7 +85,15 @@ struct NoodleMobileApp: App {
                 Text("Hub key \(invitation.hubKey.fingerprint)")
             }
             .task { await hubs.stayConnected() }
+            .onChange(of: phase, initial: true) { old, next in
+                hubs.setForeground(next == .active)
+                if old == .background { for hub in hubs.hubs { hub.resume() } }
+            }
             .task { await CallPushes.shared.keepGrants(hubs) }
+            .task(id: NotificationKey(hubs: hubs.hubs.map(CurrentHub.name), active: phase == .active)) {
+                guard phase == .active, let shelf = BotWidgetShelf.configured() else { return }
+                await CallPushes.shared.keepWidgetAccess(hubs, shelf: shelf)
+            }
             // Again each time the app comes back, since notifications may have been turned off or on in Settings.
             .task(id: NotificationKey(hubs: hubs.hubs.map(CurrentHub.name), active: phase == .active)) {
                 guard phase == .active else { return }
@@ -84,6 +103,10 @@ struct NoodleMobileApp: App {
             }
         }
         .commands { NoodleCommands() }
+        WindowGroup("Noodlet", id: "noodlet", for: UUID.self) { $id in
+            NoodletWindow(id: id, window: floatingWindow)
+        }
+        .handlesExternalEvents(matching: [])
     }
 }
 
@@ -102,6 +125,6 @@ private struct NotificationKey: Equatable {
     /// A widget's bot on a Hub this phone is in; nil once the Hub is left.
     static func route(to link: WidgetLink, in pairings: [HubPairing]) -> NotificationRoute? {
         pairings.first { space(of: $0) == link.hub }
-            .map { NotificationRoute(topic: PushTopic.topic(for: $0), conversation: link.conversationID, call: link.call) }
+            .map { NotificationRoute(topic: PushTopic.topic(for: $0), conversation: link.conversationID, call: link.call, widgetRequest: link.request) }
     }
 }
