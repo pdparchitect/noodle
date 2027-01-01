@@ -210,6 +210,13 @@ import ProductIdentity
     }
 
     let hasHubs = false
+    /// Include pinned groups, regardless of which space the window is showing.
+    func profileDate(_ id: UUID) -> Date? {
+        guard let store, let chat = store.conversations.first(where: { $0.id == id }),
+              chat.kind == .group, chat.keptOn == nil else { return nil }
+        return store.lastMessageDate(of: chat)
+    }
+
     var listedChatIDs: Set<String> { Set(store?.conversations.map { $0.id.uuidString } ?? []) }
 
     func sections(matching text: String) -> [ChatSection] {

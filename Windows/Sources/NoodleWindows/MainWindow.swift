@@ -290,6 +290,11 @@ import WinUI
             }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
+                profile.localDate = { [weak local] in local?.profileDate($0) }
+                profile.openGroup = { [weak self] id in
+                    guard let self, self.source.chat(id) != nil else { return }
+                    self.openWindow(id)
+                }
                 profile.reply = { [weak self] in self?.conversation.reply(to: $0) }
             }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
@@ -1391,6 +1396,11 @@ import WinUI
             opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
+                profile.localDate = { [weak local] in local?.profileDate($0) }
+                profile.openGroup = { [weak self] id in
+                    guard let self, self.source.chat(id) != nil else { return }
+                    self.openWindow(id)
+                }
                 profile.reply = { [weak pane = opened.pane] in pane?.reply(to: $0) }
             }
             opened.pane.kick = { bot, id in Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) } }

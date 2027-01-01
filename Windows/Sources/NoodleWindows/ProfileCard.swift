@@ -29,6 +29,8 @@ import WinUI
     var usage: ((Foundation.UUID) -> Void)?
     /// Message: opens a conversation, by its sidebar ID, from a profile shown elsewhere.
     var openChat: ((String) -> Void)?
+    var openGroup: ((String) -> Void)?
+    var localDate: ((Foundation.UUID) -> Date?)?
     /// Reply: addresses a group's member, by name, in the group on screen.
     var reply: ((String) -> Void)?
 
@@ -119,6 +121,7 @@ import WinUI
             var runsOn = bot.draft.provider
             if let harness { runsOn = harness.profileName.map { "\(harness.providerName) (\($0))" } ?? harness.providerName }
             line("Runs", [runsOn, model ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            addGroups(of: bot, in: subject, to: actions, closing: flyout)
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
@@ -145,6 +148,96 @@ import WinUI
         }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
         return card
+    }
+
+    struct Membership {
+        let id: Foundation.UUID
+        let chat: String
+        let title: String
+        let date: Date
+    }
+
+    static func memberships(of bot: Foundation.UUID, in groups: [LinkGroup],
+                            destination: (LinkGroup) -> (String, Date)?) -> [Membership] {
+        var targets: [Foundation.UUID: (String, Date)] = [:]
+        for group in groups where group.draft.keptAs == nil && group.draft.botIDs.contains(bot) {
+            targets[group.id] = destination(group)
+        }
+        let visible = groups.filter { targets[$0.id] != nil }
+        return BotGroups.list(for: bot, in: visible, members: \.draft.botIDs, archivedAt: \.archivedAt,
+                              lastMessageDate: { targets[$0.id]?.1 ?? $0.createdAt }).compactMap { group in
+            guard let (chat, date) = targets[group.id] else { return nil }
+            return Membership(id: group.id, chat: chat, title: HubThread.group(group).name, date: date)
+        }
+    }
+
+    private func groups(of bot: Foundation.UUID, on subject: Subject) -> [Membership] {
+        Self.memberships(of: bot, in: subject.actions.groups) { group in
+            if let hub = subject.actions as? HubChats {
+                let thread = HubThread.group(group)
+                return (HubSource.id(HubList.Row(chats: hub, thread: thread).id), hub.recency(of: thread))
+            }
+            guard let date = localDate?(group.id) else { return nil }
+            return (group.id.uuidString, date)
+        }
+    }
+
+    private func addGroups(of bot: LinkBot, in subject: Subject, to actions: StackPanel, closing flyout: Flyout) {
+        let groups = groups(of: bot.id, on: subject)
+        guard !groups.isEmpty, let openGroup else { return }
+        let title = "Groups (\(groups.count))"
+        let rows = StackPanel()
+        rows.spacing = 2
+        for group in groups {
+            let row = Button()
+            row.horizontalAlignment = .stretch
+            row.horizontalContentAlignment = .stretch
+            let content = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid x:Name="Avatar" Width="28" Height="28"/>
+              <TextBlock Grid.Column="1" x:Name="Label" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" x:Name="Date" Style="{StaticResource CaptionTextBlockStyle}"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            </Grid>
+            """) as! Grid
+            (Xaml.find(content, "Avatar") as Grid).children.append(BotAvatar.element(.group(group.id), name: group.title, size: 28))
+            (Xaml.find(content, "Label") as TextBlock).text = group.title
+            (Xaml.find(content, "Date") as TextBlock).text = SidebarTimestamp.text(for: group.date)
+            row.content = content
+            try? AutomationProperties.setName(row, group.title)
+            let original = subject.chat, botID = bot.id
+            row.click.addHandler { [weak self] _, _ in
+                try? flyout.hide()
+                Task { @MainActor in
+                    guard let self, let current = self.find(original), current.thread.bot?.id == botID,
+                          self.groups(of: botID, on: current).contains(where: { $0.chat == group.chat && $0.id == group.id }) else { return }
+                    openGroup(group.chat)
+                }
+            }
+            rows.children.append(row)
+        }
+        if BotGroups.showsInline(count: groups.count) {
+            let label = TextBlock()
+            label.text = title
+            actions.children.append(label)
+            actions.children.append(rows)
+        } else {
+            let button = Button()
+            button.content = title
+            button.horizontalAlignment = .stretch
+            let list = Flyout()
+            let scroll = ScrollViewer()
+            scroll.width = 320
+            scroll.maxHeight = 400
+            scroll.content = rows
+            list.content = scroll
+            button.flyout = list
+            actions.children.append(button)
+        }
     }
 
     /// Suspend, with how long, or Unsuspend while it is.
