@@ -48,7 +48,7 @@ import NoodleRuntime
     /// The reactions offered on a message; none where they cannot be changed.
     var reactions: [String] { get }
     /// Adds the person's reaction, or takes it back.
-    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart?) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
     /// A picture of a file that is not one itself, such as a document's first page, without fetching the file; nil without one.
@@ -358,6 +358,10 @@ struct ShownMessage: Equatable {
     let isMine: Bool
     let attachments: [ShownAttachment]
     let reactions: [ShownReaction]
+    var showsBody: Bool {
+        toolRequest == nil && !(share != nil && isMine)
+            && VoiceMessage.showsText(body, recordings: attachments.map { $0.voice != nil })
+    }
     /// How far the person's own message got, if there is anything to say.
     let delivery: String?
     let canReact: Bool
@@ -425,6 +429,7 @@ struct ShownReaction: Equatable {
     let count: Int
     let isMine: Bool
     let names: String
+    var part: ReactionPart? = nil
 }
 
 /// A local conversation has a bare UUID. HubSource prefixes its IDs with the Hub key and a slash.
@@ -614,8 +619,8 @@ struct ShownReaction: Equatable {
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
     func stop(_ id: String) async throws { try await owner(id).stop(id) }
-    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
-        try await owner(id).setReaction(emoji, present: present, on: message, in: id)
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart?) async throws {
+        try await owner(id).setReaction(emoji, present: present, on: message, in: id, part: part)
     }
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
         try await owner(id).file(of: attachment, in: id)

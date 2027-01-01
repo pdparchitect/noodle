@@ -1183,6 +1183,7 @@ import WinUI
     /// A message's picture, author, time, task and words, here and in the choosers' previews.
     static func messageElement(_ message: ShownMessage, mentions: [ShownMention] = [],
                                open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil,
+                               decorate: ((Int, FrameworkElement, StackPanel) -> Void)? = nil,
                                saveTable: ((MessageTable) -> Void)? = nil) -> Grid {
         let row = Xaml.load(Self.messageRow) as! Grid
         let picture: Grid = Xaml.find(row, "Picture")
@@ -1196,9 +1197,9 @@ import WinUI
         }
         // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
         // What the person shared shows as its card; a bot's request says why in its own words above one.
-        if message.toolRequest == nil, !(message.share != nil && message.isMine), VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
+        if message.showsBody {
             let body: Grid = Xaml.find(row, "Body")
-            body.children.append(MessageBody.element(message.body, mentions: mentions, open: open) { table in saveTable?(table) })
+            body.children.append(MessageBody.element(message.body, mentions: mentions, open: open, decorate: decorate) { table in saveTable?(table) })
         }
         return row
     }
@@ -1209,7 +1210,39 @@ import WinUI
         if showProfile != nil {
             open = { [weak self] (mention: ShownMention, target: FrameworkElement) in self?.showProfile?(mention.chat, target, id) }
         }
-        let row = Self.messageElement(message, mentions: mentions, open: open) { [weak self] table in self?.saveTable?(table) }
+        let parts = message.showsBody ? MessageSegment.reactionParts(in: message.body, layout: MessageBody.layout) : []
+        let multiple = parts.count + message.attachments.count > 1
+        var remaining: [ShownReaction] = []
+        var textReactions: [Int: [ShownReaction]] = [:]
+        var fileReactions: [UUID: [ShownReaction]] = [:]
+        for reaction in message.reactions {
+            if let file = reaction.part?.attachmentID, message.attachments.contains(where: { $0.id == file }) {
+                fileReactions[file, default: []].append(reaction)
+            } else if let index = reaction.part?.segmentIndex(in: message.body, layout: MessageBody.layout) {
+                textReactions[index, default: []].append(reaction)
+            } else {
+                remaining.append(reaction)
+            }
+        }
+        func badges(_ selected: [ShownReaction]?, under panel: StackPanel) {
+            guard let selected else { return }
+            let strip = StackPanel()
+            strip.orientation = .horizontal
+            strip.spacing = 4
+            showReactions(selected, in: strip, on: message, in: id)
+            panel.children.append(strip)
+        }
+        let row = Self.messageElement(message, mentions: mentions, open: open, decorate: { [self] index, element, panel in
+            // Keep the table's CSV actions. A single bubble uses the row's existing menu.
+            let existing = element.contextFlyout as? MenuFlyout
+            if multiple || existing != nil {
+                let menu = existing ?? copyMenu(message.body)
+                let part = multiple && parts.indices.contains(index) ? parts[index] : nil
+                addReactions(to: menu, on: message, in: id, part: part)
+                element.contextFlyout = menu
+            }
+            badges(textReactions.removeValue(forKey: index), under: panel)
+        }, saveTable: { [weak self] table in self?.saveTable?(table) })
         // A bot's picture opens its profile, as on the Mac.
         if let chat = message.authorChat, showProfile != nil {
             let holder: Grid = Xaml.find(row, "Picture")
@@ -1237,16 +1270,20 @@ import WinUI
                 if !DesktopSource.isLocal(id), LiveCard.item(in: attachment.url) != nil, let openLiveCard {
                     live = { openLiveCard(attachment, id) }
                 }
+                let element: FrameworkElement
                 if let live, let noodletPreview, case .noodlet? = LiveCard.item(in: attachment.url),
                    let button = NoodletHover.button(title: attachment.title ?? "Noodlet", image: attachment.image,
                                                     load: { await noodletPreview(attachment, id) }, open: live) {
-                    list.children.append(button)
-                    continue
-                }
-                let element = AttachmentView.element(attachment, in: id, file: { [source] in try await source.file(of: attachment, in: id) },
+                    element = button
+                } else {
+                    element = AttachmentView.element(attachment, in: id, file: { [source] in try await source.file(of: attachment, in: id) },
                                                      thumbnail: { [source] in await source.thumbnail(of: attachment, in: id) }, live: live)
-                if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
+                }
+                let menu = attachmentMenu(attachment, in: id, element: element) ?? copyMenu(message.body)
+                addReactions(to: menu, on: message, in: id, part: multiple ? ReactionPart(attachmentID: attachment.id) : nil)
+                element.contextFlyout = menu
                 list.children.append(element)
+                badges(fileReactions[attachment.id], under: list)
             }
             list.visibility = .visible
         }
@@ -1261,26 +1298,13 @@ import WinUI
                                                           end: { [weak self] in self?.endShare($0, in: id) }))
             list.visibility = .visible
         }
-        let canReact = message.canReact && !source.reactions.isEmpty
-        if !message.reactions.isEmpty {
-            let list: StackPanel = Xaml.find(row, "Reactions")
-            for reaction in message.reactions {
-                let emoji = reaction.emoji
-                let change: ((String) -> Void)? = canReact ? { [weak self] replacement in
-                    self?.changeReaction(emoji, to: replacement, on: message.id, in: id)
-                } : nil
-                let remove: (() -> Void)? = canReact ? { [weak self] in self?.react(emoji, present: false, on: message.id, in: id) } : nil
-                list.children.append(ReactionView.element(reaction, choices: source.reactions, change: change, remove: remove))
-            }
-            list.visibility = .visible
+        // Legacy reactions and targets this layout can't show stay in the original row.
+        remaining.append(contentsOf: textReactions.values.joined())
+        if !remaining.isEmpty {
+            showReactions(remaining, in: Xaml.find(row, "Reactions"), on: message, in: id)
         }
-        // Right-click, or Shift+F10: the reactions, then Copy, as the Mac's menu.
-        let menu = MenuFlyout()
-        addReactions(to: menu, on: message, in: id)
-        let copy = MenuFlyoutItem()
-        copy.text = "Copy"
-        copy.click.addHandler { _, _ in Clipboard.copy(message.body) }
-        menu.items.append(copy)
+        let menu = copyMenu(message.body)
+        addReactions(to: menu, on: message, in: id, part: nil)
         row.contextFlyout = menu
         if let delivery = message.delivery {
             let label: TextBlock = Xaml.find(row, "Delivery")
@@ -1300,36 +1324,59 @@ import WinUI
         return row
     }
 
+    private func copyMenu(_ body: String) -> MenuFlyout {
+        let menu = MenuFlyout()
+        let copy = MenuFlyoutItem()
+        copy.text = "Copy"
+        copy.click.addHandler { _, _ in Clipboard.copy(body) }
+        menu.items.append(copy)
+        return menu
+    }
+
+    private func showReactions(_ reactions: [ShownReaction], in list: StackPanel, on message: ShownMessage, in id: String) {
+        let canReact = message.canReact && !source.reactions.isEmpty
+        for reaction in reactions {
+            let change: ((String) -> Void)? = canReact ? { [weak self] replacement in
+                self?.changeReaction(reaction.emoji, to: replacement, on: message.id, in: id, part: reaction.part)
+            } : nil
+            let remove: (() -> Void)? = canReact ? { [weak self] in
+                self?.react(reaction.emoji, present: false, on: message.id, in: id, part: reaction.part)
+            } : nil
+            list.children.append(ReactionView.element(reaction, choices: source.reactions, change: change, remove: remove))
+        }
+        list.visibility = .visible
+    }
+
     /// React: the Mac's twelve, each checked once the person chose it, which choosing again takes back, then Other Emoji…
     /// for any other, as the Mac's More Emoji…; then a separator before the rest of the menu, at its top.
-    private func addReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
+    private func addReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String, part: ReactionPart?) {
         guard message.canReact && !source.reactions.isEmpty else { return }
         let react = MenuFlyoutSubItem()
         react.text = "React"
         react.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE76E;"/>"#) as? IconElement
         for emoji in source.reactions {
             let item = MenuFlyoutItem()
-            let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
+            let mine = message.reactions.contains { $0.emoji == emoji && $0.part == part && $0.isMine }
             item.text = emoji
             if mine {
                 item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
             }
             item.click.addHandler { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.react(emoji, present: !mine, on: message.id, in: id) }
+                MainActor.assumeIsolated { self?.react(emoji, present: !mine, on: message.id, in: id, part: part) }
             }
             react.items.append(item)
         }
         react.items.append(MenuFlyoutSeparator())
         let other = MenuFlyoutItem()
         other.text = "Other Emoji…"
-        other.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.reactWithOtherEmoji(on: message.id, in: id) } }
+        other.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.reactWithOtherEmoji(on: message.id, in: id, part: part) } }
         react.items.append(other)
         menu.items.insertAt(0, MenuFlyoutSeparator())
         menu.items.insertAt(0, react)
     }
 
     /// Any emoji, from Windows' emoji panel, which opens over a box for it, as the Mac's More Emoji… opens its picker.
-    private func reactWithOtherEmoji(on message: UUID, in id: String) {
+    private func reactWithOtherEmoji(on message: UUID, in id: String, part: ReactionPart?) {
         Task { @MainActor in
             let dialog = Dialog.load("""
             <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -1348,12 +1395,11 @@ import WinUI
             }
             guard await Dialog.show(dialog) == .primary,
                   let emoji = box.text.trimmingCharacters(in: .whitespacesAndNewlines).first.map(String.init) else { return }
-            react(emoji, present: true, on: message, in: id)
+            react(emoji, present: true, on: message, in: id, part: part)
         }
     }
 
-    /// Copy acts on the file, while a reaction belongs to the whole message.
-    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String,
+    private func attachmentMenu(_ attachment: ShownAttachment, in id: String,
                                 element: FrameworkElement) -> MenuFlyout? {
         guard attachment.isFile, let act = attachmentAction else { return nil }
         let menu = MenuFlyout()
@@ -1380,20 +1426,19 @@ import WinUI
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
         }
-        addReactions(to: menu, on: message, in: id)
         return menu
     }
 
-    private func react(_ emoji: String, present: Bool, on message: UUID, in id: String) {
-        perform { [source] in try await source.setReaction(emoji, present: present, on: message, in: id) }
+    private func react(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart?) {
+        perform { [source] in try await source.setReaction(emoji, present: present, on: message, in: id, part: part) }
     }
 
     /// Swaps the person's reaction for another, as the Mac's Change Reaction does: the new one first, then the old taken back.
-    private func changeReaction(_ emoji: String, to replacement: String, on message: UUID, in id: String) {
+    private func changeReaction(_ emoji: String, to replacement: String, on message: UUID, in id: String, part: ReactionPart?) {
         guard emoji != replacement else { return }
         perform { [source] in
-            try await source.setReaction(replacement, present: true, on: message, in: id)
-            try await source.setReaction(emoji, present: false, on: message, in: id)
+            try await source.setReaction(replacement, present: true, on: message, in: id, part: part)
+            try await source.setReaction(emoji, present: false, on: message, in: id, part: part)
         }
     }
 

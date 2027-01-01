@@ -110,6 +110,31 @@ struct LocalRuntimeTests {
         #expect(groups?.first?.isMine == true)
     }
 
+    @Test func sameReactionOnTwoQuestionsAndWholeMessageIsIndependent() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        let message = ChatMessage(conversationID: ada.conversation.id, author: .agent(ada.agent.id),
+                                  body: "Keep it?\n\nSend it?", delivery: .delivered)
+        try runtime.repository.append(message)
+        let source = StoreSource(folder: folder, runtime: runtime)
+        let id = ada.conversation.id.uuidString
+        let parts = MessageSegment.reactionParts(in: message.body, layout: MessageBody.layout)
+        try #require(parts.count == 2)
+        try await source.setReaction("👍", present: true, on: message.id, in: id)
+        for part in parts { try await source.setReaction("👍", present: true, on: message.id, in: id, part: part) }
+        try await source.setReaction("👍", present: false, on: message.id, in: id, part: parts[0])
+        let saved = try #require(try runtime.repository.loadMessages(conversationID: ada.conversation.id).first { $0.id == message.id })
+        #expect(saved.reactionGroups.map(\.part) == [nil, parts[1]])
+        #expect(saved.reactionChanges?.last?.part == parts[0])
+        let reloaded = StoreSource(folder: folder, runtime: runtime)
+        let shown = try #require(reloaded.chat(id)?.messages.first { $0.id == message.id })
+        #expect(shown.reactions.map(\.part) == [nil, parts[1]])
+        #expect(shown.reactions.allSatisfy { $0.count == 1 && $0.isMine })
+    }
+
     @Test func cancelledCardSignInRemovesOnlyItsOwnDraftAndCanRetry() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -383,12 +383,12 @@ import ProductIdentity
         } else {
             picture = .person(author)
         }
-        var emojis: [String] = []
-        for reaction in message.reactions where !emojis.contains(reaction.emoji) { emojis.append(reaction.emoji) }
-        let reactions = emojis.map { emoji in
-            let chosen = message.reactions.filter { $0.emoji == emoji }
-            return ShownReaction(emoji: emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
-                                 names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "))
+        var reactions: [ShownReaction] = []
+        for reaction in message.reactions {
+            guard !reactions.contains(where: { $0.emoji == reaction.emoji && $0.part == reaction.part }) else { continue }
+            let chosen = message.reactions.filter { $0.emoji == reaction.emoji && $0.part == reaction.part }
+            reactions.append(ShownReaction(emoji: reaction.emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
+                                           names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "), part: reaction.part))
         }
         let status = chats.pairing.status
         let attachments = message.attachments.filter { $0.isShown(on: status) }.map {
@@ -612,10 +612,10 @@ import ProductIdentity
     var reactions: [String] { ReactionGroup.choices.flatMap { $0 } }
 
     /// The Hub takes a reaction as a change from what the message has, so only one that differs is sent.
-    func setReaction(_ emoji: String, present: Bool, on messageID: UUID, in id: String) async throws {
+    func setReaction(_ emoji: String, present: Bool, on messageID: UUID, in id: String, part: ReactionPart?) async throws {
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }),
-              message.reactions.contains(LinkReaction(author: .you, emoji: emoji)) != present else { return }
-        try await row.chats.toggleReaction(emoji, on: message)
+              message.reactions.contains(LinkReaction(author: .you, emoji: emoji, part: part)) != present else { return }
+        try await row.chats.toggleReaction(emoji, on: message, part: part)
     }
 
     /// Fetched once into the app's own folder, one folder per file, and opened from there after. A file comes down
