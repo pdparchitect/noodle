@@ -73,6 +73,8 @@ private actor WelcomeHub {
                                            models: [LinkModel(id: "gpt-5", name: "GPT-5")], restrictsModels: true)
 
     private func joined(_ hub: WelcomeHub) async throws -> (HubWelcome, LinkServer) {
+        await TestHubPairing.begin()
+        defer { TestHubPairing.end() }
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: { _ in true }) { _, data in
             .response(LinkProtocol.encode(await hub.reply(to: data)))

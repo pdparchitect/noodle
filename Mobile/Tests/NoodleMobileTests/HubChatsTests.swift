@@ -604,6 +604,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
         .appendingPathComponent(UUID().uuidString),
                         admits: @escaping @Sendable (LinkPublicKey) -> Bool = { _ in true },
                         spaceList: SpaceList? = nil) async throws -> (HubChats, LinkServer) {
+        await TestHubPairing.begin()
+        defer { TestHubPairing.end() }
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: admits) { _, data in
             if case .success(.subscribe) = LinkProtocol.decode(data) {

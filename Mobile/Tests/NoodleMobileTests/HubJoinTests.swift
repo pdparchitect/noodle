@@ -5,9 +5,34 @@ import Foundation
 import HubLink
 import Testing
 
+/// Keep loopback handshakes from competing with every other test on the main actor.
+/// Release the slot as soon as pairing finishes, even when a test keeps two Hubs open.
+@MainActor enum TestHubPairing {
+    private static var available = 4
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    static func begin() async {
+        if available > 0 {
+            available -= 1
+        } else {
+            await withCheckedContinuation { waiting.append($0) }
+        }
+    }
+
+    static func end() {
+        if waiting.isEmpty {
+            available += 1
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+}
+
 /// Joins a Hub running in the test over QUIC, as the phone joins a Mac's Hub.
 @MainActor @Suite struct HubJoinTests {
     @Test func anInvitationJoinsTheHubAndShowsWhoIJoinedAs() async throws {
+        await TestHubPairing.begin()
+        defer { TestHubPairing.end() }
         let hubIdentity = LinkIdentity(), join = LinkIdentity()
         // Like a real Hub, only the invitation's key gets in, and the device proves the key it pairs.
         let server = try LinkServer(identity: hubIdentity, port: 0, admits: { $0 == join.publicKey }) { key, data in
