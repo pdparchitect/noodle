@@ -121,7 +121,7 @@ import Testing
         button.setValue(1)
         try await Task.sleep(for: .milliseconds(1100))
         button.setValue(0)
-        await Self.settle()
+        await Self.settle(within: .milliseconds(400)) { inputs.count != 1 }
         #expect(inputs == [.choose])
         button.setValue(1)
         await Self.settle { inputs.count >= 2 }
@@ -152,12 +152,13 @@ import Testing
         hardware.attach(Gamepad()) { _ in }
         defer { hardware.detach() }
         pad.leftThumbstick.setValueForXAxis(1, yAxis: 0)
-        try await Task.sleep(for: .milliseconds(630))
+        await Self.settle { moves.count >= 2 }
         #expect(moves.count >= 2 && moves.allSatisfy { $0 == .right })
         current = nil
         NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: nil)
         let count = moves.count
-        try await Task.sleep(for: .milliseconds(250))
+        // Watch for a stray repeat across two full repeat intervals.
+        await Self.settle(within: .milliseconds(250)) { moves.count != count }
         #expect(moves.count == count)
         #expect(!hardware.hasController)
         current = GCController.withExtendedGamepad()
@@ -328,8 +329,11 @@ import Testing
         #expect(exits == 0)
     }
 
-    /// Controller handlers arrive on the main queue: waits for `done`, or a moment for nothing to arrive.
-    private static func settle(until done: () -> Bool = { false }) async {
-        for _ in 0..<40 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Controller handlers arrive on the main queue. Only a missing event costs the full timeout.
+    private static func settle(within limit: Duration = .seconds(20), until done: () -> Bool) async {
+        let deadline = ContinuousClock.now + limit
+        while !done(), !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 }

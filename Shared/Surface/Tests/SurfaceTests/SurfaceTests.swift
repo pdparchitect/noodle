@@ -539,8 +539,9 @@ final class SurfaceTests: XCTestCase {
             for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertTrue(done(), label)
         }
-        try await Task.sleep(for: .seconds(1))
+        try await wait("the first picture never arrived") { !received.isEmpty }
         XCTAssertEqual(received.first?.keyFrame, true)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertLessThan(received.count, 15, "a still surface sent \(received.count) frames in a second")
 
         let quiet = received.count
@@ -556,11 +557,11 @@ final class SurfaceTests: XCTestCase {
     /// viewer does something, since that is when it is about to change.
     @MainActor func testAStillSurfaceIsCapturedLessUntilTheViewerActs() async throws {
         let picture = image(width: 800, height: 500, gray: 0.5)
-        var captures = 0
+        var captures = 0, acted = false
         let streamer = SurfaceStreamer(fps: 60, maxPixelSize: 800, capture: {
             captures += 1
             return (picture, CGSize(width: 800, height: 500))
-        }, apply: { _ in })
+        }, apply: { _ in acted = true })
         defer { streamer.stop() }
         let (companion, hub) = try pair()
         streamer.attach(companion)
@@ -571,12 +572,16 @@ final class SurfaceTests: XCTestCase {
             try await Task.sleep(for: interval)
             return captures - before
         }
+        for _ in 0..<250 where captures == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThan(captures, 0)
         // The attach itself counts as the viewer acting.
         try await Task.sleep(for: .seconds(1.5))
         let still = try await captured(over: .seconds(1))
         XCTAssertLessThan(still, 20, "a still surface was captured \(still) times a second")
 
         hub.send(SurfaceControl.input(.pointer(.move, x: 1, y: 1)).encoded)
+        for _ in 0..<250 where !acted { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(acted)
         // Half a second, so compare per second: a slow runner's full pace is only a few frames more.
         let acting = try await captured(over: .milliseconds(500)) * 2
         XCTAssertGreaterThan(acting, still, "input did not bring back the full pace")

@@ -184,17 +184,26 @@ import XCTest
     /// A game that asks for controllers through the Gamepad API reads them itself, from the first
     /// press, so the controller's buttons stop also pressing its keys; one that never asks is not told apart.
     func testAGameAskingForControllersIsNoticed() async throws {
-        var reads = 0
+        var reads = 0, markers = 0
         let configuration = WKWebViewConfiguration()
+        // A message from the same page follows all of the reads made before it.
+        configuration.userContentController.add(ControllerReader { markers += 1 }, name: "readsChecked")
         NoodletDeviceScreen.configure(configuration, for: NoodletManifest(title: "Game")) { reads += 1 }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
         web.loadHTMLString("<body></body>", baseURL: nil)
         for _ in 0..<100 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
-        try await Task.sleep(for: .milliseconds(200))
+        func check(_ script: String) async throws {
+            let before = markers
+            _ = try await web.evaluateJavaScript(script + "window.webkit.messageHandlers.readsChecked.postMessage(true); 1")
+            let deadline = ContinuousClock.now + .seconds(20)
+            while markers == before, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(markers, before + 1)
+        }
+        try await check("")
         XCTAssertEqual(reads, 0)
-
-        _ = try await web.evaluateJavaScript("navigator.getGamepads(); navigator.getGamepads(); 1")
-        try await Task.sleep(for: .milliseconds(200))
+        try await check("navigator.getGamepads(); navigator.getGamepads(); ")
         XCTAssertEqual(reads, 1)
     }
 

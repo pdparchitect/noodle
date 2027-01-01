@@ -285,7 +285,11 @@ import Testing
         await hub.delay()
         let page = PhoneNoodletStore(supportsPersonalStore: true, link: try await online(hub), saves: local)
         async let refreshed = page.prepareChange((path: "progress", personal: false, pageID: nil))
-        try await Task.sleep(for: .milliseconds(100))
+        let deadline = ContinuousClock.now + .seconds(20)
+        while await hub.received.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await hub.received.count == 1)
         let start = ContinuousClock.now
         let hit = try await page.perform(call)
         let elapsed = ContinuousClock.now - start

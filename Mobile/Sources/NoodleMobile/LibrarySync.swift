@@ -49,7 +49,7 @@ import HubLink
     private var jobs: [Job] = []
 
     private let quiet: Duration
-    private var delay: Task<Void, Never>?
+    private(set) var delay: Task<Void, Never>?
     private var eligible = true
 
     init(quiet: Duration = .seconds(5)) { self.quiet = quiet }
