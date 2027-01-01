@@ -6,6 +6,7 @@
 
 ### Added
 
+- Add the Noodlet widget to open one noodlet with a tap. The small widget shows its icon. Medium and large show its preview. Show Name controls the title.
 - Open shared Pion applets live from Library, Play or chat. The applet and its saves stay on the Mac. Use Wide View to switch from the phone layout to the Mac layout.
 - When a bot asks to use a tool in chat, choose a connection, sign in to another account or tap Not Now. Only the bot’s owner can answer.
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
@@ -16,6 +17,7 @@
 
 ### Changed
 
+- The Bots and Noodlets widgets show your picks in the order you choose, even across spaces and categories. Clear the picks to use the other settings again.
 - Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
 - Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
 - Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items. Downloads resume after five quiet seconds when you send a message or transfer files.
@@ -24,6 +26,8 @@
 
 ### What to Test
 
+- Pick two bots or noodlets from different spaces with Latest First selected. Reverse the picks and change the space and category, then clear the picks and check that the filters apply again. Check an existing Picked widget after updating.
+- Add a Noodlet widget in each size. Check the empty hint, choose a private noodlet, toggle Show Name and tap different parts of the widget to open it.
 - Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
 - On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.
 - Open a Pion applet, turn the phone sideways and switch between Wide View and Phone View. Tap a control after each change. Try pinching to zoom on a fixed-width applet. Disconnect and check for a message asking you to reconnect to Pion. Check that no preview appears in widgets or search.

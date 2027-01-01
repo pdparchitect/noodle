@@ -43,8 +43,12 @@ struct NoodletProvider: AppIntentTimelineProvider {
         NoodletsEntry(items: [], preview: true, details: false)
     }
 
+    /// The gallery shows a noodlet as it would look, not the hint to choose one.
     func snapshot(for configuration: NoodletWidgetIntent, in context: Context) async -> NoodletsEntry {
-        entry(configuration)
+        let result = entry(configuration)
+        guard context.isPreview, result.items.isEmpty else { return result }
+        let sample = WidgetNoodlet(hub: "sample", uuid: UUID(), title: "Moonfold", isPrivate: false, spaces: [], artwork: "sample")
+        return NoodletsEntry(items: [sample], preview: true, details: false)
     }
 
     func timeline(for configuration: NoodletWidgetIntent, in context: Context) async -> Timeline<NoodletsEntry> {
