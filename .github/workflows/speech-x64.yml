@@ -33,7 +33,7 @@ jobs:
           foreach($variant in 'NoodleSpeech','NoodleSpeechAVX2'){
             Write-Host $variant
             foreach($sample in 'short.pcm','minute.pcm'){
-              ./meter.exe $sample base.bin "$bin/$variant.dll"
+              ./meter.exe $sample base.bin (Join-Path $bin "$variant.dll")
               if($LASTEXITCODE){throw "Failed $variant $LASTEXITCODE"}
             }
           }
