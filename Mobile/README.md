@@ -26,11 +26,28 @@ shows it live from the Hub instead, and Noodle remembers which you chose. In a b
 may use on the Hub.
 In a live view, tap with two fingers to right-click.
 
-Swipe down from the top of a noodlet or live view, or tap the down arrow, to keep it
-in a corner while you chat. Drag the picture to another corner, or push it past an edge
-and pull the tab back when you want it. Tap the picture to return or × to close it.
+Done closes a noodlet, the inward arrows minimize it and More opens actions
+including Keyboard. Choose **More → Buttons** to change where the buttons
+appear. Settings remembers one choice for **Play** and another for **Other
+Noodlets**.
+
+- **Above the Page** puts the navigation bar above the content, even in games.
+- **Over the Page** floats the buttons at the top. This is the default outside
+  Play. Local pages scroll underneath. Streamed pages fit below the buttons.
+  Games use the whole screen.
+- **Hidden** is the default in Play. After three seconds, tap the short line at
+  the top right or swipe down from the top edge to bring the buttons back.
+  They stay visible with VoiceOver, Switch Control, the keyboard, an open menu
+  or a TV. Disconnecting a controller brings them back.
+
+Swipe down from inside the visible bar of a game, noodlet or live view to keep it
+in a corner while you chat. Turn the phone sideways and Done moves to the left, leaving
+the middle clear for the score. With VoiceOver, use the Minimize action.
+On iPad, you can also press Shift–Command–M. Drag the picture to another corner,
+or push it past an edge and pull the tab back when you want it. Tap the picture
+to return or × to close it.
 Games usually pause in the corner. Other noodlets can keep going, including their sound.
-On iPad, Open in New Window puts a noodlet running on the iPad beside your chat.
+To use a local noodlet beside your chat on iPad, choose More and then Open in New Window.
 On supported devices, Picture in Picture lets you watch a live stream over another app.
 Your own noodlets may pause when you leave Noodle.
 
@@ -51,13 +68,19 @@ in Noodle’s Settings to remove these results.
 Noodle's widgets open a chat in one tap. Bot shows one bot on the Home Screen or the
 Lock Screen; Bots shows the bots of All, a Hub or a space you made. Touch and hold a
 widget and choose Edit Widget to pick the bot or space. A short arc means a bot is
-working. Purple means it needs you. Latest First puts those requests first. The Lock
+working. Turn on Show Waiting for You to see a purple exclamation mark when a bot
+needs you. Latest First puts those requests first even when the mark is off. The Lock
 Screen can show how many bots are waiting. Updates depend on iOS and your Hub.
 A working ring disappears after 15 minutes without an update.
 
-Add Noodlets for one icon, a grid or a picture you can tap to play. Edit the widget
-to choose a category or space, show your pins or latest items, or choose Picked and
-select individual noodlets. Private noodlets appear only when you pick them.
+Add Noodlet to open one noodlet with a tap. Choose its icon in the small size
+or its preview in medium and large. Show Name turns the title on or off.
+
+Add Noodlets for a grid or preview. In Noodlets and Bots, your picks
+come first in the order you choose, even across spaces. Show or Order, Space
+and Category fill the remaining places without repeating a pick. Older widgets
+still set to Picked show only your picks.
+Private noodlets appear only when you choose them explicitly.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
 cable, and the phone becomes its controller. To minimize the game, first bring it back

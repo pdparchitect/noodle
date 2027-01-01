@@ -70,6 +70,32 @@ extension PackageTests {
         XCTAssertEqual(files.first?.parts, files.last?.parts)
     }
 
+    func testJoinedOpeningKnowsAboutTheIndexBeforeTheFirstCallerCachesTheScan() async throws {
+        let root = try temporary()
+        let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
+        let indexes = NoodletIndexes(root: root)
+        let cache = NoodletChecksums(root: root, indexes: indexes)
+        let old = try await cache.snapshot(package, allowRefresh: false)
+        _ = try await ready(indexes, old)
+        try Data("edited".utf8).write(to: package.url.appendingPathComponent("index.html"))
+        let scanned = expectation(description: "First caller has the edited files but has not cached them")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        async let first = cache.snapshot(package, allowRefresh: false) {
+            scanned.fulfill()
+            for await _ in gate.stream { break }
+        }
+        await fulfillment(of: [scanned], timeout: 5)
+        let joined = try await cache.snapshot(package, allowRefresh: false)
+        let status = await indexes.status(joined)
+        gate.continuation.finish()
+        let result = try await first
+        XCTAssertNotEqual(joined.revision, old.revision)
+        XCTAssertEqual(joined.revision, result.revision)
+        XCTAssertTrue(status.pending == true || status.reference != nil)
+        _ = try await ready(indexes, joined)
+    }
+
     func testBackgroundIndexCoalescesAndVerifiesSlices() async throws {
         let root = try temporary()
         let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))

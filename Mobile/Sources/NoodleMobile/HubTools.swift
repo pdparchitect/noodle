@@ -13,16 +13,13 @@ extension HubChats {
     /// Each list loads whether or not the others do, so a Hub that cannot say one still shows the rest. Throws the first
     /// failure, once all were tried.
     func loadTools() async throws {
-        var failure: Error?
-        for load in [loadConnections, loadComputers, loadBrowsers] {
-            do { try await load() } catch { failure = failure ?? error }
-        }
-        if let failure { throw failure }
+        try await LibrarySync.together([loadConnections, loadComputers, loadBrowsers])
     }
 
     func loadConnections() async throws {
         guard case .connections(let listed) = try await pairing.request(.connections) else { throw LinkError("The Hub sent an unexpected answer.") }
         if connections != listed { connections = listed }
+        toolCards.updated(listed)
     }
 
     func loadComputers() async throws {
@@ -58,6 +55,23 @@ extension HubChats {
 
     // MARK: Connections
 
+    func newConnection(_ preset: LinkToolPreset, id: UUID) -> LinkConnectionDraft {
+        LinkConnectionDraft(id: id, name: availableName(preset.name, retrying: id), endpoint: preset.endpoint,
+                            description: preset.summary, instructions: preset.instructions)
+    }
+
+    /// Every addition is its own account, so a second Notion is "Notion 2".
+    private func availableName(_ name: String, retrying id: UUID) -> String {
+        if let saved = connections.first(where: { $0.id == id }) { return saved.draft.name }
+        let taken = connections.map(\.draft.name)
+        var candidate = name, suffix = 2
+        while taken.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
+            candidate = "\(name) \(suffix)"
+            suffix += 1
+        }
+        return candidate
+    }
+
     @discardableResult func saveConnection(_ draft: LinkConnectionDraft) async throws -> LinkConnection {
         guard case .connection(let saved) = try await pairing.request(.saveConnection(draft)) else { throw LinkError("The Hub sent an unexpected answer.") }
         try await loadConnections()
@@ -65,12 +79,15 @@ extension HubChats {
     }
 
     func deleteConnection(_ connection: LinkConnection) async throws {
-        _ = try await pairing.request(.deleteConnection(id: connection.id))
+        guard case .done = try await pairing.request(.deleteConnection(id: connection.id)) else {
+            throw LinkError("The Hub did not confirm the deletion.")
+        }
         try await loadConnections()
     }
 
     /// Asks the Hub to sign a connection in; it sends back the page to open, which `signIn(_:page:)` shows.
     func startSignIn(_ connection: LinkConnection) async throws {
+        toolCards.starting(connection.id)
         try await pairing.signIn(connectionID: connection.id, redirect: URL(string: "\(signInScheme)://mcp/oauth/callback")!)
     }
 
@@ -80,9 +97,12 @@ extension HubChats {
             guard pairing.takeSignInPage(for: id, url: page) else {
                 throw LinkError("Noodle did not open a sign-in page it had not asked for.")
             }
-            let callback = try await SignInBrowser.open(page, scheme: signInScheme)
+            guard !toolCards.cancelledBeforeOpening(id) else { return }
+            let callback = try await SignInBrowser.open(page, scheme: signInScheme, connection: id)
             _ = try await pairing.request(.finishSignIn(connectionID: id, callback: callback))
         } catch {
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            if toolCards.browserFailed(id, error: cancelled ? CancellationError() : error) { return }
             self.error = error.localizedDescription
         }
     }
@@ -189,6 +209,14 @@ extension HubChats {
 
     /// Shared links use the same metadata as their cards, without starting their live views.
     func sharedAttachment(_ attachment: LinkAttachment, in conversation: some HubConversation) async -> LinkAttachment {
+        if attachment.streamsOnly(in: library) {
+            var live = attachment
+            live.card?.image = nil
+            live.card?.icon = nil
+            live.card?.previewRevision = nil
+            live.card?.streamOnly = true
+            return live
+        }
         if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL), known.isFresh {
             var resolved = attachment
             resolved.card = known.card
@@ -196,6 +224,13 @@ extension HubChats {
         }
         let pairing = pairing
         var resolved = await attachment.resolvingCard(in: conversation.conversationID) { try await pairing.request($0) }
+        if resolved.streamsOnly(in: library) {
+            resolved.card?.image = nil
+            resolved.card?.icon = nil
+            resolved.card?.previewRevision = nil
+            if let card = resolved.card { keep(card, for: resolved, in: conversation) }
+            return resolved
+        }
         if resolved.card?.image == nil, let image = try? await picture(for: attachment, in: conversation) {
             if resolved.card == nil { resolved.card = LinkCardInfo(title: attachment.liveTitle) }
             resolved.card?.previewRevision = nil
@@ -211,6 +246,7 @@ extension HubChats {
     /// The card as this phone last had it, kept across launches, so its picture shows at once while it
     /// is asked for again.
     func keptCard(for attachment: LinkAttachment, in conversation: some HubConversation) -> LinkCardInfo? {
+        guard !attachment.streamsOnly(in: library) else { return nil }
         if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL) { return known.card }
         let card = (try? Data(contentsOf: cardURL(for: attachment, in: conversation))).flatMap { try? JSONDecoder().decode(LinkCardInfo.self, from: $0) }
         remember(KnownCard(card, isFresh: false), for: attachment, in: conversation)
@@ -246,7 +282,7 @@ final class KnownCard {
 enum HubTool { case connection, computer, browser }
 
 /// The system sign-in sheet, which keeps the browser's own sign-ins and returns on the callback scheme.
-@MainActor private enum SignInBrowser {
+@MainActor enum SignInBrowser {
     private final class Anchor: NSObject, ASWebAuthenticationPresentationContextProviding {
         func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
             UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
@@ -254,9 +290,14 @@ enum HubTool { case connection, computer, browser }
     }
 
     /// The sheet showing now, kept until it finishes.
-    private static var showing: (session: ASWebAuthenticationSession, anchor: Anchor)?
+    private static var showing: (session: ASWebAuthenticationSession, anchor: Anchor, connection: UUID)?
 
-    static func open(_ page: URL, scheme: String) async throws -> URL {
+    static func cancel(_ id: UUID) {
+        if showing?.connection == id { showing?.session.cancel() }
+    }
+
+    static func open(_ page: URL, scheme: String, connection: UUID) async throws -> URL {
+        guard showing == nil else { throw LinkError("Finish the other sign-in first.") }
         let anchor = Anchor()
         return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: page, callback: .customScheme(scheme)) { url, error in
@@ -265,7 +306,7 @@ enum HubTool { case connection, computer, browser }
                 else { continuation.resume(throwing: error ?? LinkError("Sign-in was cancelled.")) }
             }
             session.presentationContextProvider = anchor
-            showing = (session, anchor)
+            showing = (session, anchor, connection)
             if !session.start() {
                 showing = nil
                 continuation.resume(throwing: LinkError("The sign-in page could not open."))
@@ -871,24 +912,11 @@ private struct NewToolSheet: View {
         Task {
             defer { adding = nil }
             do {
-                try await connect(LinkConnectionDraft(id: id, name: availableName(preset.name, retrying: id), endpoint: preset.endpoint,
-                                                      description: preset.summary, instructions: preset.instructions))
+                try await connect(chats.newConnection(preset, id: id))
             } catch {
                 problem = error.localizedDescription
             }
         }
-    }
-
-    /// Every addition is its own account, so a second Notion is "Notion 2".
-    private func availableName(_ name: String, retrying id: UUID) -> String {
-        if let saved = chats.connections.first(where: { $0.id == id }) { return saved.draft.name }
-        let taken = chats.connections.map(\.draft.name)
-        var candidate = name, suffix = 2
-        while taken.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
-            candidate = "\(name) \(suffix)"
-            suffix += 1
-        }
-        return candidate
     }
 
     /// Saves the connection, gives it to the bot and starts signing it in.
@@ -1006,6 +1034,13 @@ struct LiveItem: Identifiable, Equatable {
     var image: Data?
     /// The card URL can suggest a local folder to look in while its attachment is authorised.
     var cardNoodletID: UUID?
+    var streamOnly = false
+    static let needsPion = "Connect to Pion on your Mac to open this applet."
+
+    @MainActor func streamsOnly(in library: HubLibrary) -> Bool {
+        kind == .noodlet && (streamOnly || library.streamsOnly(cacheHint))
+    }
+
     var cacheHint: UUID? {
         if case .own(.noodlet(let id)) = source { return id }
         return cardNoodletID
@@ -1015,12 +1050,18 @@ struct LiveItem: Identifiable, Equatable {
 }
 
 extension LinkAttachment {
+    var cardNoodletID: UUID? { liveKind == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil }
+
+    @MainActor func streamsOnly(in library: HubLibrary) -> Bool {
+        liveKind == .noodlet && (card?.streamOnly == true || library.streamsOnly(cardNoodletID))
+    }
+
     /// What its card opens; nil for what is not live.
     func live(in conversation: some HubConversation) -> LiveItem? {
         liveKind.map {
             LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
-                     title: liveTitle, symbol: liveSymbol, image: card?.image,
-                     cardNoodletID: $0 == .noodlet ? url?.host.flatMap(UUID.init(uuidString:)) : nil)
+                     title: liveTitle, symbol: liveSymbol, image: card?.streamOnly == true ? nil : card?.image,
+                     cardNoodletID: cardNoodletID, streamOnly: card?.streamOnly == true)
         }
     }
 }
@@ -1033,6 +1074,7 @@ struct LiveSurfaceScreen: View {
     var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
+    var gameManifest = false
     /// In place of the title, the switch to the computer's other parts.
     var partSwitch: ComputerPartSwitch?
     @Environment(\.dismiss) private var dismiss
@@ -1047,6 +1089,25 @@ struct LiveSurfaceScreen: View {
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
+    @State private var hinted = false
+    @State private var viewport = PionViewport()
+    @State private var wide = false
+    @State private var viewSize: CGSize = .zero
+    private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
+
+    private func layoutApplet() {
+        guard streamOnly, let channel, !small,
+              let request = viewport.request(size: viewSize, wide: wide || onTV, streamOnly: streamOnly) else { return }
+        feed.fitToView()
+        hinted = false
+        channel.send(LinkSurface.control(request))
+    }
+
+    private func send(_ control: SurfaceControl) {
+        guard viewport.allows(control, streamOnly: streamOnly) else { return }
+        channel?.send(LinkSurface.control(control))
+    }
+
     @State private var failure: String?
     /// The keys a game declared: shown as a controller in place of the keyboard.
     @State private var controls: Gamepad?
@@ -1076,6 +1137,18 @@ struct LiveSurfaceScreen: View {
     /// Sideways, the picture gets the whole screen and the buttons float over its corners.
     private var fullScreen: Bool { !small && (verticalSize == .compact || onTV) }
 
+    private var placement = NoodletButtonPreferences()
+    @State private var barHeight: CGFloat = 44
+    private var noodletBar: Bool { item.kind == .noodlet && !small && still == nil }
+    private var abovePage: Bool { noodletBar && placement.above }
+    private var streamedPage: Bool { item.kind == .noodlet && !gameManifest && controls == nil }
+
+
+    private var playingGame: Bool {
+        showing && channel != nil && failure == nil && notice == nil && scenePhase == .active && gameMenu.selected == nil &&
+            !connectingTV && player?.call != true && player?.systemPicture != true && !pip.failed && feed.paste.problem == nil
+    }
+
     /// A game plays on a connected TV, and the phone is its controller.
     private var onTV: Bool { !small && ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
 
@@ -1093,23 +1166,51 @@ struct LiveSurfaceScreen: View {
         channel?.send(LinkSurface.control(.input(.hold(key: change.key, pressed: change.pressed))))
     }
 
+    private func noodletOptions() -> [NoodletOption] {
+        var options = NoodletOption.play(hasControls: controls != nil, controller: hardware.hasController,
+                                      controls: $showsControls, onTV: onTV, available: tvAvailable,
+                                      onPhone: $onPhone, connecting: $connectingTV)
+        if !onTV { options.insert(NoodletOption("Keyboard", "keyboard") { feed.toggleKeyboard() }, at: 0) }
+        if let runHere { options.append(NoodletOption("Run on \(UIDevice.current.model)", ThisDevice.symbol(), action: runHere)) }
+        if !onTV, showing {
+            if streamOnly, channel != nil {
+                options.append(NoodletOption(wide ? "Phone View" : "Wide View", wide ? "iphone" : "rectangle.expand.diagonal") {
+                    wide.toggle()
+                    layoutApplet()
+                })
+            }
+            if channel != nil && feed.paste.available && !feed.paste.pending {
+                options.append(NoodletOption("Paste", "doc.on.clipboard", action: paste))
+            }
+            if annotating != nil, case .card(_, let card) = item.source, !freezing {
+                options.append(NoodletOption("Mark Up", "pencil.tip.crop.circle", action: toggleMarkUp))
+                options.append(NoodletOption("Comment…", "text.bubble") { comment(on: card) })
+            }
+            if pip.available && player?.call != true {
+                options.append(NoodletOption("Picture in Picture", "pip.enter") { pip.start() })
+            }
+        }
+        return options
+    }
+
     /// A game shows its controller from the start; the keyboard stays beside it for typing a name or a word.
     @ViewBuilder private var inputButtons: some View {
         if controls != nil {
             TVButton(onTV: onTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
         }
         if !onTV {
+            if streamOnly {
+                Button(wide ? "Phone View" : "Wide View", systemImage: wide ? "iphone" : "rectangle.expand.diagonal") {
+                    wide.toggle()
+                    layoutApplet()
+                }
+                .disabled(channel == nil)
+            }
             if controls != nil {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
-            Button("Paste", systemImage: "doc.on.clipboard") {
-                feed.paste.paste(focused: {
-                    scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
-                }, read: { UIPasteboard.general.string }, send: { text in
-                    channel?.send(LinkSurface.control(.input(.paste(text))))
-                })
-            }
-            .disabled(!showing || channel == nil || feed.paste.pending)
+            Button("Paste", systemImage: "doc.on.clipboard", action: paste)
+                .disabled(!showing || channel == nil || feed.paste.pending)
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
         if item.kind == .browser, chats.signsInToBrowsers, showing {
@@ -1118,13 +1219,25 @@ struct LiveSurfaceScreen: View {
         if let runHere { Button("Run on \(UIDevice.current.model)", systemImage: ThisDevice.symbol(), action: runHere) }
     }
 
+    private func paste() {
+        feed.paste.paste(focused: {
+            scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
+        }, read: { UIPasteboard.general.string }, send: { text in
+            channel?.send(LinkSurface.control(.input(.paste(text))))
+        })
+    }
+
+    private func comment(on card: UUID) {
+        still = nil
+        commented = false
+        commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title)
+    }
+
     /// As in a file's preview: it freezes what shows to drag a box on, and its menu comments on the whole.
     @ViewBuilder private var markUp: some View {
         if annotating != nil, case .card(_, let card) = item.source, showing, !onTV {
             MarkUpMenu(isOn: still != nil) {
-                still = nil
-                commented = false
-                commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title)
+                comment(on: card)
             } toggle: {
                 toggleMarkUp()
             }
@@ -1134,7 +1247,12 @@ struct LiveSurfaceScreen: View {
 
     /// Nothing but Mark Up while something is being marked.
     @ViewBuilder private var buttons: some View {
-        if still == nil { inputButtons }
+        if still == nil {
+            inputButtons
+            if !onTV && !small && showing && pip.available && player?.call != true {
+                Button("Picture in Picture", systemImage: "pip.enter") { pip.start() }
+            }
+        }
         markUp
     }
 
@@ -1168,13 +1286,36 @@ struct LiveSurfaceScreen: View {
             ZStack {
                 if onTV {
                     Color.black.ignoresSafeArea()
-                    if screenControls == nil, showing { ConnectedControllersView() }
+                    if screenControls == nil, showing, gameMenu.selected == nil { ConnectedControllersView() }
                 } else {
-                    SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
-                        .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
+                    SurfaceView(feed: feed, send: send)
+                        .allowsHitTesting(!streamOnly || viewport.ready)
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                            guard streamOnly, !small else { return }
+                            viewSize = size
+                            layoutApplet()
+                        }
+                        .ignoresSafeArea(edges: !abovePage && !streamedPage && (fullScreen || noodletBar) ? .all : .bottom)
+                        // Pixels have no web insets. Keep the entire interactive surface below the buttons.
+                        .padding(.top, streamedPage && noodletBar && !abovePage ? barHeight : 0)
                 }
-                if let screenControls, showing, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
+                if showing, !small {
+                    PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics, send: hold)
+                }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
+                if !hinted, showing, streamOnly, viewport.wide, !small, !onTV, verticalSize == .regular {
+                    VStack {
+                        Text(wide ? "Pinch to zoom or turn your phone sideways." : "This applet needs a wide view. Pinch to zoom or turn your phone sideways.")
+                            .font(.footnote).foregroundStyle(.white).padding(10)
+                            .background(.black.opacity(0.7), in: Capsule())
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(5))
+                        if !Task.isCancelled { hinted = true }
+                    }
+                }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
                     else { ProgressView().tint(.white) }
@@ -1186,18 +1327,13 @@ struct LiveSurfaceScreen: View {
             }
             .background(.black)
             // Under the buttons that float over the top corners of a full-screen view.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, fullScreen ? 44 : 0) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, abovePage ? 0 : (noodletBar ? barHeight : (fullScreen ? 44 : 0))) }
             .overlay(alignment: .top) {
                 if fullScreen {
                     if let partSwitch, still == nil {
                         ComputerBar(selection: partSwitch) { buttons }
-                    } else {
-                        HStack {
-                            Button("Done", action: close)
-                            Spacer()
-                            buttons.labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.glass).padding(.horizontal, 12)
+                    } else if !noodletBar {
+                        PlayerBar(close: close) { buttons }
                     }
                 }
             }
@@ -1206,32 +1342,29 @@ struct LiveSurfaceScreen: View {
                     ComputerBar(selection: partSwitch) { buttons }.background(.bar)
                 }
             }
+            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: noodletBar, playing: playingGame,
+                                         onTV: onTV, controller: hardware.hasController, title: item.title,
+                                         height: $barHeight, close: close, options: noodletOptions))
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen || (partSwitch != nil && still == nil) ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(fullScreen)
+            .toolbar(!abovePage && (fullScreen || noodletBar || (partSwitch != nil && still == nil)) ? .hidden : .visible, for: .navigationBar)
+            .statusBarHidden(!abovePage && (fullScreen || (noodletBar && !streamedPage)))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
-                ToolbarItemGroup(placement: .primaryAction) { buttons }
+                if abovePage {
+                    NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
+                } else if !noodletBar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
+                    ToolbarItemGroup(placement: .primaryAction) { buttons }
+                }
             }
         }
         .toolbar(small ? .hidden : .automatic, for: .navigationBar)
-        .overlay(alignment: .bottomTrailing) {
-            if !onTV && !small && showing && still == nil && pip.available && player?.call != true {
-                Button { pip.start() } label: {
-                    Image(systemName: "pip.enter").frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: .circle)
-                }
-                .accessibilityLabel("Picture in Picture")
-                .padding(.trailing, 12).padding(.bottom, 4)
-            }
-        }
         .alert("Picture in Picture Unavailable", isPresented: $pip.failed) {
             Button("OK") {}
         }
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
         .externalScreen(enabled: Binding(get: { controls != nil && !onPhone && !small }, set: { onPhone = !$0 }), available: $tvAvailable) {
-            SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
+            SurfaceView(feed: feed, send: send)
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
         .tvConnectionAlert(isPresented: $connectingTV)
@@ -1262,9 +1395,13 @@ struct LiveSurfaceScreen: View {
         // The phone turns sideways as a controller does.
         .onChange(of: small) {
             if small { hardware.detach() }
-            else if item.kind == .noodlet { hardware.attach(controls ?? Gamepad(), onKey: hold) }
+            else if item.kind == .noodlet {
+                hardware.attach(controls ?? Gamepad(), onKey: hold)
+                layoutApplet()
+            }
         }
         .onChange(of: onTV, initial: true) {
+            layoutApplet()
             player?.onTV = onTV
             ScreenOrientation.hold(onTV ? .landscape : nil)
         }
@@ -1276,6 +1413,7 @@ struct LiveSurfaceScreen: View {
             feed.paste.disconnect()
             pip.stop()
             feed.onFirstPicture = nil
+            feed.onDisplayed = nil
             hardware.detach()
             channel?.cancel()
             guard player?.owns(owner) != false else { return }
@@ -1327,8 +1465,20 @@ struct LiveSurfaceScreen: View {
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             self.channel = channel
+            if streamOnly {
+                viewport = PionViewport()
+                feed.onDisplayed = { packet in
+                    guard !viewport.ready else { return }
+                    viewport.display(sequence: packet.sequence, size: packet.size)
+                }
+                layoutApplet()
+            }
             for try await frame in channel.frames {
                 guard !Task.isCancelled, streamID == id else { return }
+                if streamOnly, frame.first != SurfacePacket.formatByte, let reply = SurfaceViewportApplied(frame) {
+                    viewport.acknowledge(reply)
+                    continue
+                }
                 switch LinkSurface.message(frame) {
                 case .paste(let reply)?: feed.paste.receive(reply)
                 case .packets(let packets)?:
@@ -1344,10 +1494,11 @@ struct LiveSurfaceScreen: View {
                 }
             }
             guard streamID == id else { return }
-            failure = LinkSurface.ending(reason: failure, showing: showing) ?? "The live view ended."
+            failure = LinkSurface.ending(reason: failure, showing: showing) ?? (streamOnly ? LiveItem.needsPion : "The live view ended.")
         } catch {
             guard streamID == id else { return }
-            failure = error.localizedDescription
+            failure = item.streamsOnly(in: chats.library) && (error as? LinkError)?.isUnreachable == true
+                ? LiveItem.needsPion : error.localizedDescription
         }
     }
 }
@@ -1357,6 +1508,7 @@ extension LinkAttachment {
 
     /// What a link to something live a bot shared points at: a browser, a computer or a noodlet.
     var liveKind: LiveKind? {
+        if card?.streamOnly == true { return .noodlet }
         guard let scheme = url?.scheme?.lowercased() else { return nil }
         let kinds: [(String, LiveKind)] = [("noodlebrowser", .browser), ("noodlecomputer", .computer), ("noodlet", .noodlet)]
         return kinds.first { scheme == $0.0 || scheme.hasPrefix($0.0 + "-") }?.1
@@ -1460,8 +1612,8 @@ extension LinkAttachment {
     }
 
     func stop() {
-        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.systemPicture == true) {
-            player?.systemPicture = false
+        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.stopSystemPicture != nil) {
+            player?.stopSystemPicture = nil
             controller?.stopPictureInPicture()
             NoodletSound.stop()
         }
@@ -1470,8 +1622,9 @@ extension LinkAttachment {
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard player?.active?.id == owner else { controller.stopPictureInPicture(); return }
         player?.minimize()
-        player?.systemPicture = true
+        player?.stopSystemPicture = { [weak controller] in controller?.stopPictureInPicture() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -1481,10 +1634,11 @@ extension LinkAttachment {
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         NoodletSound.stop()
-        player?.systemPicture = false
+        if player?.active?.id == owner { player?.stopSystemPicture = nil }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler complete: @escaping (Bool) -> Void) {
+        guard player?.active?.id == owner else { complete(false); return }
         player?.restore()
         complete(true)
     }

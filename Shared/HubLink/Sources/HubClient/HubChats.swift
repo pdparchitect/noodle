@@ -226,6 +226,7 @@ public enum HubThread: Equatable, Sendable {
         var opened = false
         do {
             let events = try await pairing.subscribe()
+            pairing.refreshOpenNoodlets()
             opened = true
             isConnected = true
             Task { await pairing.refresh(quietly: true) }
@@ -300,6 +301,8 @@ public enum HubThread: Equatable, Sendable {
             if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
         case .backgroundChanged(let id, let background):
             keep(background, for: id)
+        case .noodletDataChanged(let id, let path, let personal, let pageID):
+            pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
         case .noodletsChanged:
             noodletRevision &+= 1
         case .computerCreated, .surfaceOpened,

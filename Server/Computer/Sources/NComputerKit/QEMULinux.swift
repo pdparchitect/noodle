@@ -99,13 +99,13 @@ import Glibc
         return try await reach(UbuntuMachine(folder: folder, id: UUID(), firmware: firmware, cpus: 1, memoryGiB: 1), within: Self.agentWait)
     }
 
-    public func isRunning(in folder: URL) -> Bool { Self.running(folder.appendingPathComponent("run/qemu.pid")) != nil }
+    public func isRunning(in folder: URL) -> Bool { QEMUWindows.running(folder.appendingPathComponent("run/qemu.pid")) != nil }
 
     /// Shuts Ubuntu down through the agent, which no app can hold up; else as the power button does; and turns the
     /// machine off if neither finishes in time.
     public func stop(in folder: URL) async {
         let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard let pid = Self.running(run.appendingPathComponent("qemu.pid")) else { return }
+        guard let pid = QEMUWindows.running(run.appendingPathComponent("qemu.pid")) else { return }
         let agent = try? await reach(run.appendingPathComponent("agent.sock"), while: { kill(pid, 0) == 0 }, within: .seconds(20))
         await shutDown(pid, agent: agent, monitor: run.appendingPathComponent("qmp.sock"))
     }
@@ -148,6 +148,7 @@ import Glibc
         try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
         for stale in [machine.monitor, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         let seed = FileManager.default.fileExists(atPath: machine.seed.path) ? machine.seed : nil
+        if machine.network { try await QEMUWindows.checkNetworkRuntime(QEMUWindows.program(machine.architecture.qemu)) }
         let gpu = await QEMUWindows.hasVirtioGPU(machine.architecture.qemu)
         try await QEMUWindows.startInBackground(machine.architecture.qemu, machine.arguments(seed: seed, virtioGPU: gpu),
                                                 log: machine.run.appendingPathComponent("qemu.log"))
@@ -189,15 +190,15 @@ import Glibc
         if await Self.ends(pid, within: .seconds(60)) { return true }
         try? await QEMUMonitor.send(monitor, "quit")
         try? await Task.sleep(for: .seconds(2))
-        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        if QEMUWindows.running(monitor.deletingLastPathComponent().appendingPathComponent("qemu.pid")) == pid { kill(pid, SIGKILL) }
         return false
     }
 
     private func turnOff(_ folder: URL) async {
         let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard let pid = Self.running(run.appendingPathComponent("qemu.pid")) else { return }
+        guard let pid = QEMUWindows.running(run.appendingPathComponent("qemu.pid")) else { return }
         try? await QEMUMonitor.send(run.appendingPathComponent("qmp.sock"), "quit")
-        if !(await Self.ends(pid, within: .seconds(5))) { kill(pid, SIGKILL) }
+        if !(await Self.ends(pid, within: .seconds(5))), QEMUWindows.running(run.appendingPathComponent("qemu.pid")) == pid { kill(pid, SIGKILL) }
     }
 
     private static func ends(_ pid: Int32, within limit: Duration) async -> Bool {
@@ -207,13 +208,6 @@ import Glibc
             try? await Task.sleep(for: .seconds(1))
         }
         return kill(pid, 0) != 0
-    }
-
-    /// The QEMU whose process id `file` holds, while it runs.
-    private static func running(_ file: URL) -> Int32? {
-        guard let pid = QEMUWindows.number(in: file), kill(pid_t(pid), 0) == 0,
-              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8), command.contains("qemu-system") else { return nil }
-        return pid_t(pid)
     }
 
     /// cloud-init's disc: `user-data` and `meta-data`, and `files` beside them, labelled as cloud-init looks for it.
@@ -236,6 +230,7 @@ import Glibc
             try UbuntuBase.checkRoom(available: free.int64Value)
         }
         let image = try await download(progress: progress)
+        defer { try? FileManager.default.removeItem(at: image) }
         progress("Installing Ubuntu")
         let staging = linux.appendingPathComponent("making", isDirectory: true)
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
@@ -261,12 +256,13 @@ import Glibc
             let agent: WindowsAgent
             do { agent = try await reach(machine, within: .seconds(90 * 60)) } catch {
                 guard isRunning(in: staging) else { throw ComputerError("Ubuntu's setup failed and it turned itself off; ncomputerd's log shows the end of its console.") }
-                throw error
+                if error is CancellationError { throw error }
+                throw ComputerError("Ubuntu setup did not finish within 90 minutes. Check the server's free space and its connection to Ubuntu's archive.")
             }
             progress("Finishing Ubuntu")
             let (said, status) = try await agent.run("sudo -n cloud-init clean --logs --machine-id")
             guard status == 0 else { throw ComputerError("Ubuntu's setup could not be finished: \(said.trimmingCharacters(in: .whitespacesAndNewlines))") }
-            guard let pid = Self.running(machine.processFile) else { throw ComputerError("Ubuntu stopped before it was set up.") }
+            guard let pid = QEMUWindows.running(machine.processFile) else { throw ComputerError("Ubuntu stopped before it was set up.") }
             // One turned off rather than shut down may not have written all its disk, so it is not kept.
             guard await shutDown(pid, agent: agent, monitor: machine.monitor) else { throw ComputerError("Ubuntu did not shut down after its setup, so it was not kept.") }
         } catch {
@@ -281,29 +277,57 @@ import Glibc
         try FileManager.default.moveItem(at: machine.variables, to: base.variables)
         try base.finish(password: password)
         try? FileManager.default.removeItem(at: staging)
-        try? FileManager.default.removeItem(at: image)
     }
 
-    /// The release's current cloud image for this machine, in `Downloads`, downloaded and checked against Canonical's
-    /// sums there now if it is not.
+    /// Verify Canonical's signed list before using a checksum, including for an image left in Downloads.
+    static func verifiedSum(for name: String, in folder: URL,
+                            hasVerifier: Bool,
+                            keyring: String = "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg",
+                            run: (String, [String]) async throws -> Void) async throws -> String {
+        guard hasVerifier, FileManager.default.isReadableFile(atPath: keyring) else {
+            throw ComputerError("Ubuntu image verification needs gpgv and the cloud image keyring. On Ubuntu, install gpgv and ubuntu-keyring before trying again.")
+        }
+        let sums = folder.appendingPathComponent("SHA256SUMS")
+        let signature = folder.appendingPathComponent("SHA256SUMS.gpg")
+        for file in [sums, signature] {
+            try await run("curl", ["-fsSL", "--proto", "=https", "--max-filesize", "2097152", "-o", file.path,
+                                   UbuntuRelease.folder.appendingPathComponent(file.lastPathComponent).absoluteString])
+        }
+        try await run("gpgv", ["--homedir", folder.path, "--keyring", keyring,
+                              signature.path, sums.path])
+        guard let expected = UbuntuRelease.sum(of: name, in: try String(contentsOf: sums, encoding: .utf8)) else {
+            throw ComputerError("Canonical's list of Ubuntu images has no \(name).")
+        }
+        return expected
+    }
+
     private func download(progress: @escaping @MainActor (String) -> Void) async throws -> URL {
         let downloads = data.appendingPathComponent("Downloads", isDirectory: true)
-        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let check = downloads.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: check, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: check) }
         let name = UbuntuRelease.image(for: .current)
         let image = downloads.appendingPathComponent(name)
-        if QEMUWindows.usable(image) { return image }
+        progress("Checking Ubuntu's image list")
+        let expected = try await Self.verifiedSum(for: name, in: check, hasVerifier: QEMUWindows.program("gpgv") != nil) { tool, arguments in
+            _ = try await QEMUWindows.run(tool, arguments)
+        }
+        func matches(_ file: URL) async throws -> Bool {
+            let sum = try await QEMUWindows.output("sha256sum", [file.path])
+            return String(decoding: sum, as: UTF8.self).prefix(64) == expected
+        }
+        if QEMUWindows.usable(image) {
+            if try await matches(image) { return image }
+            // The signed list can advance between attempts.
+            try FileManager.default.removeItem(at: image)
+        }
         progress("Downloading Ubuntu")
-        let sums = String(decoding: try await QEMUWindows.output("curl", ["-fsSL", UbuntuRelease.folder.appendingPathComponent("SHA256SUMS").absoluteString]), as: UTF8.self)
-        guard let expected = UbuntuRelease.sum(of: name, in: sums) else { throw ComputerError("Canonical's list of Ubuntu images has no \(name).") }
-        // Downloaded to a name of its own, which becomes the image's once it is checked.
         let partial = downloads.appendingPathComponent(name + ".unchecked")
-        // One left unchecked by an ncomputerd that stopped would block the download's own from taking its name.
         try? FileManager.default.removeItem(at: partial)
+        defer { try? FileManager.default.removeItem(at: partial) }
         try await QEMUWindows.download(UbuntuRelease.folder.appendingPathComponent(name), to: partial, size: nil) { _ in }
         progress("Checking the Ubuntu download")
-        let sum = String(decoding: try await QEMUWindows.output("sha256sum", [partial.path]), as: UTF8.self).prefix(64)
-        guard sum == expected else {
-            try? FileManager.default.removeItem(at: partial)
+        guard try await matches(partial) else {
             throw ComputerError("The Ubuntu download did not match Canonical's checksum.")
         }
         try FileManager.default.moveItem(at: partial, to: image)

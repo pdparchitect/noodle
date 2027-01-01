@@ -6,6 +6,24 @@ import HubWire
 import XCTest
 
 final class ConversationRowDetailTests: XCTestCase {
+    func testToolCardStateChangesWithTheSameMessageAndFallbackBody() {
+        let bot = UUID(), chat = UUID(), now = Date()
+        var row = LinkMessage(id: UUID(), conversationID: chat, author: .bot(bot),
+                              body: "Please connect Gmail. Find a receipt.", createdAt: now, delivered: true)
+        for state in [LinkToolRequest.State.waiting, .connected, .declined, .withdrawn, .expired] {
+            row.toolRequest = LinkToolRequest(id: row.id, botID: bot, conversationID: chat, catalogueID: "gmail",
+                name: "Gmail", summary: "", iconName: "", reason: "Find a receipt.", createdAt: now,
+                expiresAt: now.addingTimeInterval(3600), state: state)
+            let expected = state == .waiting ? "Wants to Use Gmail" : "Asked to use Gmail"
+            for detail in [ConversationRowDetail.latestMessage, .status] {
+                XCTAssertEqual(detail.line(isGroup: false, about: "", status: nil, messages: [row]), expected)
+                XCTAssertEqual(detail.line(isGroup: true, about: "", status: nil, messages: [row]), expected)
+            }
+        }
+        row.toolRequest = nil
+        XCTAssertEqual(ConversationRowDetail.latestMessage.line(isGroup: false, about: "", status: nil, messages: [row]), row.body)
+    }
+
     func testLatestMessageIsTheDefaultOfThreeChoices() {
         XCTAssertEqual(ConversationRowDetail.standard, .latestMessage)
         XCTAssertEqual(ConversationRowDetail.key, "sidebarRowDetail")

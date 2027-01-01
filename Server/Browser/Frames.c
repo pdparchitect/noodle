@@ -126,7 +126,13 @@ static void created(WebKitWebProcessExtension *extension, WebKitWebPage *page, g
     g_signal_connect(page, "user-message-received", G_CALLBACK(evaluate), frames);
 }
 
-G_MODULE_EXPORT void webkit_web_process_extension_initialize(WebKitWebProcessExtension *extension) {
+G_MODULE_EXPORT void webkit_web_process_extension_initialize_with_user_data(WebKitWebProcessExtension *extension,
+                                                                           const GVariant *data) {
+    // Reaching the extension means the process has finished setting up its filesystem.
+    if (data) {
+        WebKitUserMessage *message = webkit_user_message_new("noodle-process-ready", (GVariant *)data);
+        webkit_web_process_extension_send_message_to_context(extension, message, NULL, NULL, NULL);
+    }
     control = webkit_script_world_new_with_name("NoodleBrowserControl");
     g_signal_connect(extension, "page-created", G_CALLBACK(created), NULL);
     g_signal_connect(webkit_script_world_get_default(), "window-object-cleared", G_CALLBACK(ready), NULL);

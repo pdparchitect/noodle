@@ -30,6 +30,7 @@ import Observation
     public private(set) var unreachableInvitation: LinkInvitation?
     /// An invitation from an opened link, waiting for the person to confirm it.
     public private(set) var offered: LinkInvitation?
+    @ObservationIgnored private let save: ((Data, URL) throws -> Void)?
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let deviceName: String
     @ObservationIgnored private var folders: [ObjectIdentifier: URL] = [:]
@@ -39,7 +40,8 @@ import Observation
     @ObservationIgnored private var leaving: [URL] = []
     @ObservationIgnored private var sending: Task<Void, Never>?
 
-    public init(directory: URL, deviceName: String) {
+    public init(directory: URL, deviceName: String, save: ((Data, URL) throws -> Void)? = nil) {
+        self.save = save
         self.directory = directory
         self.deviceName = deviceName
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
@@ -48,7 +50,7 @@ import Observation
                 leaving.append(folder)
                 continue
             }
-            let pairing = HubPairing(directory: folder, deviceName: deviceName)
+            let pairing = HubPairing(directory: folder, deviceName: deviceName, save: save)
             guard pairing.hub != nil else { continue }
             hubs.append(pairing)
             self.folders[ObjectIdentifier(pairing)] = folder
@@ -73,7 +75,7 @@ import Observation
         let existing = hubs.first { $0.hub?.key == invitation.hubKey }
         let folder = existing.flatMap { folders[ObjectIdentifier($0)] }
             ?? directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let pairing = existing ?? HubPairing(directory: folder, deviceName: deviceName)
+        let pairing = existing ?? HubPairing(directory: folder, deviceName: deviceName, save: save)
         pairing.routeHistory.setNetwork(network)
         joiningRoutes = pairing.routeHistory
         joining = invitation

@@ -48,7 +48,9 @@ public enum MessengerCLI {
         do {
             let invocation = try Invocation(arguments: arguments, environment: environment)
             switch invocation.action {
-            case .help: return MessengerCommandResult(exitCode: 0, standardOutput: help + "\n")
+            case .help:
+                let enabled = MessengerBridgeClient.handlesToolRequests(workspace: invocation.workspace)
+                return MessengerCommandResult(exitCode: 0, standardOutput: MessengerDocumentation.cliHelp(handlesToolRequests: enabled) + "\n")
             case .listEffects: return .json(ConversationEffectKind.allCases.map(\.rawValue))
             case .tool(let arguments):
                 return ToolCLI.run(arguments, workspace: invocation.workspace,
@@ -215,6 +217,17 @@ public enum MessengerCLI {
             case .withdrawApproval(let id):
                 return .json(try repository.withdrawApproval(agentID: agentID, id: id))
 
+            case .requestTool where !repository.handlesToolRequests,
+                 .listToolRequests where !repository.handlesToolRequests,
+                 .withdrawToolRequest where !repository.handlesToolRequests:
+                return .init(exitCode: 2, standardError: "messenger: Tool requests are not available here.\n")
+            case .requestTool(let name, let reason, let conversationID, let userRequested):
+                return .json(try repository.requestTool(agentID: agentID, name: name, reason: reason,
+                                                       conversationID: conversationID, userRequested: userRequested))
+            case .listToolRequests:
+                return .json(try repository.toolRequests(agentID: agentID))
+            case .withdrawToolRequest(let id):
+                return .json(try repository.withdrawToolRequest(agentID: agentID, requestID: id))
             case .listToolCatalogue:
                 return .json(try ToolCatalogueListing.rows(repository: repository, agentID: agentID))
 
@@ -233,7 +246,7 @@ public enum MessengerCLI {
                 return .json(MessengerStatus(status: try repository.setAgentStatus(status, agentID: agentID).status))
 
             case .help:
-                return MessengerCommandResult(exitCode: 0, standardOutput: help + "\n")
+                return MessengerCommandResult(exitCode: 0, standardOutput: MessengerDocumentation.cliHelp(handlesToolRequests: repository.handlesToolRequests) + "\n")
 
             case .tool:
                 throw HarnessSetupError("Tool commands use \(ProductIdentity.current.name)'s tool bridge, not the Messenger broker.")
@@ -510,6 +523,21 @@ public enum MessengerCLI {
                     throw MessengerCLIError.invalidArguments
                 }
                 action = .withdrawShare(id)
+            case .requestTool:
+                guard let name = Self.option("--request-tool", in: values),
+                      let reason = Self.option("--reason", in: values) else { throw MessengerCLIError.invalidArguments }
+                var conversationID: UUID?
+                if let raw = Self.option("--conversation", in: values) {
+                    guard let id = UUID(uuidString: raw) else { throw MessengerCLIError.invalidArguments }
+                    conversationID = id
+                }
+                action = .requestTool(name, reason: reason, conversationID: conversationID, userRequested: values.contains("--user-requested"))
+            case .listToolRequests:
+                action = .listToolRequests
+            case .withdrawToolRequest:
+                guard let raw = Self.option("--withdraw-tool-request", in: values),
+                      let id = UUID(uuidString: raw) else { throw MessengerCLIError.invalidArguments }
+                action = .withdrawToolRequest(id)
             case .listToolCatalogue:
                 action = .listToolCatalogue
             case .listBots:
@@ -763,6 +791,9 @@ public enum MessengerAction: Codable, Sendable {
         case listApprovals
         case withdrawApproval(UUID)
         /// The app's whole tool catalogue, each entry only as set up and given out as the bot may know; see `ToolCatalogueListing`.
+        case requestTool(String, reason: String, conversationID: UUID?, userRequested: Bool)
+        case listToolRequests
+        case withdrawToolRequest(UUID)
         case listToolCatalogue
         /// The bots a lead knows; see `WorkspaceRepository.knownBots`.
         case listBots

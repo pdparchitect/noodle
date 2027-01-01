@@ -9,6 +9,30 @@ import Observation
     /// The private share last sent that the Hub has not confirmed: what was in it, as a hash, and its message.
     @ObservationIgnored var unansweredShare: (content: Int, messageID: UUID)?
 
+    public typealias NoodletChange = (path: String?, personal: Bool?, pageID: UUID?)
+    @ObservationIgnored private var notices: [UUID: (id: UUID, excluding: UUID?, sink: AsyncStream<NoodletChange>.Continuation)] = [:]
+
+    /// Each running copy gets its own stream. A nil path asks it to refresh both stores.
+    public func noodletChanges(for id: UUID, excluding: UUID? = nil) -> AsyncStream<NoodletChange> {
+        let key = UUID()
+        let (stream, sink) = AsyncStream<NoodletChange>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        sink.onTermination = { [weak self] _ in Task { @MainActor in self?.notices[key] = nil } }
+        notices[key] = (id, excluding, sink)
+        return stream
+    }
+
+    public func noodletDataChanged(_ id: UUID, path: String, personal: Bool, pageID: UUID? = nil) {
+        for notice in notices.values where notice.id == id {
+            if let pageID, notice.excluding == pageID { continue }
+            let change: NoodletChange = path.isEmpty ? (nil, nil, nil) : (path, personal, pageID)
+            if case .dropped = notice.sink.yield(change) { notice.sink.yield((nil, nil, nil)) }
+        }
+    }
+
+    public func refreshOpenNoodlets() {
+        for notice in notices.values { notice.sink.yield((nil, nil, nil)) }
+    }
+
     @ObservationIgnored private var pathRevision = 0
     @ObservationIgnored private var foreground = false
     @ObservationIgnored private var openings: [UUID: HubOpening] = [:]
@@ -51,7 +75,15 @@ import Observation
     @ObservationIgnored public let directory: URL
     @ObservationIgnored private let deviceName: String
 
-    public init(directory: URL, deviceName: String) {
+    @ObservationIgnored private let lookup: HubAddressLookup
+    /// Windows supplies AtomicFile.write so a process started during a save cannot inherit
+    /// the temporary file and block its rename. The same writer also saves the address reader.
+    @ObservationIgnored private let write: (Data, URL) throws -> Void
+
+    public init(directory: URL, deviceName: String, addressTransport: any LinkPushTransport = LinkPushHTTPS(),
+                save: ((Data, URL) throws -> Void)? = nil) {
+        write = save ?? { try $0.write(to: $1, options: .atomic) }
+        lookup = HubAddressLookup(directory: directory, transport: addressTransport, save: save)
         self.directory = directory
         self.deviceName = deviceName
         hub = try? JSONDecoder().decode(Hub.self, from: Data(contentsOf: hubURL))
@@ -78,6 +110,8 @@ import Observation
             try self.save(Hub(name: status.hubName, key: invitation.hubKey, endpoints: status.endpoints, userName: status.userName,
                               deviceEndpoints: local))
             self.remember(status)
+            self.lookup.forget()
+            await self.prepareLookup()
         }
     }
 
@@ -113,6 +147,7 @@ import Observation
             try self.save(Hub(name: status.hubName, key: hub.key, endpoints: status.endpoints, userName: status.userName,
                               deviceEndpoints: self.hub?.deviceEndpoints ?? hub.deviceEndpoints))
             self.remember(status)
+            await self.prepareLookup()
             if let me = self.me {
                 await self.fetchPictures([me])
                 self.avatar = self.keptAvatar
@@ -277,15 +312,18 @@ import Observation
 
     /// Forgets the Hub at once, keeping only what telling it takes until `sendLeave` has.
     public func leave() {
+        for notice in notices.values { notice.sink.finish() }
+        notices.removeAll()
         returning?.cancel()
         for opening in openings.values { opening.invalidate() }
         trial?.cancel()
+        lookup.forget()
         routeHistory.clear()
         pathRevision &+= 1
         for task in followers.values { task.cancel() }
         checkIn?.cancel()
         reconnect()
-        if let hub { try? JSONEncoder().encode(hub).write(to: leavingURL, options: .atomic) }
+        if let hub { try? write(JSONEncoder().encode(hub), leavingURL) }
         try? FileManager.default.removeItem(at: hubURL)
         try? FileManager.default.removeItem(at: statusURL)
         hub = nil
@@ -696,7 +734,7 @@ import Observation
         }
         let bytes = try LinkProtocol.encode(request)
         let device = try identity()
-        let (channel, _) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+        let (channel, _) = try await opening(request, key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
             try await LinkClient.channel(bytes, identity: device, hubKey: hub.key, endpoints: addresses, ownConnection: video)
         }
         return channel
@@ -708,7 +746,7 @@ import Observation
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         let bytes = try LinkProtocol.encode(request)
         let device = try identity()
-        let (subscription, revision) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+        let (subscription, revision) = try await opening(request, key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
             try await LinkClient.subscribe(bytes, identity: device, hubKey: hub.key, endpoints: addresses)
         }
         do {
@@ -753,7 +791,7 @@ import Observation
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
         let bytes = try LinkProtocol.encode(request)
-        let ((data, endpoint), revision) = try await opening(key: key, endpoints: endpoints) { addresses in
+        let ((data, endpoint), revision) = try await opening(request, key: key, endpoints: endpoints) { addresses in
             let pending = watchReply()
             defer { pending?.cancel() }
             return try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: addresses)
@@ -764,18 +802,41 @@ import Observation
         return response
     }
 
+    /// Lets a device yield bandwidth used for optional previews when a request starts.
+    @ObservationIgnored public var requestStarting: ((LinkRequest) -> Void)?
+
+    private func prepareLookup() async {
+        guard let hub, status?.addressLookup == true else { lookup.forget(); return }
+        guard !lookup.enabled(for: hub.key) || lookup.missed,
+              case .addressReader(let reader) = try? await request(.addressReader),
+              self.hub?.key == hub.key, status?.addressLookup == true else { return }
+        lookup.install(reader, for: hub.key)
+    }
+
     /// Requests, subscriptions and channels all retry at the same boundary. Only the transport
     /// knows that no bytes were handed to QUIC, and only then can it throw HubOpening.Moved.
-    private func opening<Value: Sendable>(key: LinkPublicKey, endpoints: [LinkEndpoint],
+    private func opening<Value: Sendable>(_ request: LinkRequest, key: LinkPublicKey, endpoints: [LinkEndpoint],
                                          _ start: ([LinkEndpoint]) async throws -> Value) async throws -> (Value, Int) {
+        requestStarting?(request)
         var addresses = endpoints
+        var triedLookup = false
         while true {
             try Task.checkCancellation()
             let revision = pathRevision
             let id = UUID()
             let opening = HubOpening()
             openings[id] = opening
-            defer { openings[id] = nil }
+            let canLookup = !triedLookup && status?.addressLookup == true && hub?.key == key && lookup.enabled(for: key)
+            let saved = addresses
+            let hint: Task<[LinkEndpoint], Never>? = canLookup ? Task {
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return [] }
+                guard opening.canTryHint else { return [] }
+                let extra = await lookup.hints(for: key).filter { !saved.contains($0) && Self.allowsEndpoint($0) }
+                guard !extra.isEmpty, opening.canTryHint, !Task.isCancelled else { return [] }
+                opening.invalidate()
+                return extra
+            } : nil
+            defer { hint?.cancel(); openings[id] = nil }
             do {
                 let value = try await HubRouteHistory.$current.withValue(routeHistory) {
                     try await HubOpening.$current.withValue(opening) {
@@ -784,8 +845,22 @@ import Observation
                 }
                 return (value, revision)
             } catch is HubOpening.Moved {
-                guard revision != pathRevision, let hub, hub.key == key else { throw CancellationError() }
-                addresses = hub.reachableEndpoints
+                guard let hub, hub.key == key else { throw CancellationError() }
+                if revision != pathRevision {
+                    addresses = hub.reachableEndpoints
+                    triedLookup = false
+                } else {
+                    guard let extra = await hint?.value, !extra.isEmpty else { throw CancellationError() }
+                    addresses += extra
+                    triedLookup = true
+                }
+            } catch {
+                // A refused handshake can finish before the delay. Never repeat a write.
+                guard let hint, opening.canTryHint, let failure = error as? LinkError, failure.isUnreachable else { throw error }
+                let extra = await hint.value
+                guard !extra.isEmpty, revision == pathRevision, hub?.key == key else { throw error }
+                addresses += extra
+                triedLookup = true
             }
         }
     }
@@ -796,14 +871,14 @@ import Observation
 
     private func save(_ hub: Hub) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(hub).write(to: hubURL, options: .atomic)
+        try write(JSONEncoder().encode(hub), hubURL)
         self.hub = hub
     }
 
     private func remember(_ status: LinkStatus) {
         self.status = status
         avatar = keptAvatar
-        try? LinkProtocol.encoder.encode(status).write(to: statusURL, options: .atomic)
+        try? write(LinkProtocol.encoder.encode(status), statusURL)
     }
 
     private var hubURL: URL { directory.appendingPathComponent("hub.json") }
@@ -841,6 +916,7 @@ extension HubPairing {
 /// A noodlet a bot shared or one of the person's own, opened to run on this device. The Hub forgets what it opened when it
 /// restarts, so this opens it again when the Hub says so, and the person never sees it.
 public actor LinkNoodletSession {
+    public nonisolated let pageID = UUID()
     public typealias Request = @Sendable (LinkRequest) async throws -> LinkResponse
     private let source: LinkSource
     private let request: Request
@@ -918,8 +994,8 @@ public actor LinkNoodletSession {
     }
 
     /// Sends a piece of the call `id` on the noodlet's data and secrets; the last one answers.
-    public func call(id: UUID, offset: Int, total: Int, data: Data) async throws -> Data? {
-        switch try await request(.noodletCall(LinkNoodletCall(grant: noodlet.grant, id: id, offset: offset, total: total, data: data))) {
+    public func call(id: UUID, offset: Int, total: Int, data: Data, pageID: UUID? = nil) async throws -> Data? {
+        switch try await request(.noodletCall(LinkNoodletCall(grant: noodlet.grant, id: id, offset: offset, total: total, data: data, pageID: pageID ?? self.pageID))) {
         case .done: return nil
         case .noodletAnswer(let answer): return answer
         default: throw LinkError("The Hub sent an unexpected answer.")

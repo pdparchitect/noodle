@@ -21,6 +21,15 @@ import XCTest
         }
         func unmap(_ mapping: RouterMapping) async { removed.append(mapping.endpoint.port) }
     }
+    func testLookupCapsTheNormalCheckButNeverLengthensAShorterLease() async throws {
+        let lease = RouterPortLease(port: 38415, mapper: Mapper(), checks: .standard, changed: {})
+        XCTAssertEqual(lease.delay(.seconds(180)), .seconds(180))
+        lease.useAddressLookup(true)
+        XCTAssertEqual(lease.delay(.seconds(180)), .seconds(30))
+        XCTAssertEqual(lease.delay(.seconds(10)), .seconds(10))
+        lease.useAddressLookup(false)
+        XCTAssertEqual(lease.delay(.seconds(180)), .seconds(180))
+    }
     func testTurningMappingOffStillClosesItsLastLeaseAfterAFailedRenewal() async throws {
         let mapper = Mapper()
         let lease = RouterPortLease(port: 38415, mapper: mapper, checks: .standard, changed: {})

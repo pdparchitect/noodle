@@ -263,8 +263,10 @@ extension AppletConnection {
             }
             _ = try authenticate(fd)
             do { try send(JSONEncoder().encode(request), fd, attaching: file?.fileDescriptor) } catch {
-                if let reply = try? JSONDecoder().decode(AppletResponse.self, from: receive(fd)), let message = reply.error {
-                    throw AppletError(message)
+                // The provider can send an error and close before our write. Return that complete
+                // reply just as on a successful write. Never infer success from a failed write.
+                if let reply = try? JSONDecoder().decode(AppletResponse.self, from: receive(fd)), reply.error != nil {
+                    return reply
                 }
                 throw error
             }

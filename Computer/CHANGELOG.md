@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.45.1] - 2027-01-01
+
+### Changed
+
+- Updated the live view code shared with the other apps. Computer controls are unchanged.
+
 ## [0.45.0] - 2027-01-01
 
 ### Added

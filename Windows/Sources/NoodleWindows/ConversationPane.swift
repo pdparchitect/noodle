@@ -1196,7 +1196,7 @@ import WinUI
         }
         // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
         // What the person shared shows as its card; a bot's request says why in its own words above one.
-        if !(message.share != nil && message.isMine), VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
+        if message.toolRequest == nil, !(message.share != nil && message.isMine), VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
             let body: Grid = Xaml.find(row, "Body")
             body.children.append(MessageBody.element(message.body, mentions: mentions, open: open) { table in saveTable?(table) })
         }
@@ -1248,6 +1248,11 @@ import WinUI
                 if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
                 list.children.append(element)
             }
+            list.visibility = .visible
+        }
+        if let request = message.toolRequest {
+            let list: StackPanel = Xaml.find(row, "Attachments")
+            list.children.append(ToolRequestCard.element(request, host: source.toolHost(in: id), root: root))
             list.visibility = .visible
         }
         if let shown = message.share {

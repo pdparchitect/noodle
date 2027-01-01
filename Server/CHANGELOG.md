@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2027-01-01
+
+### Added
+
+- Shared noodlets can save settings and progress separately for each person on the Hub. Sending a save again never replaces a newer one.
+- Someone watching a noodlet live gets their own page, with the same personal saves as on their phone. Secrets stay with the owner. After a dropped connection the page stays ready for two minutes.
+- Open noodlets can refresh when their data changes on the Hub or another device, and catch up after reconnecting.
+- Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.
+
+### Changed
+
+- Virtual machines can no longer reach services that listen only on the server’s loopback interface. After updating, stop each running virtual machine and start it again.
+- New Linux computers check Ubuntu’s signed download list when preparing a base. Before downloading, the service checks for gpgv and the cloud image keyring and names the packages to install if either is missing.
+- Library keeps its last list while Applet restarts.
+
+### Fixed
+
+- Deleting a browser while a page starts no longer removes its files from under WebKit, which could stop other browsers on the same Linux server.
+- Interrupted commands name the guest operating system that stopped or restarted.
+- Removing a virtual machine or container with ncomputerctl now goes through the running service. It stops the computer before removing its files. If the service is stopped, the command tells you to start it first.
+- Restarting the service reconnects to the right virtual machine when a process number has been reused.
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+- A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
+
 ## [0.27.0] - 2027-01-01
 
 ### Added

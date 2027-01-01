@@ -27,7 +27,18 @@ struct NoodlePush {
         let service = PushService(sealer: try TokenSealer(key: configuration.sealKey), sender: sender,
                                   limits: configuration.limits, logger: logger)
 
+        let directory = AddressDirectory()
         let router = Router()
+        router.post("v1/address/publish") { request, _ -> Response in
+            let body = try await request.body.collect(upTo: 8192)
+            let address = request.headers[HTTPField.Name("X-Noodle-Client-IP")!] ?? "unknown"
+            return response(await directory.publish(Data(body.readableBytesView), address: address))
+        }
+        router.post("v1/address/lookup") { request, _ -> Response in
+            let body = try await request.body.collect(upTo: 512)
+            let address = request.headers[HTTPField.Name("X-Noodle-Client-IP")!] ?? "unknown"
+            return response(await directory.lookup(Data(body.readableBytesView), address: address))
+        }
         // The Worker's cron and the deploy job ping this to keep one instance warm.
         router.get("healthz") { _, _ in "ok" }
         router.post("v1/register") { request, context -> Response in

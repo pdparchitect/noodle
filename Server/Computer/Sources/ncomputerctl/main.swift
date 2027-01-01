@@ -188,7 +188,13 @@ func secret() throws -> SSHSecret? {
         answer(reply.message ?? "Done.", document: ["message": reply.message ?? "Done."])
     case "remove":
         guard words.count - 1 == syntax?.arguments.count else { throw ComputerError("Use ncomputerctl remove <name>.") }
-        try await computers.remove(named: words[1])
+        let computer = try computers.named(words[1])
+        if computer.kind == .ssh {
+            try await computers.remove(named: words[1])
+        } else {
+            let request = ComputerRequest(.delete, computerID: computer.id)
+            _ = try await ComputerConnection.call(request, socket: socket) { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
+        }
         answer("Removed \(words[1]).", document: ["message": "Removed \(words[1])."])
     default:
         throw ComputerError("ncomputerctl has no command \(command).\n\n\(usage)")
@@ -199,6 +205,9 @@ let done = DispatchSemaphore(value: 0)
 Task { @MainActor in
     do { try await run() } catch {
         let unavailable = (error as? ComputerBridgeError)?.unavailable == true
+        if unavailable && command == "remove" {
+            fail("Start ncomputerd before removing this computer.", code: .notRunning)
+        }
         fail(error.localizedDescription, code: unavailable ? .notRunning : .init(refusal: error.localizedDescription))
     }
     done.signal()

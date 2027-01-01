@@ -131,7 +131,20 @@ Copy-Item (Join-Path $Packages "Microsoft.WindowsAppSDK.Foundation.$($Nuget['Mic
 foreach ($configuration in "debug", "release") {
     $bin = Invoke-Swift build --package-path $PSScriptRoot -c $configuration @SwiftWindowsFlags --show-bin-path | Select-Object -Last 1
     New-Item -ItemType Directory -Force $bin | Out-Null
+    # Give each catalogue image its Windows file extension.
+    $icons = New-Item -ItemType Directory -Force (Join-Path $bin 'ToolIcons')
+    Get-ChildItem "$PSScriptRoot\..\Support\ToolIcons\*.icon" -File | ForEach-Object {
+        $image = $_
+        $extension = switch ([IO.File]::ReadAllBytes($image.FullName)[0]) {
+            0 { '.ico' }
+            137 { '.png' }
+            255 { '.jpg' }
+            default { throw "Unknown tool icon format: $image" }
+        }
+        Copy-Item $image.FullName (Join-Path $icons ($image.BaseName + $extension)) -Force
+    }
     & (Join-Path $PSScriptRoot "..\scripts\fetch-msquic-windows.ps1") -Destination $bin -Architecture $Architecture
+    & (Join-Path $PSScriptRoot "..\scripts\build-speech-windows.ps1") -Destination $bin -Architecture $Architecture
 }
 & (Join-Path $PSScriptRoot "generate-resources.ps1")
 "Bindings generated in $Output"

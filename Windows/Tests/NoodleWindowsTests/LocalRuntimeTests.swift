@@ -110,6 +110,79 @@ struct LocalRuntimeTests {
         #expect(groups?.first?.isMine == true)
     }
 
+    @Test func cancelledCardSignInRemovesOnlyItsOwnDraftAndCanRetry() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let repo = runtime.repository
+        let ada = try repo.createAgent(named: "Ada").agent.id
+        let request = try repo.requestTool(agentID: ada, name: "Airtable", reason: "Review")
+        let card = LinkToolRequest(request)
+        let endpoint = try #require(URL(string: "https://mcp.example.com/mcp"))
+        let existing = try await runtime.saveConnection(LinkConnectionDraft(name: "Airtable", endpoint: endpoint))
+        let preset = LinkToolPreset(id: request.catalogueID, name: "Airtable", summary: "", instructions: "", endpoint: endpoint)
+        for _ in 0..<2 {
+            let draft = ToolRequestCard.newAccount(preset, existing: runtime.connections.map { $0.draft.name })
+            #expect(draft.name == "Airtable 2")
+            try await ToolRequestCard.connect(card, draft: draft, host: runtime) { account in
+                #expect(account.id == draft.id)
+                return false
+            }
+            #expect(runtime.connections.map(\.id) == [existing.id])
+            #expect(try repo.toolRequests(agentID: ada).first?.state == .waiting)
+            #expect(try repo.listWakes(agentID: ada).due.isEmpty)
+        }
+    }
+
+    @Test func settingsAndChatAnswerOnlyTheRequestingBot() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let repo = runtime.repository
+        #expect(repo.handlesToolRequests)
+        let ada = try repo.createAgent(named: "Ada").agent.id
+        let ben = try repo.createAgent(named: "Ben").agent.id
+        let bot = try #require(runtime.bots.first { $0.id == ada })
+        let request = try repo.requestTool(agentID: ada, name: "Airtable", reason: "Read the table")
+        let other = try repo.requestTool(agentID: ben, name: "Airtable", reason: "Review the table")
+        let card = LinkToolRequest(request)
+        #expect(ShownToolRequest(card, bots: runtime.bots).pending)
+        let options = try await runtime.options(for: card)
+        #expect(options.choices.isEmpty)
+        let tool = try #require(ToolCatalog.entries.first { $0.name == "Airtable" })
+        var work = try tool.makeConnection(name: "Work")
+        try runtime.toolConnections.add(work, for: runtime.owner)
+        work.open = true
+        try runtime.toolConnections.store.signedIn(work, icon: nil)
+        let choices = try await runtime.options(for: card)
+        #expect(choices.choices.map(\.id) == [work.id])
+        try await runtime.setAssigned(true, .connection, work.id, for: bot)
+        // The runtime writes wake notes off the main actor. Listing them consumes them.
+        func notes(for id: UUID) async throws -> [String] {
+            for _ in 0..<250 {
+                if try repo.readWakeSchedule(agentID: id).hasUnread { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return try repo.listWakes(agentID: id).due.map(\.note)
+        }
+        let grantNotes = try await notes(for: ada)
+        let messages = try repo.loadMessages(conversationID: request.conversationID)
+        let result = try #require(messages.first { $0.id == request.id }?.toolRequest)
+        #expect(result.state == .connected)
+        let connected = try await runtime.options(for: LinkToolRequest(result))
+        #expect(connected.connectionName == "Work")
+        #expect(grantNotes == [result.outcomeNote])
+        #expect(try repo.toolRequests(agentID: ben).first?.state == .waiting)
+        #expect(try repo.listWakes(agentID: ben).due.isEmpty)
+        try await runtime.answer(LinkToolRequest(other), connection: nil)
+        let declined = try #require(repo.toolRequests(agentID: ben).first)
+        #expect(declined.state == .declined)
+        let declineNotes = try await notes(for: ben)
+        #expect(declineNotes == [declined.outcomeNote])
+    }
+
     /// Settings › Tools signs a tool of this PC out as the Mac's does: offered only while it is signed in, it forgets the
     /// sign-in and keeps the tool, saying when the service offers no way to revoke a key. Bots… chooses the bots that use
     /// it, through the same assignment a bot's Tools tab makes.

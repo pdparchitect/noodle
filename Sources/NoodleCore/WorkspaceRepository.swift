@@ -99,12 +99,15 @@ public enum WorkspaceError: LocalizedError, Equatable {
 public struct WorkspaceRepository: Sendable {
     public let rootURL: URL
     public let launcherExecutableURL: URL?
+    /// Opt in only where this host can show and settle tool request cards.
+    public let handlesToolRequests: Bool
     let agentRecords = FileRecordCache<AgentRecord>()
     let conversationRecords = FileRecordCache<BotConversation>()
     let attachmentRecords = FileRecordCache<ConversationAttachment>()
     let transcriptReads = TranscriptReads()
 
-    public init(rootURL: URL, launcherExecutableURL: URL? = nil) {
+    public init(rootURL: URL, launcherExecutableURL: URL? = nil, handlesToolRequests: Bool = false) {
+        self.handlesToolRequests = handlesToolRequests
         self.rootURL = AgentStorageLayout.canonicalURL(rootURL)
         self.launcherExecutableURL = launcherExecutableURL?.standardizedFileURL
     }
@@ -468,7 +471,7 @@ public struct WorkspaceRepository: Sendable {
         #endif
 
         let skillsChanged = agent.archivedAt == nil ? try recordSkills(of: agent, hadSkills: messengerFiles.contains("SKILL.md")) : false
-        try messengerFiles.updateData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
+        try messengerFiles.updateData(Data(messengerSkill.utf8), named: "SKILL.md")
         try WorkspaceMailbox(workspace: directory, path: ".agents/skills/preferences-and-memory", create: true)
             .updateData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
         #if os(Windows)
@@ -488,7 +491,7 @@ public struct WorkspaceRepository: Sendable {
     /// and says whether they differ from this build's. A bot from before digests were kept counts as changed.
     private func recordSkills(of agent: AgentRecord, hadSkills: Bool) throws -> Bool {
         let url = storage(for: agent.id).package.appendingPathComponent("skills.sha256")
-        let digest = SHA256.hash(data: Data((Self.messengerSkill + Self.preferencesAndMemorySkill).utf8))
+        let digest = SHA256.hash(data: Data((messengerSkill + Self.preferencesAndMemorySkill).utf8))
             .map { String(format: "%02x", $0) }.joined()
         let previous = try? String(contentsOf: url, encoding: .utf8)
         guard previous != digest else { return false }
@@ -932,7 +935,7 @@ public struct WorkspaceRepository: Sendable {
         - Compacting must not lose a standing instruction, an open commitment or anything the user asked you to remember.
         """
 
-    private static var messengerSkill: String {
+    private var messengerSkill: String {
         """
         ---
         name: messenger
@@ -941,7 +944,7 @@ public struct WorkspaceRepository: Sendable {
 
         # Messenger
 
-        \(MessengerDocumentation.skillInstructions)
+        \(MessengerDocumentation.skillInstructions(handlesToolRequests: handlesToolRequests))
         """
     }
 
@@ -2094,12 +2097,25 @@ public struct WorkspaceRepository: Sendable {
         })
     }
 
+    public func updateToolRequestCard(_ request: ToolRequest, in conversationID: UUID) throws {
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else { return }
+        try withConversationLock(conversationID) {
+            var messages = try loadMessages(conversationID: conversationID)
+            guard let index = messages.firstIndex(where: {
+                $0.id == request.id && $0.author == .agent(request.botID) && $0.toolRequest?.id == request.id
+            }) else { return }
+            messages[index].toolRequest = request
+            try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+        }
+    }
+
     public func sendAgentMessage(
         agentID: UUID,
         conversationID: UUID,
         body: String,
         attachmentIDs: [UUID] = [],
         share: UUID? = nil,
+        toolRequest: ToolRequest? = nil,
         id: UUID = UUID(),
         now: Date = Date()
     ) throws -> ChatMessage {
@@ -2128,6 +2144,7 @@ public struct WorkspaceRepository: Sendable {
             attachmentIDs: attachmentIDs
         )
         message.share = share
+        message.toolRequest = toolRequest
         try append(message, updatingActivity: true)
         return message
     }
@@ -2286,6 +2303,10 @@ public struct WorkspaceRepository: Sendable {
 
     private func withConversationLock<Value>(_ id: UUID, operation: () throws -> Value) throws -> Value {
         let lockURL = conversationDirectory(id: id).appendingPathComponent(".messages.lock")
+        return try withRepositoryLock(lockURL, operation: operation)
+    }
+
+    func withRepositoryLock<Value>(_ lockURL: URL, operation: () throws -> Value) throws -> Value {
         let descriptor = systemOpen(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { systemClose(descriptor) }

@@ -1,6 +1,14 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import Foundation
+
+extension LinkToolRequest {
+    public var rowPreview: String {
+        state == .waiting && expiresAt > Date() ? "Wants to Use \(name)" : "Asked to use \(name)"
+    }
+}
+
 /// What the line under a bot's or group's name in the conversation list says.
 public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable {
     case latestMessage, description, status
@@ -47,8 +55,8 @@ public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable 
         line(isGroup: isGroup, description: about, status: status,
              latestReply: {
                  messages.last { if case .bot = $0.author { true } else { false } }
-                     .map { preview($0.body).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+                     .map { ($0.toolRequest?.rowPreview ?? preview($0.body)).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
              },
-             latestMessage: messages.last { $0.author != .system }.map { preview($0.body) } ?? about)
+             latestMessage: messages.last { $0.author != .system }.map { $0.toolRequest?.rowPreview ?? preview($0.body) } ?? about)
     }
 }

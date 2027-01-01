@@ -62,6 +62,10 @@ import SwiftUI
     #if os(iOS)
     /// The layer already decoding the live video, for a viewer offering Picture in Picture.
     public fileprivate(set) weak var displayLayer: AVSampleBufferDisplayLayer?
+    /// The renderer accepted this frame, so the viewer can match it to a layout change.
+    public var onDisplayed: ((SurfacePacket) -> Void)?
+    fileprivate var fit: (() -> Void)?
+    public func fitToView() { fit?() }
     #endif
 
     public init() {}
@@ -137,7 +141,7 @@ public struct SurfaceView: View {
 
     init() { layer.videoGravity = .resizeAspect }
 
-    func show(_ packet: SurfacePacket) {
+    @discardableResult func show(_ packet: SurfacePacket) -> Bool {
         let renderer = layer.sampleBufferRenderer
         // As after the app was in the background on iPhone.
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
@@ -149,8 +153,9 @@ public struct SurfaceView: View {
             format = next
             (waiting, asked) = (false, false)
         }
-        guard !waiting, let format, let sample = SurfaceSamples.sample(packet, format: format) else { return wait() }
+        guard !waiting, let format, let sample = SurfaceSamples.sample(packet, format: format) else { wait(); return false }
         renderer.enqueue(sample)
+        return true
     }
 
     private func wait() {
@@ -340,8 +345,15 @@ final class SurfaceUIView: UIView, UIKeyInput {
         clipsToBounds = true
         layer.addSublayer(display.layer)
         feed.displayLayer = display.layer
+        feed.fit = { [weak self] in
+            guard let self else { return }
+            touches = SurfaceTouches()
+            pinched = nil
+            place()
+            reportSize()
+        }
         feed.show = { [weak self, display] packet in
-            display.show(packet)
+            if display.show(packet) { self?.feed.onDisplayed?(packet) }
             // The Hub measures how late video arrives by it.
             self?.shown = packet.sequence
             self?.control(.shown(sequence: packet.sequence))

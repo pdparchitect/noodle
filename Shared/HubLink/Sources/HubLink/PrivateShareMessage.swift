@@ -101,6 +101,91 @@ public struct NoodletPermissionMessage: View {
     }
 }
 
+/// Only the owner can act on a request or see a connection name.
+public struct ToolRequestMessage<Icon: View>: View {
+    private let request: LinkToolRequest
+    private let isOwner: Bool
+    private let ownerName: String?
+    private let connectionName: String?
+    private let busy: Bool
+    private let problem: String?
+    private let icon: Icon
+    private let decide: (Bool) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    public init(request: LinkToolRequest, isOwner: Bool, ownerName: String? = nil,
+                connectionName: String? = nil, busy: Bool = false, problem: String? = nil,
+                @ViewBuilder icon: () -> Icon, decide: @escaping (Bool) -> Void) {
+        self.request = request
+        self.isOwner = isOwner
+        self.ownerName = ownerName
+        self.connectionName = isOwner ? connectionName : nil
+        self.busy = busy
+        self.problem = problem
+        self.icon = icon()
+        self.decide = decide
+    }
+
+    #if os(macOS)
+    private let font = Font.callout
+    private let size: CGFloat = 18
+    #else
+    private let font = Font.subheadline
+    private let size: CGFloat = 22
+    #endif
+
+    public var body: some View {
+        if request.state == .waiting {
+            TimelineView(.explicit([Date.now, request.expiresAt])) { context in
+                card(waiting: context.date < request.expiresAt)
+            }
+        } else {
+            card(waiting: false)
+        }
+    }
+
+    private func card(waiting: Bool) -> some View {
+        let actionable = waiting && isOwner
+        let ink = Color.awaitingAnswer(in: scheme, contrast: contrast)
+        let connected = request.state == .connected
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                icon.scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
+                Text(verbatim: actionable ? "Wants to Use \(request.name)" : request.name)
+                    .font(font.weight(actionable ? .semibold : .medium))
+                    .foregroundStyle(actionable ? ink : Color.primary)
+            }
+            if actionable {
+                Text(verbatim: request.reason).font(font)
+                Text(verbatim: request.summary).font(font).foregroundStyle(.secondary)
+                if let problem { Text(verbatim: problem).font(.caption).foregroundStyle(.red) }
+                DecisionButtons(accept: "Connect", decline: "Not Now", decide: decide)
+                    .disabled(busy)
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: waiting ? "clock" : connected ? "checkmark.circle" : "minus.circle")
+                        .accessibilityHidden(true)
+                    Text(verbatim: status(waiting: waiting, connected: connected))
+                }
+                .font(font).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(DecisionCard(waiting: actionable))
+    }
+
+    private func status(waiting: Bool, connected: Bool) -> String {
+        if waiting {
+            if let ownerName, !ownerName.isEmpty { return "Waiting for \(ownerName)" }
+            return "Waiting for the owner"
+        }
+        guard connected else { return "Not connected" }
+        if let connectionName, !connectionName.isEmpty { return "Connected with \(connectionName)" }
+        return "Connected"
+    }
+}
+
 private struct DecisionButtons: View {
     let accept: String
     let decline: String

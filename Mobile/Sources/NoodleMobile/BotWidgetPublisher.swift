@@ -92,7 +92,7 @@ import WidgetKit
         source.artwork = library.compactMap { entry in
             let listing = entry.listing
             guard listing.kind == .noodlet, let key = listing.hub,
-                  let kept = manifests[ObjectIdentifier(entry.chats)]?[listing.id] else { return nil }
+                  let kept = manifests[ObjectIdentifier(entry.chats)]?[listing.id], kept.streamOnly != true else { return nil }
             let digest = SHA256.hash(data: kept.manifest + Data((key + listing.id.uuidString + (kept.pictureRevision ?? "")).utf8))
             let art = digest.map { String(format: "%02x", $0) }.joined()
             let item = WidgetNoodlet(hub: key, uuid: listing.id, title: listing.title, category: listing.category,
@@ -171,6 +171,20 @@ import WidgetKit
 }
 
 extension BotWidgetPublisher {
+    /// Publishing widgets never starts a download. Pick up a still as soon
+    /// as the Library has it, even if the list itself did not change.
+    func previewReady(_ file: URL, in library: HubLibrary, id: UUID) {
+        guard !library.streamsOnly(id), let shelf, let entry = published?.artwork.first(where: { $0.library === library && $0.item.uuid == id }) else { return }
+        let cover = shelf.art.appendingPathComponent(entry.item.artwork + ".jpg")
+        guard !FileManager.default.fileExists(atPath: cover.path), !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary), min(image.width, image.height) >= 300 else { return }
+        try? UIImage(cgImage: image).jpegData(compressionQuality: 0.88)?.write(to: cover, options: .atomic)
+        reloadWidgets()
+    }
+
     private func prepare(_ entries: [Source.Art], shelf: BotWidgetShelf) -> [WidgetNoodlet] {
         let files = FileManager.default
         try? files.createDirectory(at: shelf.art, withIntermediateDirectories: true)
@@ -193,14 +207,8 @@ extension BotWidgetPublisher {
             }
             for entry in entries where entry.hasPicture {
                 guard !Task.isCancelled else { return }
-                let cover = shelf.art.appendingPathComponent(entry.item.artwork + ".jpg")
-                guard !files.fileExists(atPath: cover.path), let file = await entry.library.pictureFile(of: entry.item.uuid),
-                      !Task.isCancelled, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary), min(image.width, image.height) >= 300 else { continue }
-                try? UIImage(cgImage: image).jpegData(compressionQuality: 0.88)?.write(to: cover, options: .atomic)
-                reloadWidgets()
+                guard let file = await entry.library.pictureFile(of: entry.item.uuid, allowDownload: false) else { continue }
+                previewReady(file, in: entry.library, id: entry.item.uuid)
             }
         }
         return entries.map { entry in

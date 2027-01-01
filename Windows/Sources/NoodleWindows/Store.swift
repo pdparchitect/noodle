@@ -254,6 +254,8 @@ import ProductIdentity
         return ("No Bots", "The bots of the store at \(folder.path) appear here.")
     }
 
+    func toolHost(in id: String) -> (any ToolRequestHost)? { runtime }
+
     func chat(_ id: String) -> ShownChat? {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return nil }
         let all = store.messages(in: conversation)
@@ -279,7 +281,8 @@ import ProductIdentity
                          canReact: runtime != nil && message.author != .system,
                          canTryAgain: false, canDiscard: false,
                          authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }(),
-                         share: message.share.map { id in ShownShare(share: runtime?.shares(in: conversation.id).first { $0.id == id }) })
+                         share: message.share.map { id in ShownShare(share: runtime?.shares(in: conversation.id).first { $0.id == id }) },
+                         toolRequest: message.toolRequest.map { ShownToolRequest(LinkToolRequest($0), bots: bots) })
         }
         var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },

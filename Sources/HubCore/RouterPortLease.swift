@@ -9,6 +9,23 @@ import ProductIdentity
     private let mapper: any RouterPortMapper
     private let port: UInt16
     private let checks: RouterChecks
+    private var lookup = false
+
+    /// Re-arm an existing lease when the Hub setting changes. Keep shorter lease
+    /// and test intervals, including retries while the router itself is offline.
+    func useAddressLookup(_ enabled: Bool) {
+        guard lookup != enabled else { return }
+        lookup = enabled
+        if self.enabled { checkSoon() }
+    }
+
+    func checkSoon() {
+        guard enabled else { return }
+        generation += 1
+        schedule(after: .zero)
+    }
+
+    func delay(_ normal: Duration) -> Duration { lookup ? min(normal, .seconds(30)) : normal }
     private let changed: () -> Void
     private var enabled = false
     private var generation = 0
@@ -52,12 +69,12 @@ import ProductIdentity
             guard enabled else { await mapper.unmap(mapping); return .zero }
             guard ticket == generation, !Task.isCancelled else { return .zero }
             failures = 0; held = mapping; state = .open(mapping)
-            return checks.delay(keeping: mapping)
+            return delay(checks.delay(keeping: mapping))
         } catch {
             guard enabled, ticket == generation, !Task.isCancelled else { return .zero }
             state = .failed(error.localizedDescription); failures += 1
             ProductLog(.hub, .link).warning("Router mapping for UDP port \(port) failed: \(error.localizedDescription, privacy: .public)")
-            return checks.retry(after: failures)
+            return delay(checks.retry(after: failures))
         }
     }
     func refresh() async {

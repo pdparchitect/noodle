@@ -40,6 +40,35 @@ import XCTest
         return made
     }
 
+    func testRemovalGoesThroughTheHostEvenWhenTheClientHasNoOpenSession() async throws {
+        let host = linux()
+        let daemon = try LinuxComputers(data: data, linux: host)
+        let made = try await installed(daemon, host)
+        let client = try LinuxComputers(data: data)
+        do { try await client.remove(named: made.name); XCTFail("Removed a machine offline") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("ncomputerd")) }
+        XCTAssertEqual(try daemon.library.load().map(\.id), [made.id])
+        host.remainsRunning = true
+        do {
+            _ = try await daemon.handle(ComputerRequest(.delete, computerID: made.id), peer: peer)
+            XCTFail("Removed a machine while it was still stopping")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("stopping")) }
+        XCTAssertEqual(try daemon.library.load().map(\.id), [made.id])
+        host.remainsRunning = false
+        _ = try await daemon.handle(ComputerRequest(.delete, computerID: made.id), peer: peer)
+        XCTAssertEqual(host.stopped, 1)
+        XCTAssertTrue(try daemon.library.load().isEmpty)
+    }
+
+    func testComputersAndTemplatesFromBeforeReleasesStillOpen() throws {
+        let saved = try JSONEncoder().encode(Computer(name: "Builder", kind: .linux))
+        XCTAssertNil(try JSONDecoder().decode(Computer.self, from: saved).release)
+        let old = Data(#"{"id":"linux","name":"Linux","description":"Desktop","symbol":"terminal"}"#.utf8)
+        let template = try JSONDecoder().decode(ComputerTemplateSummary.self, from: old)
+        XCTAssertNil(template.release)
+        XCTAssertNil(template.kind)
+    }
+
     /// Each kind is offered with its release, so a client can show the release, and later choose between several.
     func testEachKindIsOfferedWithItsRelease() async throws {
         let computers = try LinuxComputers(data: data, windows: StandInAgentHost(), macOS: StandInAgentHost(home: "/Users/agent"), linux: linux())
@@ -113,7 +142,11 @@ import XCTest
         let computers = try LinuxComputers(data: data, linux: host)
         let made = try await installed(computers, host)
         _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
-        let size = try XCTUnwrap(try computers.library.load().first?.diskGiB)
+        // Keep the stand-in within the runner's resources, including VMs reporting just under 4 GiB.
+        var fixture = try XCTUnwrap(try computers.library.load().first)
+        fixture.cpuCount = 1
+        fixture.memoryGiB = 1
+        let size = try computers.library.save(fixture).diskGiB
         var change = ComputerRequest(.update, computerID: made.id)
         change.computer = ComputerDraft(name: "Builder", diskGiB: size + 32)
         _ = try await computers.handle(change, peer: peer)

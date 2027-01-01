@@ -3,6 +3,7 @@
 
 import Foundation
 import HubLink
+import NoodleCore
 import Testing
 import WinSDK
 @testable import NoodleWindowsApp
@@ -83,13 +84,21 @@ import WinSDK
     @Test func newPathWhileBackingOffReachesTheSecondHubIndependently() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let memberships = HubMemberships(directory: root.appendingPathComponent("Hubs"), deviceName: "Test")
+        let directory = root.appendingPathComponent("Hubs")
+        var saved: [String] = []
+        let memberships = HubMemberships(directory: directory, deviceName: "Test") { bytes, file in
+            try AtomicFile.write(bytes, to: file)
+            saved.append(file.lastPathComponent)
+        }
         let offline = try await join(memberships, name: "Offline", root: root)
         defer { offline.stop() }
         let online = try await join(memberships, name: "Online", root: root)
         offline.stop()
         defer { online.stop() }
         try #require(memberships.hubs.count == 2)
+        #expect(saved == ["hub.json", "status.json", "hub.json", "status.json"])
+        let restored = HubMemberships(directory: directory, deviceName: "Test", save: AtomicFile.write)
+        #expect(restored.hubs.compactMap { $0.status?.hubName }.sorted() == ["Offline", "Online"])
         let pairing = memberships.hubs[1]
         #expect(pairing.status?.planName == "Joined")
         let wait = Wait()
@@ -170,7 +179,7 @@ import WinSDK
             let invitation = LinkInvitation(hubName: name, hubKey: identity.publicKey, endpoints: [endpoint], userName: "Test",
                                             joinKey: LinkIdentity().privateKey.rawRepresentation, expires: Date().addingTimeInterval(600))
             await memberships.join(invitation.url().absoluteString, deviceEndpoints: [endpoint])
-            try #require(memberships.joinError == nil)
+            try #require(memberships.joinError == nil, "Joining \(name)")
             return listener
         } catch {
             listener.stop()

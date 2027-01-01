@@ -47,6 +47,11 @@ extension HubLinkService {
 }
 
 extension AppletController: HubNoodletRunning {
+    public func currentNoodlets() async throws -> [AppletItem] {
+        guard let listed = try await companion(AppletRequest(.list)).items else { throw LinkError("Library unavailable.") }
+        return listed
+    }
+
     public func liveView(_ request: AppletRequest) async throws -> any HubLiveView {
         SurfaceLiveView(socket: try await companionSurface(request))
     }

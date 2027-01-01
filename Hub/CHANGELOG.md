@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.84.0] - 2027-01-01
+
+### Added
+
+- Shared noodlets can save settings and progress separately for each person. Sharing again within 30 days restores their saves.
+- Someone watching a noodlet live gets their own page, with the same personal saves as on their phone. Secrets stay with the owner. After a dropped connection the page stays ready for two minutes.
+- Open noodlets can refresh when their data changes on the Hub or another device, and catch up after reconnecting.
+- Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.
+- Paired devices can find the Hub after its internet address changes. Through Noodle Push, the Hub leaves its address encrypted for each device. Turn off “Find This Hub Through Noodle Push” in settings to use direct addresses alone.
+
+### Changed
+
+- Library keeps its last list while Applet restarts.
+
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+
 ## [0.83.0] - 2027-01-01
 
 ### Added

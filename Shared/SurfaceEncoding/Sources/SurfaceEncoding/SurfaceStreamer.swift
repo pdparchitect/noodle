@@ -151,6 +151,7 @@ public enum SurfacePasteFailure: Error {
         case .input(let input):
             wake()
             try? await apply(input)
+        case .viewport: break
         case .keyFrame, .recover:
             // No recovery frames here: a viewer that lost its place starts again at a key frame.
             viewers[id]?.waiting = true

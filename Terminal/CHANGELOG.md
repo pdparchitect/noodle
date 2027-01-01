@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Added
+
+- The terminal can find your Hub after its internet address changes, when the Hub allows it. The address is encrypted for your device and goes through Noodle Push.
+
 ## [0.9.1] - 2027-01-01
 
 ### Changed

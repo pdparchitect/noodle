@@ -14,6 +14,28 @@ final class UbuntuMachineTests: XCTestCase {
     private let firmware = WindowsFirmware(code: URL(fileURLWithPath: "/fw/code.fd"), variables: URL(fileURLWithPath: "/fw/vars.fd"))
     private let id = UUID(uuidString: "6E1F2A30-0000-4000-8000-000000000001")!
 
+    func testQEMUProcessMustNameTheCorrectPidFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // reims-ctl starts the macOS base with -pidfile under XDG_DATA_HOME/reims-ctl/vms/base.
+        let file = root.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let line = root.appendingPathComponent("49/cmdline")
+        try FileManager.default.createDirectory(at: line.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "49\n".write(to: file, atomically: true, encoding: .utf8)
+        for cpu in ["aarch64", "x86_64"] {
+            let command = "/runtime/bin/qemu-system-\(cpu)\0-pidfile\0"
+            try Data((command + file.path + "\0").utf8).write(to: line)
+            XCTAssertEqual(QEMUWindows.running(file, proc: root), 49)
+            try Data((command + file.path + ".other\0").utf8).write(to: line)
+            XCTAssertNil(QEMUWindows.running(file, proc: root))
+        }
+        try Data(("other\0-pidfile\0" + file.path + "\0").utf8).write(to: line)
+        XCTAssertNil(QEMUWindows.running(file, proc: root))
+        try "0".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertNil(QEMUWindows.running(file, proc: root))
+    }
+
     private func machine(_ architecture: WindowsArchitecture = .arm64) -> UbuntuMachine {
         UbuntuMachine(folder: folder, id: id, firmware: firmware, cpus: 4, memoryGiB: 6, architecture: architecture)
     }
@@ -138,6 +160,52 @@ final class UbuntuMachineTests: XCTestCase {
         XCTAssertTrue(base.isCurrent)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: base.disk.path))[.posixPermissions] as? Int, 0o444)
         XCTAssertEqual(try String(contentsOf: base.password, encoding: .utf8), "Nd-secret")
+    }
+
+    @MainActor func testTheImageListNeedsConfirmationBeforeItsSumIsUsed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = UbuntuRelease.image(for: .current)
+        let expected = String(repeating: "a", count: 64)
+        let list = directory.appendingPathComponent("SHA256SUMS")
+        let signature = directory.appendingPathComponent("SHA256SUMS.gpg")
+        let keyring = directory.appendingPathComponent("ubuntu-cloudimage-keyring.gpg")
+        try Data().write(to: keyring)
+        for (hasVerifier, path) in [(true, keyring.path + ".missing"), (false, keyring.path)] {
+            do {
+                _ = try await QEMULinux.verifiedSum(for: name, in: directory, hasVerifier: hasVerifier, keyring: path) { _, _ in
+                    XCTFail("Started a download before checking the verifier and keyring")
+                }
+                XCTFail("Accepted missing prerequisites")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("install gpgv and ubuntu-keyring"))
+            }
+        }
+        for accepted in [false, true] {
+            var calls = [String]()
+            do {
+                let sum = try await QEMULinux.verifiedSum(for: name, in: directory, hasVerifier: true, keyring: keyring.path) { command, arguments in
+                    calls.append(command)
+                    if command == "curl" {
+                        let file = calls.count == 1 ? list : signature
+                        XCTAssertEqual(arguments.last, UbuntuRelease.folder.appendingPathComponent(file.lastPathComponent).absoluteString)
+                        XCTAssertTrue(arguments.contains(file.path))
+                        try "\(expected) *\(name)\n".write(to: file, atomically: true, encoding: .utf8)
+                    } else {
+                        XCTAssertEqual(arguments.suffix(2), [signature.path, list.path])
+                        XCTAssertTrue(arguments.contains(keyring.path))
+                        if !accepted { throw ComputerError("Unconfirmed image list") }
+                    }
+                }
+                XCTAssertTrue(accepted)
+                XCTAssertEqual(sum, expected)
+            } catch {
+                XCTAssertFalse(accepted)
+                XCTAssertEqual(error.localizedDescription, "Unconfirmed image list")
+            }
+            XCTAssertEqual(calls, ["curl", "curl", "gpgv"])
+        }
     }
 
     func testTheCloudImageIsCheckedAgainstUbuntusSums() {

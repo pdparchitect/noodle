@@ -40,7 +40,7 @@ import NoodleRuntime
         let root = configuration.data
         self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: HarnessSandbox.messenger)
+        repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: HarnessSandbox.messenger, handlesToolRequests: true)
         try repository.prepare()
         // Bots run the harnesses the file names, from where it says, by the server itself: under bubblewrap on
         // Linux, under Seatbelt on a Mac, and with a restricted token on Windows.

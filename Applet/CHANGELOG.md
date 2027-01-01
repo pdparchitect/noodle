@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.44.0] - 2027-01-01
+
+### Added
+
+- Noodlets can save personal data separately from shared data. A bot testing a noodlet gets its own test saves.
+- Someone watching a noodlet live through a shared Hub gets their own page, with the same personal saves as on their phone. After a dropped connection the page stays ready for two minutes.
+- Open noodlets can refresh when their data changes on the Hub or another device, and catch up after reconnecting.
+
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+- A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added

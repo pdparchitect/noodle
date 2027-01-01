@@ -9,6 +9,7 @@ extension ConversationRowDetail {
     /// The plain start of the latest message anyone but the system said, for the line under a row's name.
     public static func latestMessage(in messages: [ChatMessage]) -> String {
         guard let message = messages.last(where: { $0.author != .system }) else { return "No messages yet" }
+        if let request = message.toolRequest { return request.rowPreview }
         return MarkdownPlainText.convert(MessageSegment.previewText(message.body))
     }
 

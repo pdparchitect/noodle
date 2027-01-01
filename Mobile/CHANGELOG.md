@@ -2,6 +2,52 @@
 
 ## [Unreleased]
 
+## [0.76.0] - 2027-01-01
+
+### Added
+
+- Add the Noodlet widget to open one noodlet with a tap. The small widget shows its icon. Medium and large show its preview. Show Name controls the title.
+- Open shared Pion applets live from Library, Play or chat. The applet and its saves stay on the Mac. Use Wide View to switch from the phone layout to the Mac layout.
+- When a bot asks to use a tool in chat, choose a connection, sign in to another account or tap Not Now. Only the bot’s owner can answer.
+- Library keeps the previous list while Applet restarts and clears it after confirmed removal.
+- Open noodlets can pick up changes you make in another window or on another device.
+- Shared noodlets can keep your own favourites and progress on the Hub.
+- The app can find your Hub after its internet address changes, when the Hub allows it. The address is encrypted for your device and goes through Noodle Push.
+- With an updated Hub, open a noodlet once online to prepare its offline saves. Each store keeps up to 1,024 files and 64 MiB offline. Additional files need a connection. Unsent changes expire after 30 days. Chats tells you if any expired.
+
+### Changed
+
+- Done sits on the left of a noodlet, with Minimize and More on the right. Open More for Keyboard and other actions.
+- Choose More → Buttons to put the buttons above the page, float them over it or hide them. Settings keeps separate choices for Play (Hidden by default) and Other Noodlets (Over the Page by default).
+- The Bots and Noodlets widgets show your picks in the order you choose, even across spaces and categories. Your other settings fill the remaining places without repeating a pick. Widgets still set to Picked show only your picks.
+- Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
+- Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
+- Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items. Downloads resume after five quiet seconds when you send a message or transfer files.
+- Home stays above the in-game cards in Play. Tap it or press Up and A to return to Play.
+- Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Secrets still need a connection.
+
+### Fixed
+
+- Opening a live view again while it plays in Picture in Picture no longer leaves chats without touch until you close the small window.
+- A game or live view kept small stays within reach when the keyboard takes most of the screen.
+- With Play’s menu open on a TV, the phone’s controls steer it, also after a game controller runs out of battery.
+
+### What to Test
+
+- Start a game in Play. After three seconds the buttons fade and “Tap for buttons” shows at the top right. Tap it. From then on only a small handle remains. Swipe down from the top edge too: the buttons should return, the game shouldn’t react and Notification Center shouldn’t open.
+- Look for a way to get stuck: turn the phone, take a call, leave the app, switch a controller off, reload the game. Buttons or handle should always be there.
+- Open noodlets from a chat and from Library. Try More → Buttons with all three choices, upright and sideways. Check that the first line and the page’s own top buttons are reachable, also in a page that doesn’t scroll, and that the clock stays readable.
+- Swipe down on the buttons to minimize, and tap Minimize. Restore, then try VoiceOver’s Minimize action. On iPad, try Shift–Command–M and Open in New Window.
+- Start Picture in Picture from a live view and open the same view again from a chat. Check that the chat still reacts. With a game on TV, open Play’s menu, switch the controller off and choose with the phone.
+- In Play, press View, then Up and A. Check that Home returns to the game list with the same game selected.
+- Pick two bots or noodlets in a widget. They should come first, and your other settings fill the rest. Add a Noodlet widget in each size. Check that Show Waiting for You is off, also in existing widgets.
+- Open a Pion applet, turn the phone and switch between Wide View and Phone View. Tap a control after each change, then disconnect.
+- Ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, only the owner should see account names.
+- Connect to a Hub with many chats and leave a second Hub offline. Reopen the app. Library and Play should show saved items at once and fill in while chats update. Send a message meanwhile, then switch to mobile data.
+- Open a downloaded game in Airplane Mode, save, and quit. Reconnect and check that the save reaches the Hub, and that a newer save from another device wins.
+- Change a game on the Hub and open it. Keep playing until the update notice appears, then reopen it. Remove access on the Hub and check that it no longer opens offline after Library refreshes.
+- Open the same noodlet on two devices. Shared changes should show on both, personal ones only for the same person. Restart Applet and disable noodlets with an unsent save, and check that it still arrives.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

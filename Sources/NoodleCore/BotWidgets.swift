@@ -50,6 +50,7 @@ public enum WidgetBots {
                                   preview: (String) -> String) -> String? {
         if let status { return status }
         guard let reply = messages.last(where: { $0.author == .agent(agentID) }) else { return nil }
+        if let request = reply.toolRequest { return request.rowPreview }
         let line = preview(reply.body).split(whereSeparator: \.isNewline).first.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         return line.isEmpty ? nil : String(line.prefix(200))

@@ -21,6 +21,127 @@ import XCTest
         return f
     }
 
+    func testToolCardGrantsOnlyAReadyAccountToTheRequestingBot() async throws {
+        let f = try fixture()
+        let request = try f.repository.requestTool(agentID: f.a.id, name: "Airtable", reason: "Check orders")
+        let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.id == request.catalogueID })
+        let settings = f.controller
+        XCTAssertTrue(settings.requestChoices(request).isEmpty)
+        var work = try tool.makeConnection(name: "Work")
+        let home = try tool.makeConnection(name: "Personal")
+        try settings.save(work)
+        try settings.save(home)
+        try settings.store.signedIn(work, icon: nil)
+        let first = try XCTUnwrap(settings.requestChoices(request).first)
+        XCTAssertEqual(settings.requestChoices(request).map(\.name), ["Work"])
+        try settings.store.signedIn(home, icon: nil)
+        XCTAssertEqual(Set(settings.requestChoices(request).map(\.name)), ["Work", "Personal"])
+        work.name = "Other"
+        try settings.save(work)
+        XCTAssertThrowsError(try settings.answer(request, account: first, agent: f.a, repository: f.repository))
+        settings.remove(work)
+        XCTAssertThrowsError(try settings.answer(request, account: first, agent: f.a, repository: f.repository))
+        XCTAssertThrowsError(try settings.answer(request, account: nil, agent: f.b, repository: f.repository))
+        XCTAssertEqual(try f.repository.toolRequests(agentID: f.a.id).first?.state, .waiting)
+        let choice = try XCTUnwrap(settings.requestChoices(request).first)
+        let answer = try settings.answer(request, account: choice, agent: f.a, repository: f.repository)
+        XCTAssertEqual(answer.state, .connected)
+        XCTAssertEqual(settings.selectedIDs(for: f.a), [home.id])
+        XCTAssertTrue(settings.selectedIDs(for: f.b).isEmpty)
+        XCTAssertTrue(try f.repository.reconcileToolRequests(agentID: f.a.id).isEmpty, "No second wake")
+    }
+
+    func testCancelledCardSignInLeavesTheDecisionOpen() async throws {
+        let f = try fixture()
+        let request = try f.repository.requestTool(agentID: f.a.id, name: "Airtable", reason: "Check orders")
+        let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.id == request.catalogueID })
+        let work = try tool.makeConnection(name: "Work")
+        try f.controller.save(work)
+        let signIn = Task { @MainActor in try await f.controller.signInForRequest(work) }
+        signIn.cancel()
+        do { try await signIn.value; XCTFail("Cancelled sign-in succeeded") } catch is CancellationError {}
+        XCTAssertTrue(f.controller.selectedIDs(for: f.a).isEmpty)
+        XCTAssertEqual(try f.repository.toolRequests(agentID: f.a.id).first?.state, .waiting)
+        let result = try f.controller.answer(request, account: nil, agent: f.a, repository: f.repository)
+        XCTAssertEqual(result.state, .declined)
+        XCTAssertTrue(try f.repository.reconcileToolRequests(agentID: f.a.id).isEmpty)
+    }
+
+    func testToolRequestOutlivesCardAndGrantsOnceAfterReturningFromBrowser() async throws {
+        let f = try fixture(), signIns = ToolRequestSignIns()
+        let request = try f.repository.requestTool(agentID: f.a.id, name: "Airtable", reason: "Check orders")
+        let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.id == request.catalogueID })
+        guard case .connection(let configuration) = tool.configuration else { return XCTFail() }
+        let id = UUID()
+        var browser: CheckedContinuation<Void, Never>?
+        // SwiftUI cancels this view task when the row scrolls out or the person changes chats.
+        let card = Task {
+            signIns.start(request, connection: id) {
+                try await f.controller.withRequestAccount(tool, configuration: configuration, id: id) { account in
+                    await withCheckedContinuation { browser = $0 }
+                    try Task.checkCancellation()
+                    try f.controller.store.signedIn(account, icon: nil)
+                    _ = try f.controller.answer(request, account: .init(id: account.id, name: account.name),
+                                                agent: f.a, repository: f.repository)
+                }
+            }
+            try await Task.sleep(for: .seconds(60))
+        }
+        try await f.waitUntil { browser != nil }
+        card.cancel()
+        signIns.checkAnswers(in: [])
+        // A second copy of this request sees the same browser, never another sign-in.
+        signIns.start(request) { XCTFail("Sign-in restarted") }
+        let running = try XCTUnwrap(signIns.running[request.id])
+        XCTAssertEqual(running.connection, id)
+        browser?.resume()
+        await running.task.value
+        XCTAssertNil(signIns.running[request.id])
+        XCTAssertNil(signIns.problems[request.id])
+        XCTAssertEqual(f.controller.selectedIDs(for: f.a), [id])
+        XCTAssertTrue(f.controller.selectedIDs(for: f.b).isEmpty)
+        XCTAssertEqual(try f.repository.toolRequests(agentID: f.a.id).first?.state, .connected)
+    }
+
+    func testFailedCancelledOrAnsweredRequestRemovesOnlyItsOwnDraft() async throws {
+        let f = try fixture(), signIns = ToolRequestSignIns()
+        let request = try f.repository.requestTool(agentID: f.a.id, name: "Airtable", reason: "Check orders")
+        let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.id == request.catalogueID })
+        guard case .connection(let configuration) = tool.configuration else { return XCTFail() }
+        let existing = try tool.makeConnection(name: tool.name)
+        try f.controller.save(existing)
+        for id in [existing.id, UUID()] {
+            do {
+                try await f.controller.withRequestAccount(tool, configuration: configuration, id: id) { draft in
+                    XCTAssertNotEqual(draft.id, existing.id)
+                    throw ToolConnectionError.message("Could not sign in.")
+                }
+                XCTFail("Unexpected success")
+            } catch {}
+            XCTAssertEqual(f.controller.registry.connections, [existing])
+        }
+        for elsewhere in [false, true] {
+            let id = UUID()
+            signIns.start(request, connection: id) {
+                try await f.controller.withRequestAccount(tool, configuration: configuration, id: id) { _ in
+                    try await Task.sleep(for: .seconds(60))
+                }
+            }
+            try await f.waitUntil { f.controller.registry.connections.contains { $0.id == id } }
+            let task = try XCTUnwrap(signIns.running[request.id]?.task)
+            if elsewhere {
+                _ = try f.repository.withdrawToolRequest(agentID: f.a.id, requestID: request.id)
+                let messages = try f.repository.loadMessages(conversationID: request.conversationID)
+                signIns.checkAnswers(in: messages)
+            } else {
+                signIns.cancel(request.id)
+            }
+            await task.value
+            XCTAssertEqual(f.controller.registry.connections, [existing])
+            XCTAssertTrue(f.controller.selectedIDs(for: f.a).isEmpty)
+        }
+    }
+
     func testToolPageReusesSuccessfulListingsForOneMinutePerAccount() async throws {
         let f = try fixture(), adapter = FlakyAdapter(), start = ContinuousClock.now
         await f.service.useAdapters(["flaky": adapter])
@@ -791,7 +912,7 @@ import XCTest
 
     init(credentialFailure: Bool, removed: XCTestExpectation?) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-mcp-controller-\(UUID())").resolvingSymlinksInPath()
-        repository = WorkspaceRepository(rootURL: root)
+        repository = WorkspaceRepository(rootURL: root, handlesToolRequests: true)
         try repository.prepare()
         a = try repository.createAgent(named: "MCP A").agent
         b = try repository.createAgent(named: "MCP B").agent

@@ -897,12 +897,13 @@ public final class AgentRuntimeCoordinator {
 
     /// Refresh the tool index and tell a resumed session which generated instructions to reread.
     public func observeToolSkills(of broker: ToolBridgeBroker, repository: WorkspaceRepository,
+                                  shouldWake: @escaping @MainActor @Sendable (UUID, [String]) -> Bool = { _, _ in true },
                                   agent: @escaping @MainActor @Sendable (UUID) -> AgentRecord?) {
         broker.onSkillsChanged = { [weak self] id, names in
             Task { @MainActor in
                 guard let self, let bot = agent(id) else { return }
                 _ = try? repository.synchronizeAgentWorkspace(bot)
-                self.wake(id, note: AgentWake.toolSkillsUpdatedNote(names), repository: repository)
+                if shouldWake(id, names) { self.wake(id, note: AgentWake.toolSkillsUpdatedNote(names), repository: repository) }
             }
         }
     }

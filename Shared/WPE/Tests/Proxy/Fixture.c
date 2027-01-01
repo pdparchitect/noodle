@@ -153,7 +153,26 @@ static void check_listener_failure(void) {
     nw_free(error);
 }
 
+// Exercise the same launch queue as the service, without waiting for a clock or starting WebKit.
+static void check_launch_expiry(void) {
+    GQueue launches = G_QUEUE_INIT;
+    const gint64 second = G_TIME_SPAN_SECOND;
+    record_launch(&launches, 1, 0);
+    g_assert_true(pending_launch(&launches, 0, 1, 5 * second));
+    record_launch(&launches, 2, 20 * second);
+    g_assert_true(pending_launch(&launches, 0, 1, 30 * second));
+    // Retrying the earlier deletion can now finish. A newer launch still needs its own reply.
+    g_assert_false(pending_launch(&launches, 0, 1, 30 * second + 1));
+    acknowledge_launch(&launches, 1);
+    g_assert_true(pending_launch(&launches, 0, 2, 31 * second));
+    g_assert_false(pending_launch(&launches, 2, 2, 31 * second));
+    acknowledge_launch(&launches, 2);
+    g_assert_false(pending_launch(&launches, 0, 2, 31 * second));
+    g_assert_true(g_queue_is_empty(&launches));
+}
+
 int main(int argc, char **argv) {
+    check_launch_expiry();
     g_assert_cmpint(argc, ==, 2);
     if (!strcmp(argv[1], "--no-listener")) {
         check_listener_failure();

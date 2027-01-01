@@ -216,10 +216,13 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Lets the Hub ring this device through Noodle Push while it is away or Noodle is closed, or with no
     /// grant stops it. Answered with `done`. Only a Hub whose status says `ringsThroughPush` knows it.
     case callPush(LinkCallPush)
+    case addressReader
     /// The phone grants a separate key read-only access to its bot summaries. Nil revokes it.
     case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
     case widgetBots
     /// This user's tool connections on the Hub.
+    case toolRequestOptions(botID: UUID, requestID: UUID)
+    case answerToolRequest(botID: UUID, requestID: UUID, connectionID: UUID?)
     case connections
     /// Adds a connection, or changes one of this user's. It reaches no bot until assigned.
     case saveConnection(LinkConnectionDraft)
@@ -675,6 +678,10 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
     /// Its noodlet.json, which says how it wants to run before its files are fetched.
     public var manifest: Data
 
+    /// Missing on old Hubs, or while the Applet service needs an update.
+    public var personalStore: Bool?
+    public var replaySafeWrites: Bool?
+
     /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
     public var indexDigest: String?
     /// True only while an index is being built. Reopen the same source for a fresh grant.
@@ -697,6 +704,7 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
 /// A piece of a call a noodlet's page makes on its data and secrets. A call that does not fit one
 /// request goes in pieces of the same `id`, in order.
 public struct LinkNoodletCall: Codable, Equatable, Sendable {
+    public var pageID: UUID?
     public var grant: UUID
     public var id: UUID
     public var offset: Int
@@ -704,7 +712,8 @@ public struct LinkNoodletCall: Codable, Equatable, Sendable {
     /// This piece of the call, as its app encodes it.
     public var data: Data
 
-    public init(grant: UUID, id: UUID, offset: Int, total: Int, data: Data) {
+    public init(grant: UUID, id: UUID, offset: Int, total: Int, data: Data, pageID: UUID? = nil) {
+        self.pageID = pageID
         self.grant = grant
         self.id = id
         self.offset = offset
@@ -760,6 +769,8 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     /// Controller support, distinct from a games category. Older Hubs omit it.
     public var hasControls: Bool?
+    /// Runs only on the host. Open a live view without downloading the applet or its previews.
+    public var streamOnly: Bool?
     /// Its noodlet.json, which says its title, category and icon.
     public var manifest: Data
     /// The bot that made it; nil on a person's own Mac for one no bot did.
@@ -774,9 +785,10 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var pinnedAt: Date?
 
     public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
-                pinnedAt: Date? = nil, hasControls: Bool? = nil) {
+                pinnedAt: Date? = nil, hasControls: Bool? = nil, streamOnly: Bool? = nil) {
         self.id = id
         self.hasControls = hasControls
+        self.streamOnly = streamOnly
         self.manifest = manifest
         self.botID = botID
         self.openedAt = openedAt
@@ -936,6 +948,7 @@ public struct LinkOwnerAway: Codable, Equatable, Sendable {
 }
 
 public enum LinkResponse: Codable, Equatable, Sendable {
+    case addressReader(LinkAddressReader)
     case ownerAway(LinkOwnerAway?)
     case status(LinkStatus)
     case bots([LinkBot])
@@ -946,6 +959,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case messages(LinkMessages)
     case messageMatches([LinkMessageMatch])
     case message(LinkMessage)
+    case toolRequestOptions(LinkToolRequestOptions)
     case connections([LinkConnection])
     case connection(LinkConnection)
     case toolCatalog([LinkToolPreset])
@@ -957,7 +971,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case copyingComputerFile
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
-    case noodlets([LinkKeptNoodlet])
+    case noodlets([LinkKeptNoodlet], unavailable: Bool? = nil, disabled: Bool? = nil)
     /// A piece of a file, and the file's full size.
     case chunk(data: Data, total: Int)
     /// A picture, or none when there is nothing to show yet.
@@ -1015,6 +1029,7 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case browsersChanged
     /// This user's noodlets changed, or one was opened.
     case noodletsChanged
+    case noodletDataChanged(noodletID: UUID, path: String, personal: Bool, pageID: UUID? = nil)
     /// A surface channel is ready; video follows as `LinkSurface` packets.
     case surfaceOpened(sessionID: UUID)
     /// What a surface channel was opened for could not be shown, and why; the channel ends.
@@ -1572,6 +1587,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var supportsWidgets: Bool { widgetAccess == true }
     public var supportsWidgetPush: Bool { supportsWidgets && ringsThroughPush }
     public var widgetAccess: Bool?
+    /// A dedicated request retrieves the key. It must never be part of status or diagnostics.
+    public var addressLookup: Bool?
     public var widgetPushExpiresAt: Date?
     /// Whether the Hub says why a bot does not answer for now, as each `LinkBot.pause`, so a bot it lists without one runs.
     public var explainsPauses: Bool
@@ -1656,7 +1673,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
@@ -1678,6 +1695,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         keepsAnnotations = try c.decode(.keepsAnnotations, or: false)
         signsInToBrowsers = try c.decode(.signsInToBrowsers, or: false)
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
+        addressLookup = try c.decodeIfPresent(Bool.self, forKey: .addressLookup)
         widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
         widgetPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .widgetPushExpiresAt)
         callPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .callPushExpiresAt)
@@ -2704,12 +2722,14 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
     public var task: LinkTaskReference?
     /// The private share its card shows, one of its bot's `shares`; one no longer there has ended.
     public var share: UUID?
+    public var toolRequest: LinkToolRequest?
 
     public init(id: UUID, conversationID: UUID, author: Author, body: String, createdAt: Date, delivered: Bool,
                 attachments: [LinkAttachment] = [], reactions: [LinkReaction] = [], call: LinkCallRecord? = nil,
-                task: LinkTaskReference? = nil, share: UUID? = nil) {
+                task: LinkTaskReference? = nil, share: UUID? = nil, toolRequest: LinkToolRequest? = nil) {
         self.task = task
         self.share = share
+        self.toolRequest = toolRequest
         self.attachments = attachments
         self.reactions = reactions
         self.call = call
@@ -2721,7 +2741,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         self.delivered = delivered
     }
 
-    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share }
+    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share, toolRequest }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2736,6 +2756,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         call = try c.decodeIfPresent(LinkCallRecord.self, forKey: .call)
         task = try c.decodeIfPresent(LinkTaskReference.self, forKey: .task)
         share = try c.decodeIfPresent(UUID.self, forKey: .share)
+        toolRequest = try c.decodeIfPresent(LinkToolRequest.self, forKey: .toolRequest)
     }
 }
 
@@ -2835,16 +2856,19 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var isGame: Bool?
     /// Whether this noodlet declares controller support. Older Hubs and other kinds of cards omit it.
     public var hasControls: Bool?
+    /// Runs only on the host. Open a live view without downloading the applet or its previews.
+    public var streamOnly: Bool?
     /// Unlike Library listings, live cards have no manifest. Older cards only report whether this is a game.
     public var supportsController: Bool { hasControls ?? (isGame == true) }
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
                 icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil,
-                previewRevision: String? = nil) {
+                previewRevision: String? = nil, streamOnly: Bool? = nil) {
         self.previewRevision = previewRevision
         self.title = title
         self.isGame = isGame
         self.hasControls = hasControls
+        self.streamOnly = streamOnly
         self.detail = detail
         self.image = image
         self.symbol = symbol

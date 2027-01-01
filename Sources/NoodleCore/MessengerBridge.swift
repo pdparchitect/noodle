@@ -28,6 +28,12 @@ public enum MessengerBridgeClient {
     public static let maxRequestBytes = 1_048_576
     public static let maxResponseBytes = 64 * 1_048_576
 
+    static func handlesToolRequests(workspace: URL) -> Bool {
+        guard let mailbox = try? WorkspaceMailbox(workspace: workspace, path: path),
+              let data = try? mailbox.read("session.json", limit: 4096) else { return false }
+        return (try? JSONDecoder().decode(MCPBridgeSession.self, from: data))?.handlesToolRequests == true
+    }
+
     public static func request(_ action: MessengerAction, workspace: URL) throws -> MessengerCommandResult {
         let mailbox: WorkspaceMailbox
         let session: MCPBridgeSession
@@ -102,7 +108,9 @@ public final class MessengerBroker: @unchecked Sendable {
                 let mailbox = try WorkspaceMailbox(workspace: repository.directory(for: agent),
                                                    path: MessengerBridgeClient.path, create: true)
                 let token = UUID().uuidString + UUID().uuidString
-                try mailbox.write(MCPBridgeSession(token: token, processID: getpid()), named: "session.json")
+                var session = MCPBridgeSession(token: token, processID: getpid())
+                session.handlesToolRequests = repository.handlesToolRequests
+                try mailbox.write(session, named: "session.json")
                 sessions[agent.id] = token
             }
             if timer == nil {
@@ -176,6 +184,7 @@ public final class MessengerBroker: @unchecked Sendable {
 
     private func perform(_ request: MessengerBridgeRequest, for agent: AgentRecord) -> MessengerCommandResult {
         let posting: UUID? = switch request.action {
+        case .requestTool(_, _, let id, _) where repository.handlesToolRequests: id
         case .send(let id, _, _), .react(let id, _, _, _), .effect(let id, _, _),
              .addParticipant(let id, _), .removeParticipant(let id, _): id
         default: nil

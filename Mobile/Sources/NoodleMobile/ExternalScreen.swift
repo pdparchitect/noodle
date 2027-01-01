@@ -44,19 +44,25 @@ extension View {
 /// shows it last takes it, and the one it left going away does not take it along.
 struct MovableView: UIViewRepresentable {
     let view: UIView
+    var coveredTop: CGFloat = 0
 
     func makeUIView(context: Context) -> Holder {
         let holder = Holder()
+        holder.coveredTop = coveredTop
         holder.hold(view)
         return holder
     }
 
     func updateUIView(_ holder: Holder, context: Context) {
+        holder.coveredTop = coveredTop
         if holder.held !== view { holder.hold(view) }
     }
 
     final class Holder: UIView {
         private(set) weak var held: UIView?
+        var coveredTop: CGFloat = 0 {
+            didSet { if oldValue != coveredTop { setNeedsLayout() } }
+        }
 
         func hold(_ view: UIView) {
             held = view
@@ -64,9 +70,29 @@ struct MovableView: UIViewRepresentable {
             setNeedsLayout()
         }
 
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            setNeedsLayout()
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
-            if let held, held.superview === self { held.frame = bounds }
+            guard let held, held.superview === self else { return }
+            held.frame = bounds
+            guard let web = held as? WKWebView, coveredTop > 0 || web.obscuredContentInsets.top > 0 else { return }
+            let scroll = web.scrollView
+            // The page reaches the clock. Reserve the full covered region for fixed elements,
+            // but only add the part UIKit hasn't already included in the scroll inset.
+            let top = coveredTop > 0 ? safeAreaInsets.top + coveredTop : 0
+            let automatic = max(0, scroll.adjustedContentInset.top - scroll.contentInset.top)
+            let inset = max(0, top - automatic)
+            guard web.obscuredContentInsets.top != top || scroll.contentInset.top != inset else { return }
+            let atTop = scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 0.5
+            scroll.topEdgeEffect.style = coveredTop > 0 ? .soft : .automatic
+            web.obscuredContentInsets.top = top
+            scroll.contentInset.top = inset
+            scroll.verticalScrollIndicatorInsets.top = coveredTop
+            if atTop || !scroll.isScrollEnabled { scroll.contentOffset.y = -scroll.adjustedContentInset.top }
         }
     }
 }
@@ -170,7 +196,7 @@ struct NoodletMenu {
     var fromPlay = false
     var open: (LiveItem) -> Void = { _ in }
 
-    var items: [Item] { choices.map(Item.noodlet) + [.closeGame] }
+    var items: [Item] { choices.map(Item.noodlet) + (fromPlay ? [] : [.closeGame]) }
 
     /// The game playing, where the menu opens.
     var start: Int { choices.firstIndex { $0.id == current } ?? 0 }
@@ -263,15 +289,36 @@ struct NoodletMenuView: View {
     private(set) var snapshot: NoodletMenu?
     @ObservationIgnored private weak var controller: HardwareGamepad?
 
+    /// Give the phone the console controls even if the physical controller disappears.
+    static let phonePad = Gamepad(pads: ConsolePad.gamepad.pads,
+                                  buttons: ConsolePad.gamepad.buttons + [.init(key: "escape", label: "B")])
+
+    func phoneKey(_ change: GamepadKeyChange) {
+        guard change.pressed, selected != nil else { return }
+        if change.key == "escape" { controller?.menu?(.back) }
+        else if let input = ConsolePad.input(for: change) { controller?.menu?(input) }
+    }
+
     func select(_ index: Int) {
         guard snapshot?.items.indices.contains(index) == true else { return }
+        homeFocused = false
         selected = index
     }
 
     func activate(_ index: Int) {
         guard index == selected else { return }
+        homeFocused = false
         controller?.menu?(.choose)
     }
+
+    func home() {
+        guard snapshot?.fromPlay == true else { return }
+        homeFocused = true
+        controller?.menu?(.choose)
+    }
+
+    /// Keep the card in place while Home has focus, so Down returns to it.
+    private(set) var homeFocused = false
 
     /// The card chosen while the menu is open, or nil while closed.
     private(set) var selected: Int?
@@ -285,21 +332,38 @@ struct NoodletMenuView: View {
                 // Without View, HardwareGamepad calls here only for a one-second
                 // Menu hold. A tap still goes to the game.
                 if choices.fromPlay && !hardware.hasView { return close() }
-                self.snapshot = choices
-                self.controller = hardware
-                self.selected = choices.start
-                hardware.menu = { [weak self, weak hardware] input in
-                    guard let hardware else { return }
-                    self?.respond(to: input, hardware: hardware, close: close)
-                }
+                self.present(choices, hardware: hardware, close: close)
             } else {
                 self.dismiss(hardware)
             }
         }
     }
 
+    func present(_ choices: NoodletMenu, hardware: HardwareGamepad, close: @escaping () -> Void) {
+        snapshot = choices
+        controller = hardware
+        selected = choices.start
+        homeFocused = choices.fromPlay && choices.choices.isEmpty
+        hardware.menu = { [weak self, weak hardware] input in
+            guard let hardware else { return }
+            self?.respond(to: input, hardware: hardware, close: close)
+        }
+    }
+
     private func respond(to input: HardwareGamepad.MenuInput, hardware: HardwareGamepad, close: () -> Void) {
         guard let selected, let menu = snapshot else { return }
+        if menu.fromPlay {
+            if input == .up { homeFocused = true; return }
+            if homeFocused {
+                switch input {
+                case .down: homeFocused = menu.choices.isEmpty
+                case .choose: dismiss(hardware); close()
+                case .back: dismiss(hardware)
+                default: break
+                }
+                return
+            }
+        }
         switch menu.respond(to: input, at: selected) {
         case .move(let index): self.selected = index
         case .resume: dismiss(hardware)
@@ -310,9 +374,34 @@ struct NoodletMenuView: View {
 
     private func dismiss(_ hardware: HardwareGamepad) {
         selected = nil
+        homeFocused = false
         snapshot = nil
         controller = nil
         hardware.menu = nil
+    }
+}
+
+/// Keep menu presses separate from game keys, including a thumb held across the switch.
+struct PlayerControls: View {
+    let controls: Gamepad?
+    let menu: GameMenu
+    let onTV, haptics: Bool
+    let send: (GamepadKeyChange) -> Void
+    @State private var held = Set<String>()
+
+    var body: some View {
+        if onTV && menu.selected != nil {
+            GamepadOverlay(gamepad: GameMenu.phonePad, haptics: haptics, onKey: menu.phoneKey)
+        } else if let controls {
+            GamepadOverlay(gamepad: controls, haptics: haptics) { change in
+                if change.pressed { held.insert(change.key) } else { held.remove(change.key) }
+                send(change)
+            }
+            .onDisappear {
+                GamepadKeyChange.changes(from: held, to: []).forEach(send)
+                held.removeAll()
+            }
+        }
     }
 }
 
@@ -326,7 +415,8 @@ struct GameMenuOverlay: View {
     var body: some View {
         if let selected = gameMenu.selected, let menu = gameMenu.snapshot {
             if menu.fromPlay {
-                ConsoleMenuView(menu: menu, selected: selected, onTV: onTV, select: gameMenu.select, activate: gameMenu.activate)
+                ConsoleMenuView(menu: menu, selected: selected, homeFocused: gameMenu.homeFocused, onTV: onTV,
+                                select: gameMenu.select, activate: gameMenu.activate, home: gameMenu.home)
             } else { NoodletMenuView(menu: menu, selected: selected) }
         }
     }

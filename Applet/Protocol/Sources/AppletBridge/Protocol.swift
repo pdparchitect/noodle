@@ -155,6 +155,8 @@ public struct AppletRequest: Codable, Sendable {
     public var video: Data?
     /// What a `store` request asks of the noodlet's data or secrets.
     public var store: NoodletStoreCall?
+    /// Set by the authenticated host, outside any call the page can supply.
+    public var storeContext: AppletStoreContext?
     /// Given by Noodle when a person opens a noodlet from a conversation.
     public var annotation: AppletAnnotation?
     /// The display that opened Play. The request ID identifies the return to that window.
@@ -167,6 +169,11 @@ public struct AppletRequest: Codable, Sendable {
     public var closeTestSession: Bool?
     /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
     public var forPerson: Bool?
+    /// A stream can have multiple viewers. It cannot expose one viewer's or a bot's private store.
+    public var streamed: Bool?
+    public var viewer: AppletStoreContext?
+    public var resumeViewers: [UUID]?
+    public var changesAfter: UUID?
     public init(_ operation: AppletOperation, sessionID: UUID? = nil) {
         self.operation = operation
         self.sessionID = sessionID
@@ -181,7 +188,7 @@ public struct AppletRequest: Codable, Sendable {
     /// A bot's request, as the applet tool sends it, checked as every Hub checks one before passing it on: never an
     /// operation only the app itself sends, always for a bot, and kept out of sight.
     public func checkedForBot() throws {
-        guard !operation.isAppOnly, owner != nil else { throw AppletError("Unknown command.") }
+        guard !operation.isAppOnly, owner != nil, streamed == nil, viewer == nil, storeContext == nil else { throw AppletError("Unknown command.") }
         try keepOutOfSight()
     }
     /// What asks for the preview of the noodlet `link` names, which only a bot's `present` sets.
@@ -205,6 +212,12 @@ public struct AppletRequest: Codable, Sendable {
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
         if [.archive, .store, .reveal].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
+        if changesAfter != nil && (operation != .idle || owner != nil) { throw AppletError("Unexpected change request.") }
+        if resumeViewers != nil && viewer == nil { throw AppletError("Unexpected viewer list.") }
+        if viewer != nil && (operation != .open || mode != "background" || noodletID == nil || streamed == nil || agentID != nil) {
+            throw AppletError("Unexpected viewer.")
+        }
+        if storeContext != nil && operation != .store { throw AppletError("Unexpected store context.") }
         if sessionID != nil, [.open, .build, .validate, .list].contains(operation) {
             throw AppletError("This command does not accept --session.")
         }
@@ -344,11 +357,19 @@ public struct AppletResponse: Codable, Sendable {
     public var byteCount: Int?
     /// What a `store` call answered.
     public var stored: NoodletValue?
+    public var repeatedWrite: Bool?
+    public static let viewerFeature = "viewerStore"
+    public static let sharedStreamFeature = "sharedStream"
+    public static let personalFeature = "personalStore"
+    public static let replayFeature = "replaySafeWrites"
     /// Where a session's page and its window are while on screen, in screen coordinates.
     public var screenFrame: CGRect?
     public var windowFrame: CGRect?
     /// On `idle`, late permission results and reminders about sessions the caller's bots left unused.
     public var idle: [AppletIdleNotice]?
+    public var changeCursor: UUID?
+    public var changes: [AppletDataChange]?
+    public var activeViewers: [UUID]?
     public init(error: String? = nil, errorCode: String? = nil) {
         self.error = error
         self.errorCode = errorCode
@@ -408,5 +429,36 @@ public struct AppletItem: Codable, Sendable, Identifiable, Equatable {
         self.runtime = runtime
         self.sessionID = sessionID
         self.state = state
+    }
+}
+
+/// A committed edit in an Applet page. A personal change without a store ID belongs to the local user.
+public struct AppletDataChange: Codable, Sendable {
+    public let noodlet: UUID
+    public let path: String
+    public let personal: Bool
+    public let storeID: UUID?
+
+    public init(noodlet: UUID, path: String, personal: Bool, storeID: UUID?) {
+        self.noodlet = noodlet
+        self.path = path
+        self.personal = personal
+        self.storeID = storeID
+    }
+}
+
+/// Only the Hub supplies these, after checking the device and the opening it names.
+/// The random store name stays with the same person across devices and renewals.
+public struct AppletStoreContext: Codable, Sendable {
+    public let storeID: UUID
+    public let localOwner: Bool?
+    public let limit: Int?
+    public let bots: [UUID]
+
+    public init(storeID: UUID, limit: Int? = nil, bots: [UUID] = [], localOwner: Bool = false) {
+        self.localOwner = localOwner ? true : nil
+        self.storeID = storeID
+        self.limit = limit
+        self.bots = bots
     }
 }

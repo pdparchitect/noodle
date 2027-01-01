@@ -172,7 +172,7 @@ extension BotWidgetsTests {
         let a = game("one/+"), b = game("two"), c = game("three", secret: true)
         let all = [a, b, c]
         func choose(_ mode: WidgetChoice, _ ids: [String]) -> [WidgetNoodlet] {
-            mode.items(all, id: \.id, pins: ids, picks: ids, isPrivate: { $0.isPrivate })
+            mode.items(all, id: \.id, pins: ids, picks: mode == .picked ? ids : [], isPrivate: { $0.isPrivate })
         }
         #expect(choose(.latest, []) == [a, b])
         #expect(choose(.space, []) == [a, b])
@@ -182,6 +182,67 @@ extension BotWidgetsTests {
         #expect(WidgetNoodlet.target(a.url)?.hub == a.hub)
         #expect(WidgetNoodlet.target(a.url)?.id == a.uuid)
         #expect(WidgetLink(url: a.url) == nil)
+    }
+
+    @Test func picksComeFirstAndFiltersFillRemainingPlaces() throws {
+        let a = Self.bot("Scout"), b = Self.bot("Nova", hub: "two")
+        let first = WidgetNoodlet(hub: a.hub, uuid: UUID(), title: "A", category: "games",
+                                  isPrivate: false, spaces: ["one"], artwork: "a")
+        let second = WidgetNoodlet(hub: b.hub, uuid: first.uuid, title: "B", category: "tools",
+                                   isPrivate: true, spaces: ["two"], artwork: "b")
+        let shelf = WidgetShelf(bots: [a, b], spaces: [WidgetSpace(id: "one", name: "One", bots: [a.id])],
+                                pins: ["one": [first.id, a.id]], games: [first, second])
+        for mode in WidgetChoice.allCases {
+            let picked = shelf.noodlets(in: "one", category: "Games", order: mode, picks: [second.id, "gone", first.id, second.id])
+            #expect(picked == [second, first])
+            let bots = shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [b.id, a.id, b.id])
+            #expect(bots?.map(\.bot.id) == [b.id, a.id])
+            let games = shelf.noodlets(in: "one", category: "Games", order: mode, picks: [second.id])
+            #expect(games == (mode == .picked ? [second] : [second, first]))
+            let rows = shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [b.id])
+            #expect(rows?.map(\.bot.id) == (mode == .picked ? [b.id] : [b.id, a.id]))
+            #expect(shelf.noodlets(in: "one", category: "Tools", order: mode, picks: [second.id]) == [second])
+            if mode != .picked {
+                #expect(shelf.noodlets(in: "one", category: "Games", order: mode, picks: []) == [first])
+                #expect(shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [])?.map(\.bot.id) == [a.id])
+            }
+        }
+        #expect(shelf.noodlets(in: "one", category: "Tools", order: .latest, picks: []).isEmpty)
+        #expect(shelf.noodlets(in: "two", category: "All", order: .space, picks: []).isEmpty)
+        #expect(shelf.noodlets(in: "one", category: "All", order: .latest, picks: ["gone"]) == [first])
+        #expect(shelf.selectedNoodlet(nil) == nil)
+        #expect(shelf.selectedNoodlet("gone") == nil)
+        #expect(shelf.selectedNoodlet(second.id) == second)
+        #expect(WidgetNoodlet.target(second.url)?.hub == b.hub)
+    }
+
+    @Test func waitingIsOptInAfterSortingAndIndependentOfStatus() throws {
+        let a = Self.bot("Scout"), b = Self.bot("Nova"), now = Date()
+        let request = LinkTask(id: UUID(), title: "Review", state: .waiting, waitingOn: .you,
+                               conversationID: a.conversationID, updatedAt: now)
+        let agent = LinkBot(id: UUID(), conversationID: a.conversationID, draft: LinkBotDraft(name: a.name, provider: "claude"),
+                            createdAt: now, phase: .working, status: "Drafting", tasks: [request])
+        let row = try #require(LinkWidgetBot(bot: agent, latest: now, unread: true))
+        var recent = row
+        recent.conversationID = b.conversationID
+        recent.waiting = nil
+        recent.latest = now.addingTimeInterval(1)
+        let shelf = WidgetShelf(bots: [b, a], spaces: [WidgetSpace(id: a.hub, name: "Studio", bots: [b.id, a.id])])
+        let rows = try #require(shelf.activity(in: "all", snapshots: [a.hub: WidgetSnapshot(heardAt: now, rows: [recent, row])],
+                                               now: now, latest: true))
+        let first = try #require(rows.first)
+        #expect(first.bot.id == a.id)
+        let hidden = first.displayed()
+        #expect(hidden.detail == "Drafting")
+        #expect(hidden.summary == "Scout, Working, Unread")
+        #expect(hidden.link.request == nil)
+        #expect(first.displayed(showStatus: false).summary == "Scout")
+        let visible = first.displayed(showWaitingForYou: true, showStatus: false)
+        #expect(visible.summary == "Scout, Waiting for you")
+        #expect(visible.detail.hasPrefix("Waiting for you"))
+        #expect(visible.link.request == request.id)
+        #expect(first.displayed(showWaitingForYou: true).summary == "Scout, Waiting for you, Working, Unread")
+        #expect(rows.compactMap { $0.row?.waiting }.count == 1)
     }
 
     @Test func onlyWidgetFoldersAreReadAndOfflineRowsKeepTheirOwnTime() async throws {

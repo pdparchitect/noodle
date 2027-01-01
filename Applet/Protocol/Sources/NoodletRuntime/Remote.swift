@@ -19,7 +19,10 @@ public struct RemoteNoodletStore: NoodletStore {
     private let send: Send
     private let renew: Renew
 
-    public init(send: @escaping Send, renew: @escaping Renew = { _ in false }) {
+    public let supportsPersonalStore: Bool
+
+    public init(supportsPersonalStore: Bool = false, send: @escaping Send, renew: @escaping Renew = { _ in false }) {
+        self.supportsPersonalStore = supportsPersonalStore
         self.send = send
         self.renew = renew
     }
@@ -162,9 +165,9 @@ public struct NoodletCache: Sendable {
 
     /// The link is a hint for reading local metadata, never permission to launch.
     public struct Copy: Sendable {
-        let id: UUID
-        let folder: URL
-        let manifest: NoodletManifest
+        public let id: UUID
+        public let folder: URL
+        public let manifest: NoodletManifest
 
         public func matches(_ id: UUID, revision: String, manifest: NoodletManifest) -> Bool {
             self.id == id && folder.lastPathComponent == revision && self.manifest == manifest
@@ -183,16 +186,35 @@ public struct NoodletCache: Sendable {
         }
     }
 
+    /// Most recently installed first, including copies downloaded before the phone
+    /// started opening them offline. Skip partial or evicted packages.
+    public func installed(_ id: UUID, revision: String? = nil) async -> Copy? {
+        let candidates = revisions(id).map { url in
+            (url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }.sorted { $0.1 > $1.1 }
+        for (folder, _) in candidates {
+            guard !Task.isCancelled else { return nil }
+            if let revision, revision != folder.lastPathComponent { continue }
+            guard let copy = copy(id, in: folder), (try? copy.manifest.validate()) != nil,
+                  let entry = try? NoodletPath.open(copy.manifest.entry, in: folder) else { continue }
+            try? entry.close()
+            return copy
+        }
+        return nil
+    }
+
     /// Read only small manifests on the cooperative executor while the Hub checks access.
     public func readAhead(_ id: UUID?) async -> [Copy] {
         guard let id else { return [] }
-        return revisions(id).prefix(4).compactMap { folder in
-            guard !Task.isCancelled, let file = try? NoodletPath.open("noodlet.json", in: folder) else { return nil }
-            defer { try? file.close() }
-            guard let data = try? file.read(upToCount: 65_537), data.count <= 65_536,
-                  let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: data) else { return nil }
-            return Copy(id: id, folder: folder, manifest: manifest)
-        }
+        return revisions(id).prefix(4).compactMap { copy(id, in: $0) }
+    }
+
+    private func copy(_ id: UUID, in folder: URL) -> Copy? {
+        guard !Task.isCancelled, let file = try? NoodletPath.open("noodlet.json", in: folder) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: 65_537), data.count <= 65_536,
+              let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: data) else { return nil }
+        return Copy(id: id, folder: folder, manifest: manifest)
     }
 
     /// Whether to wait for the remaining download instead of playing the previous revision at once.

@@ -387,6 +387,52 @@ import XCTest
         XCTAssertNotEqual(opened.id, tab)
     }
 
+    func testUnconfirmedProcessStartupKeepsWebsiteDataUntilRetry() async throws {
+        let data = root.appendingPathComponent("data")
+        let engine = WPEBrowserEngine(data: data.appendingPathComponent("Engine"))
+        let host = try NBrowserHost(data: data, transfers: transfers, engine: engine)
+        defer { host.shutdown() }
+        let (browser, _) = try await page(host, "<p>Starting</p>")
+        let kept = data.appendingPathComponent("Engine/\(browser.uuidString.lowercased())")
+        let wait = engine.waitForLaunches
+        engine.waitForLaunches = { _, _ in false }
+        do {
+            _ = try await ask(host, .delete, browser)
+            XCTFail("Deleted a browser whose process might still need its files.")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("confirmed startup"))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertNoThrow(try host.dispatcher.library.profile(browser))
+        engine.waitForLaunches = wait
+        _ = try await ask(host, .delete, browser)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    func testDeleteWhileARelatedPageStartsKeepsOtherBrowsersWorking() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (other, tab) = try await page(host, "<p>Still open</p>")
+        let survivor = try host.dispatcher.tab(browserID: other, tabID: tab)
+        for _ in 0..<3 {
+            let (browser, opener) = try await dataPage(host, """
+                <a target="_blank" rel="noopener" href="about:blank">Open</a>
+                """)
+            let view = try host.dispatcher.tab(browserID: browser, tabID: opener)
+            _ = try await view.evaluate("document.querySelector('a').click(); return true")
+            let deadline = ContinuousClock.now + .seconds(5)
+            while try host.dispatcher.library.profile(browser).tabs.count < 2 && ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            XCTAssertEqual(try host.dispatcher.library.profile(browser).tabs.count, 2)
+            _ = try await ask(host, .delete, browser)
+            let kept = root.appendingPathComponent("data/Engine/\(browser.uuidString.lowercased())")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+            let text = try await survivor.evaluate("return document.body.textContent")
+            XCTAssertEqual(text as? String, "Still open")
+        }
+    }
+
     func testDeletingABrowserDeletesWhatItsPagesKept() async throws {
         let host = try host()
         defer { host.shutdown() }

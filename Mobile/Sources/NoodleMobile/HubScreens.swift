@@ -759,6 +759,7 @@ struct ProfileView: View {
                 dismiss()
                 let suggested = ShareTargets.load(in: pairing.directory).map(\.key)
                 Task { await ConversationSuggestions.forget(suggested) }
+                chats?.forgetSaves()
                 hubs.leave(pairing)
             }
         } message: {
@@ -1164,6 +1165,7 @@ struct SettingsView: View {
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
     @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
+    private var buttons = NoodletButtonPreferences()
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
     @State private var downloaded: Int64?
@@ -1263,6 +1265,16 @@ struct SettingsView: View {
                     Toggle("Preview Web Links", isOn: $previewsLinks)
                 } footer: {
                     Text("Web links open in a preview first, with a button to continue in Safari. When off, they open in Safari.")
+                }
+                Section {
+                    Picker("Play", selection: buttons.$play) {
+                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Picker("Other Noodlets", selection: buttons.$other) {
+                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } header: {
+                    Text("Buttons")
                 }
                 Section {
                     Toggle("Haptics for Noodlets and On-Screen Controls", isOn: $haptics)

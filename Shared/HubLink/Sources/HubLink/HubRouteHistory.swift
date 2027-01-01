@@ -122,6 +122,8 @@ final class HubOpening: @unchecked Sendable {
     @TaskLocal static var existingOnly = false
     private let lock = NSLock()
     private var moved = false
+    private var writing = false
+    var canTryHint: Bool { lock.withLock { !writing && !moved } }
     private var cancel: (@Sendable () -> Void)?
 
     func invalidate() {
@@ -138,6 +140,7 @@ final class HubOpening: @unchecked Sendable {
         guard let opening = current else { return try start() }
         return try opening.lock.withLock {
             guard !opening.moved else { throw Moved() }
+            opening.writing = true
             return try start()
         }
     }

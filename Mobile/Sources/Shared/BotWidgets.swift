@@ -161,6 +161,34 @@ struct WidgetActivity: Sendable {
     var row: LinkWidgetBot?
     var heardAt: Date?
 
+    /// A presentation copy keeps the shelf and its request-first ordering intact.
+    func displayed(showWaitingForYou: Bool = false, showStatus: Bool = true) -> Self {
+        var copy = self
+        if !showWaitingForYou { copy.row?.waiting = nil }
+        if !showStatus {
+            copy.row?.working = false
+            copy.row?.unread = false
+        }
+        return copy
+    }
+
+    var detail: String {
+        guard let row else { return bot.hubName }
+        if let request = row.waiting {
+            if let title = request.title, !title.isEmpty { return "Waiting for you · \(title)" }
+            return "Waiting for you"
+        }
+        return row.status ?? (row.working ? "Working" : row.unread ? "Unread" : bot.hubName)
+    }
+
+    var summary: String {
+        var words = [bot.name]
+        if row?.waiting != nil { words.append("Waiting for you") }
+        if row?.working == true { words.append("Working") }
+        if row?.unread == true { words.append("Unread") }
+        return words.joined(separator: ", ")
+    }
+
     var link: WidgetLink {
         var link = WidgetLink(bot)
         link.request = row?.waiting?.id
@@ -259,12 +287,41 @@ enum WidgetChoice: String, Sendable, CaseIterable {
     case space, pinned, latest, picked
 
     func items<T>(_ entries: [T], id: KeyPath<T, String>, pins: [String], picks: [String],
-                  isPrivate: (T) -> Bool = { _ in false }) -> [T] {
-        let available = entries.filter { self == .picked || !isPrivate($0) }
-        guard self == .pinned || self == .picked else { return available }
-        let keyed = Dictionary(available.map { ($0[keyPath: id], $0) }) { first, _ in first }
+                  pickSource: [T]? = nil, isPrivate: (T) -> Bool = { _ in false }) -> [T] {
         var seen = Set<String>()
-        return (self == .picked ? picks : pins).compactMap { seen.insert($0).inserted ? keyed[$0] : nil }
+        func ordered(_ ids: [String], from source: [T]) -> [T] {
+            let keyed = Dictionary(source.map { ($0[keyPath: id], $0) }) { first, _ in first }
+            return ids.compactMap { seen.insert($0).inserted ? keyed[$0] : nil }
+        }
+        let first = picks.isEmpty ? [] : ordered(picks, from: pickSource ?? entries)
+        guard self != .picked else { return first }
+        let available = entries.filter { !isPrivate($0) }
+        if self == .pinned { return first + ordered(pins, from: available) }
+        return first + available.filter { seen.insert($0[keyPath: id]).inserted }
+    }
+}
+
+extension WidgetShelf {
+    func noodlets(in space: String, category: String, order: WidgetChoice, picks: [String]) -> [WidgetNoodlet] {
+        let source = games ?? []
+        let candidates = source.filter {
+            $0.spaces.contains(space) && (category == "All" || $0.category?.capitalized == category)
+        }
+        return order.items(candidates, id: \.id, pins: pins?[space] ?? [], picks: picks,
+                           pickSource: source, isPrivate: { $0.isPrivate })
+    }
+
+    func selectedNoodlet(_ id: String?) -> WidgetNoodlet? {
+        guard let id else { return nil }
+        return games?.first { $0.id == id }
+    }
+
+    func selectedBots(in space: String, snapshots: [String: WidgetSnapshot], now: Date,
+                      order: WidgetChoice, picks: [String]) -> [WidgetActivity]? {
+        let rows = activity(in: space, snapshots: snapshots, now: now, latest: order == .latest)
+        guard !picks.isEmpty || rows != nil else { return nil }
+        let all = picks.isEmpty ? nil : activity(in: WidgetSpace.allID, snapshots: snapshots, now: now, latest: false)
+        return order.items(rows ?? [], id: \.bot.id, pins: pins?[space] ?? [], picks: picks, pickSource: all)
     }
 }
 

@@ -83,6 +83,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Following bots that something else runs, as Noodle does its own.
     private var watching = false
     private var loop: Task<Void, Never>?
+    private var connectionSkills: Task<Void, Never>?
+    private var nextToolExpiryCheck = Date.distantPast
     private var nextAwayExpiryCheck = Date.distantPast
     /// Runs after a device made, changed or deleted a bot or group, or bots were given faces, for whatever runs the bots.
     public var onBotsEdited: (() -> Void)?
@@ -112,14 +114,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         for user in access.users {
             onChange?(user.id, .botsChanged)
             onChange?(user.id, .groupsChanged)
+            if applets?.streamOnly == true { onChange?(user.id, .noodletsChanged) }
         }
     }
 
-    /// Whether devices see a bot: every one, unless only the chosen bots and groups are shared.
-    private func isShared(_ bot: UUID) -> Bool {
-        guard access.sharing.onlyChosen else { return true }
-        return access.sharing.bots(among: (try? repository.loadConversations()) ?? [])?.contains(bot) ?? true
+    /// Nil when devices see every bot. Resolve the chosen groups once for a whole listing.
+    func sharedBots() -> Set<UUID>? {
+        guard access.sharing.onlyChosen else { return nil }
+        return access.sharing.bots(among: (try? repository.loadConversations()) ?? [])
     }
+    private func isShared(_ bot: UUID) -> Bool { sharedBots()?.contains(bot) ?? true }
     /// What owners share with their bots privately. Noodle gives its own when this serves its owner, which then hears
     /// of changes and wakes the bots; otherwise that is done here.
     public let shares: PrivateShares
@@ -205,7 +209,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
         }
-        connections.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
+        connections.onAssignmentsChange = { [weak self] in
+            self?.connectionSkills = self?.toolBroker?.synchronizeSkills()
+            // Assignment can be part of answering a card. Reconcile after the decision has been saved.
+            Task { @MainActor [weak self] in
+                guard let self, let agents = try? self.repository.loadAgents() else { return }
+                self.reconcileToolRequests(agents)
+            }
+        }
         connections.store.refreshSkills = { [weak self] in await self?.toolBroker?.synchronizeSkills().value }
         // The bots kept here, whose names a connection's activity gives and whom a watched connection wakes.
         connections.store.bots = { [weak self] in
@@ -893,6 +904,78 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         onBotsEdited?()
     }
 
+    private func requireToolOwner(_ botID: UUID, user: HubUser) throws {
+        guard !user.isSuspended, access.canAssignTools(to: botID, for: user),
+              try repository.loadAgents().contains(where: { $0.id == botID && $0.archivedAt == nil }) else {
+            throw LinkError("Choose one of your bots that runs here.")
+        }
+    }
+
+    public func toolRequestOptions(botID: UUID, requestID: UUID, for user: HubUser) throws -> LinkToolRequestOptions {
+        try requireToolOwner(botID, user: user)
+        guard let request = try repository.toolRequests(agentID: botID).first(where: { $0.id == requestID }) else {
+            throw LinkError("No such tool request.")
+        }
+        let records = connections.connections(for: user).filter(request.accepts)
+        if request.state == .connected {
+            let id = try repository.toolRequestConnectionID(agentID: botID, requestID: requestID)
+            return .init(choices: [], connectionName: records.first { $0.id == id }?.name)
+        }
+        guard request.state == .waiting else { return .init(choices: []) }
+        guard let tool = ToolCatalog.entries.first(where: { $0.id == request.catalogueID }) else {
+            throw LinkError("This tool is no longer available.")
+        }
+        try ToolRequest.requireAllowed(tool)
+        let choices = records.filter { connections.store.ready.contains($0.id) }.map { LinkToolChoice(id: $0.id, name: $0.name) }
+        let preset = HubConnections.catalogue.first { $0.id == request.catalogueID }
+        return .init(choices: choices, preset: preset, setupHint: preset == nil
+                     ? "Add this tool in Tools on the computer running the bot. The Hub supports browser sign-in only." : nil)
+    }
+
+    public func answerToolRequest(botID: UUID, requestID: UUID, connectionID: UUID?, for user: HubUser) throws {
+        try requireToolOwner(botID, user: user)
+        let result = try repository.answerToolRequest(agentID: botID, requestID: requestID, connectionID: connectionID) { request, id in
+            guard connections.store.ready.contains(id),
+                  connections.connections(for: user).contains(where: { $0.id == id && request.accepts($0) }) else {
+                throw LinkError("Choose a signed-in connection for this tool.")
+            }
+            try connections.assign(connections.assigned(to: botID, for: user).union([id]), to: botID, for: user)
+        }
+        toolRequestChanged(result)
+    }
+
+    private func reconcileToolRequests(_ agents: [AgentRecord]) {
+        for agent in agents where agent.archivedAt == nil && access.runsHere(agent.id) {
+            for request in (try? repository.reconcileToolRequests(agentID: agent.id)) ?? [] { toolRequestChanged(request) }
+        }
+    }
+
+    private func toolRequestChanged(_ request: ToolRequest) {
+        // Grants are live in the broker. Let the running harness read its updated skill before it resumes.
+        if request.state == .connected, let connectionSkills {
+            Task { [weak self] in
+                await connectionSkills.value
+                self?.tell(request.botID, request.outcomeNote)
+            }
+        } else if request.state != .withdrawn {
+            tell(request.botID, request.outcomeNote)
+        }
+        publishToolRequest(request)
+    }
+
+    /// An owner answering on this Mac already wakes the bot. Notify just the devices.
+    public func publishToolRequest(_ request: ToolRequest) {
+        guard let agents = try? repository.loadAgents(), let conversations = try? repository.loadConversations() else { return }
+        for conversation in conversations where conversation.id == request.conversationID ||
+            (conversation.kind == .direct && conversation.guest == nil && conversation.participantIDs == [request.botID]) {
+            guard let person = person(of: conversation, among: agents, conversations: conversations),
+                  let message = try? repository.loadMessages(conversationID: conversation.id).first(where: {
+                      $0.id == request.id && $0.toolRequest?.id == request.id
+                  }) else { continue }
+            onChange?(person, .messageChanged(linkMessage(message, files: [:])))
+        }
+    }
+
     /// As in Noodle: a group's folders reach its bots' sandbox only when they launch.
     private func restartBots(_ ids: Set<UUID>) throws {
         guard running || watching, !ids.isEmpty else { return }
@@ -1046,10 +1129,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Read off the main actor: a device opening the app pages every conversation at once.
     public func page(_ request: LinkMessagePage, for user: HubUser) async throws -> LinkMessages {
         _ = try ownedConversation(request.conversationID, by: user)
-        let repository = repository, known = pixelSizes
+        let repository = repository, known = pixelSizes, streamOnly = applets?.streamOnly == true
         let (page, measured) = try await Task.detached(priority: .userInitiated) {
             var sizes = known
-            return (try Self.page(request, from: repository, pixelSizes: &sizes), sizes)
+            return (try Self.page(request, from: repository, streamOnly: streamOnly, pixelSizes: &sizes), sizes)
         }.value
         pixelSizes.merge(measured) { _, new in new }
         return page
@@ -1073,10 +1156,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     private func page(_ request: LinkMessagePage) throws -> LinkMessages {
-        try Self.page(request, from: repository, pixelSizes: &pixelSizes)
+        try Self.page(request, from: repository, streamOnly: applets?.streamOnly == true, pixelSizes: &pixelSizes)
     }
 
-    nonisolated private static func page(_ request: LinkMessagePage, from repository: WorkspaceRepository,
+    nonisolated private static func page(_ request: LinkMessagePage, from repository: WorkspaceRepository, streamOnly: Bool,
                                          pixelSizes: inout [UUID: LinkPixelSize?]) throws -> LinkMessages {
         let messages = try repository.loadMessages(conversationID: request.conversationID)
         let files = Dictionary(try repository.loadAttachments(conversationID: request.conversationID).map { ($0.id, $0) },
@@ -1094,7 +1177,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if let after = request.after {
             start = min(max(0, after), messages.count)
             for message in messages[start...] {
-                let linked = linkMessage(message, files: files) { pixelSize(of: $0, in: repository, sizes: &pixelSizes) }
+                let linked = linkMessage(message, files: files, streamOnly: streamOnly) { pixelSize(of: $0, in: repository, sizes: &pixelSizes) }
                 guard fits(linked) else { break }
                 page.append(linked)
             }
@@ -1102,7 +1185,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let end = min(max(0, request.before ?? messages.count), messages.count)
             start = end
             for message in messages[..<end].reversed() {
-                let linked = linkMessage(message, files: files) { pixelSize(of: $0, in: repository, sizes: &pixelSizes) }
+                let linked = linkMessage(message, files: files, streamOnly: streamOnly) { pixelSize(of: $0, in: repository, sizes: &pixelSizes) }
                 guard fits(linked) else { break }
                 page.insert(linked, at: 0)
                 start -= 1
@@ -2030,6 +2113,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
         checks += 1
+        if Date() >= nextToolExpiryCheck {
+            nextToolExpiryCheck = Date().addingTimeInterval(5)
+            reconcileToolRequests(agents)
+        }
         var regrouped: Set<UUID> = [], woken: Set<UUID> = [], availabilityChanged: Set<UUID> = []
         for (conversation, owner, _) in reads where conversation.kind == .group && conversation.guest == nil {
             let draft = Self.draft(of: conversation)
@@ -2596,12 +2683,18 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The noodlets bots shared with the user posted in their conversations with them, by ID.
     func sharedNoodlets(with user: HubUser) -> [UUID: HubSharedNoodlet] {
-        guard let conversations = try? repository.loadConversations(), conversations.contains(where: { $0.guest?.id == user.id }),
-              let agents = try? repository.loadAgents() else { return [:] }
+        (try? currentSharedNoodlets(with: user)) ?? [:]
+    }
+
+    func currentSharedNoodlets(with user: HubUser) throws -> [UUID: HubSharedNoodlet] {
+        let conversations = try repository.loadConversations()
+        guard conversations.contains(where: { $0.guest?.id == user.id }) else { return [:] }
+        let agents = try repository.loadAgents()
         var found: [UUID: HubSharedNoodlet] = [:]
         for conversation in conversations where conversation.guest?.id == user.id && isReadable(conversation, by: user, among: agents, conversations: conversations) {
-            guard let links = try? attachments(in: conversation.id).filter({ $0.value.companion?.isNoodlet == true }), !links.isEmpty,
-                  let messages = try? repository.loadMessages(conversationID: conversation.id) else { continue }
+            let links = try attachments(in: conversation.id).filter { $0.value.companion?.isNoodlet == true }
+            guard !links.isEmpty else { continue }
+            let messages = try repository.loadMessages(conversationID: conversation.id)
             for message in messages {
                 guard case .agent(let bot) = message.author else { continue }
                 for id in message.attachmentIDs ?? [] {
@@ -2618,6 +2711,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func picture(of attachmentID: UUID, in conversationID: UUID, for user: HubUser) async throws -> Data? {
         let (link, _) = try await companionLink(attachmentID, in: conversationID, for: user)
         guard case .noodlet(let noodlet) = link else { return try attachments(in: conversationID)[attachmentID].flatMap(repository.cardImage) }
+        guard applets?.streamOnly != true else { return nil }
         var info = AppletRequest(.info)
         info.noodletID = noodlet
         info.includePreview = true
@@ -2632,12 +2726,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             // Asked for as the Hub, as its picture is: Noodle Applet keeps pictures from requests made for a bot.
             var info = AppletRequest(.info)
             info.noodletID = noodlet
-            info.includePreview = true
+            let live = applets?.streamOnly == true
+            if !live { info.includePreview = true }
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
-            return LinkCardInfo(title: title, image: response.preview, symbol: "square.grid.2x2",
+            return LinkCardInfo(title: title, image: live ? nil : response.preview, symbol: "square.grid.2x2",
                                 isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil),
-                                hasControls: response.controls != nil, previewRevision: response.preview == nil ? nil : response.previewRevision)
+                                hasControls: response.controls != nil, previewRevision: live || response.preview == nil ? nil : response.previewRevision,
+                                streamOnly: live ? true : nil)
         }
         guard let attachment = try attachments(in: conversationID)[attachmentID], let card = attachment.card else { return nil }
         return LinkCardInfo(title: card.title, detail: card.detail, image: repository.cardImage(of: attachment), symbol: card.symbol,
@@ -2646,7 +2742,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     func cardClip(_ attachmentID: UUID, in conversationID: UUID, revision: String, offset: Int,
                   for user: HubUser) async throws -> (Data, Int) {
-        guard offset >= 0, !revision.isEmpty, revision.utf8.count <= 160,
+        guard applets?.streamOnly != true, offset >= 0, !revision.isEmpty, revision.utf8.count <= 160,
               case (.noodlet(let id), _) = try await companionLink(attachmentID, in: conversationID, for: user) else {
             throw LinkError("That preview is unavailable.")
         }
@@ -2905,12 +3001,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private func linkMessage(_ message: ChatMessage, files: [UUID: ConversationAttachment], pictures: Bool = true) -> LinkMessage {
         let repository = repository
-        return Self.linkMessage(message, files: files, picture: { pictures && $0.card != nil ? repository.cardImage(of: $0) : nil }) {
+        return Self.linkMessage(message, files: files, streamOnly: applets?.streamOnly == true, picture: { pictures && $0.card != nil ? repository.cardImage(of: $0) : nil }) {
             pixelSize(of: $0)
         }
     }
 
-    nonisolated private static func linkMessage(_ message: ChatMessage, files: [UUID: ConversationAttachment],
+    nonisolated private static func linkMessage(_ message: ChatMessage, files: [UUID: ConversationAttachment], streamOnly: Bool,
                                                 picture: (ConversationAttachment) -> Data? = { _ in nil },
                                                 pixelSize: (ConversationAttachment) -> LinkPixelSize?) -> LinkMessage {
         let author: LinkMessage.Author = switch message.author {
@@ -2919,13 +3015,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         case .system: .system
         }
         let attachments = (message.attachmentIDs ?? []).compactMap { files[$0] }.map { file in
-            LinkAttachment(id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount),
+            let live = streamOnly && file.companion?.isNoodlet == true
+            let card = live ? LinkCardInfo(title: file.card?.title ?? file.originalFilename, symbol: "square.grid.2x2", streamOnly: true)
+                : file.card.map { LinkCardInfo(title: $0.title, detail: $0.detail, image: picture(file), symbol: $0.symbol,
+                                              colour: $0.colour, icon: $0.icon, capturedAt: $0.capturedAt) }
+            return LinkAttachment(id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount),
                            voice: file.voice.map { LinkVoice(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform,
                                                              localeIdentifier: $0.localeIdentifier) },
                            annotation: file.annotation.map { LinkAnnotation($0) },
                            url: file.url,
-                           card: file.card.map { LinkCardInfo(title: $0.title, detail: $0.detail, image: picture(file), symbol: $0.symbol,
-                                                              colour: $0.colour, icon: $0.icon, capturedAt: $0.capturedAt) },
+                           card: card,
                            pixelSize: pixelSize(file))
         }
         let reactions = (message.reactions ?? []).compactMap { reaction -> LinkReaction? in
@@ -2942,7 +3041,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         return LinkMessage(id: message.id, conversationID: message.conversationID, author: author, body: message.body,
                            createdAt: message.createdAt, delivered: message.delivery == .delivered, attachments: attachments,
-                           reactions: reactions, call: call, task: message.task.map { LinkTaskReference(id: $0.id, botID: $0.agentID, title: $0.title) }, share: message.share)
+                           reactions: reactions, call: call, task: message.task.map { LinkTaskReference(id: $0.id, botID: $0.agentID, title: $0.title) }, share: message.share,
+                           toolRequest: message.toolRequest.map { request in
+                               LinkToolRequest(id: request.id, botID: request.botID, conversationID: request.conversationID,
+                                               catalogueID: request.catalogueID, name: request.name, summary: request.summary,
+                                               iconName: request.iconName, reason: request.reason, createdAt: request.createdAt,
+                                               expiresAt: request.expiresAt, state: .init(rawValue: request.state.rawValue) ?? .expired)
+                           })
     }
 }
 

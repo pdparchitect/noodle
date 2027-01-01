@@ -34,13 +34,15 @@ struct LibraryItem: Identifiable {
     }
 
     /// What opens it.
-    var live: LiveItem {
+    @MainActor var streamOnly: Bool { listing.kind == .noodlet && chats.library.streamsOnly(listing.id) }
+
+    @MainActor var live: LiveItem {
         let (item, kind): (LinkItem, LinkAttachment.LiveKind) = switch listing.kind {
         case .noodlet: (.noodlet(listing.id), .noodlet)
         case .computer: (.computer(listing.id), .computer)
         case .browser: (.browser(listing.id), .browser)
         }
-        return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol)
+        return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol, streamOnly: streamOnly)
     }
 
     /// The Library's rows that hold any of `items`, in order.
@@ -115,7 +117,7 @@ extension HubChats {
     func fetched(_ item: LiveItem) async -> LiveItem {
         guard case .own(.noodlet(let id)) = item.source else { return item }
         var fetched = item
-        fetched.image = await library.picture(of: id)
+        fetched.image = await LibraryPictures.shared.picture(id, in: library)
         return fetched
     }
 }
@@ -158,7 +160,7 @@ struct LibraryItemScreen: View {
         case .noodlet:
             // The menu over it switches among noodlets of the same Hub.
             let others = beside.filter { $0.listing.kind == .noodlet && $0.chats === item.chats }
-            NoodletPlayer(chats: item.chats, choices: (others.contains { $0.id == item.id } ? others : [item]).map(\.live), playing: item.live) {
+            NoodletPlayer(chats: item.chats, choices: (others.contains { $0.id == item.id } ? others : [item]).map { $0.live }, playing: item.live) {
                 await item.chats.fetched($0)
             }
         case .computer: ComputerScreen(chats: item.chats, id: item.listing.id, name: item.listing.title)
@@ -301,13 +303,26 @@ struct LibrarySectionRow: View {
     }
 }
 
+struct LibraryProgress: View {
+    let hubs: [HubChats]
+
+    var body: some View {
+        ForEach(hubs, id: \.pairing.directory) { hub in
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Loading \(hub.pairing.hubName)…").font(.callout)
+            }
+        }
+    }
+}
+
 /// The noodlets, computers and browsers of the space shown: a row of cards for each kind, whose title opens them all.
 struct LibraryScreen: View {
     let title: String
     let items: [LibraryItem]
-    let isLoaded: Bool
+    let hubs: [HubChats]
+    private var waiting: [HubChats] { hubs.filter(\.loadingLibrary) }
     let actions: LibraryActions
-    let refresh: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @Environment(\.floatingPlayer) private var player
@@ -316,12 +331,11 @@ struct LibraryScreen: View {
     @State private var path: [LibrarySection]
 
     /// Opens on the page of `section`, or on all rows.
-    init(title: String, items: [LibraryItem], isLoaded: Bool, actions: LibraryActions, section: LibrarySection? = nil, refresh: @escaping () async -> Void) {
+    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil) {
         self.title = title
         self.items = items
-        self.isLoaded = isLoaded
+        self.hubs = hubs
         self.actions = actions
-        self.refresh = refresh
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
 
@@ -340,7 +354,7 @@ struct LibraryScreen: View {
                 if found?.isEmpty == true {
                     ContentUnavailableView.search(text: search)
                 } else if items.isEmpty {
-                    if isLoaded { ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2") } else { ProgressView() }
+                    if waiting.isEmpty { ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2") }
                 }
             }
             .searchField(text: $search)
@@ -354,7 +368,7 @@ struct LibraryScreen: View {
                     .navigationTitle(section.title)
             }
         }
-        .task { await refresh() }
+        .task { try? await LibrarySync.together(hubs.map { hub in { await hub.ensureLibrary() } }) }
         .onChange(of: opening?.id) {
             guard let item = opening else { return }
             dismiss()
@@ -365,6 +379,7 @@ struct LibraryScreen: View {
     private var rows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
+                LibraryProgress(hubs: waiting)
                 ForEach(shelves, id: \.section) { shelf in
                     VStack(alignment: .leading, spacing: 10) {
                         NavigationLink(value: shelf.section) {
@@ -418,7 +433,7 @@ private struct LibraryCard: View {
     let open: () -> Void
     @State private var picture: Data?
 
-    private var image: UIImage? { picture.flatMap { DecodedImages.picture($0) } }
+    private var image: UIImage? { item.streamOnly ? nil : picture.flatMap { DecodedImages.picture($0) } }
 
     var body: some View {
         let bots = item.chats.agents.filter { item.listing.bots.contains($0.id) }
@@ -452,7 +467,7 @@ private struct LibraryCard: View {
         .contextMenu { LibraryMenu(item: item, actions: actions, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {
             switch item.listing.kind {
-            case .noodlet: picture = await item.chats.library.picture(of: item.listing.id)
+            case .noodlet: picture = await LibraryPictures.shared.picture(item.listing.id, in: item.chats.library)
             case .computer: await item.chats.pairing.screen(ofComputer: item.listing.id) { picture = $0 }
             case .browser: break
             }
@@ -486,9 +501,9 @@ struct LibraryPeek: View {
             Color(.secondarySystemBackground)
                 .frame(width: size.width, height: size.height)
                 .overlay {
-                    if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
+                    if !item.streamOnly, let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
                 }
-                .overlay { if let clip { ClipView(url: clip) } }
+                .overlay { if !item.streamOnly, let clip { ClipView(url: clip) } }
                 .clipped()
             if let note = item.controllerNote {
                 Text(note).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)

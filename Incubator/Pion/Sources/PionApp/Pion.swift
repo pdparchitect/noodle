@@ -207,7 +207,7 @@ struct PionApp: App {
                           hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
                           computerConnection: { try await host.get().call($0) },
                           browserStagingRoot: browserHost?.stagingRoot,
-                          browserConnection: { try await browsers.get().call($0) }, appletConnection: connection)
+                          browserConnection: { try await browsers.get().call($0) }, appletConnection: connection, appletHost: appletHost)
         super.init()
         if let appletHost {
             model.openApplet = { id in

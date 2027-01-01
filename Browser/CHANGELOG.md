@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.26.1] - 2027-01-01
+
+### Changed
+
+- Updated the live view code shared with the other apps. Browser controls are unchanged.
+
 ## [0.26.0] - 2027-01-01
 
 ### Added

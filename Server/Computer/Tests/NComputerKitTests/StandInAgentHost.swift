@@ -64,7 +64,9 @@ import SurfaceWire
         return agent
     }
 
+    var remainsRunning = false
     func stop(in folder: URL) async {
+        guard !remainsRunning else { return }
         if running.removeValue(forKey: folder) != nil { stopped += 1 }
     }
 

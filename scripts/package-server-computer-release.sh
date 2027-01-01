@@ -25,7 +25,7 @@ trap 'rm -rf "$stage"' EXIT
 out="$root/dist/server-$version"
 mkdir -p "$out"
 
-# ncomputerd and its clients, Noodle Computer's agent for Windows, the kernel its Linux computers boot, and the libraries
+# ncomputerd and its clients, Noodle Computer's agent for Windows, the kernel its containers boot, and the libraries
 # they link that a Linux machine may lack, in lib/ beside them with their licences. The programs look in lib/ first
 # through an RPATH, which, unlike a RUNPATH, the libraries' own needs follow too. curl and libxml2, with what they
 # need, come from the system as for noodled: the system's curl knows where its certificates are. So do the C library
@@ -41,7 +41,7 @@ for program in "${programs[@]}"; do
     install -m 755 "$computer_bin/$program" "$computer/$program"
     strip "$computer/$program"
 done
-# What they read beside themselves, as SwiftPM leaves each module's resources: the Linux computers' images and Windows'
+# What they read beside themselves, as SwiftPM leaves each module's resources: the containers' images and Windows'
 # time zones among them.
 cp -R "$computer_bin"/*.bundle "$computer/"
 paths() { ldd "$@" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u; }
@@ -81,7 +81,7 @@ if [[ "$arch" == arm64 ]]; then
 fi
 install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
     "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
-# What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor and what macOS runs on. Linux computers boot Noodle Computer's
+# What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor and what macOS runs on. Containers boot Noodle Computer's
 # own kernel, pinned in ncomputerd; there is one for arm64 only. NOODLE_SERVER_COMPUTER_RUNTIME names the runtime CI
 # built once and published (scripts/prebuilt.py fetch): runtime/, and the sources/ its build gathered. Without it, it
 # is built here.

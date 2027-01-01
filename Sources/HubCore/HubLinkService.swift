@@ -28,8 +28,24 @@ import ProductIdentity
     public private(set) var state = State.stopped
     /// An address the owner knows reaches this Mac, such as a domain or a forwarded port.
     public var manualAddress: String {
-        didSet { saveSettings() }
+        didSet { saveSettings(); publishAddresses() }
     }
+    /// Hubs without a Push transport never advertise lookup or contact the service.
+    public var addressLookup: Bool {
+        didSet {
+            guard addressLookup != oldValue else { return }
+            routerLeases.forEach { $0.useAddressLookup(addressLookup && addressTransport != nil) }
+            saveSettings()
+            publishAddresses()
+        }
+    }
+    @ObservationIgnored private let addressTransport: (any CallPushTransport)?
+    @ObservationIgnored private var renewal: Task<Void, Never>?
+    @ObservationIgnored private var published: [LinkAddressPublisher: [LinkEndpoint]] = [:]
+    @ObservationIgnored private var lastIssued: Int64 = 0
+    @ObservationIgnored private var publishing: [LinkAddressPublisher: (target: [LinkEndpoint], task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var nextRouterCheck = ContinuousClock.now
+
     /// Whether the Hub asks the router to forward its port, for devices away from home.
     public var opensRouterPort: Bool {
         didSet {
@@ -119,12 +135,13 @@ import ProductIdentity
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// What people have open live: whose each view is and how they reached it, to close when they lose it or the Hub or
     /// their plan stops offering it, and to sign in only to what is watched.
-    @ObservationIgnored private var views: [(user: UUID, source: LinkSource, offer: HubOffer, stream: any LinkServerStream)] = []
+    @ObservationIgnored private var views: [(user: UUID, source: LinkSource, offer: HubOffer, stream: any LinkServerStream, permitted: @MainActor () -> Bool)] = []
     private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
         var manualAddress: String
         var opensRouterPort: Bool?
+        var addressLookup: Bool?
         var uploadLimit: Int?
         var name: String?
         var alternatePort: UInt16?
@@ -150,7 +167,10 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, shared: bots.sharedNoodlets(with:), now: now) }
+            bots.applets.map {
+                HubNoodlets(applets: $0, access: access, directory: directory,
+                            shared: bots.currentSharedNoodlets(with:), sharedBots: bots.sharedBots, now: now)
+            }
         }
         self.port = port
         self.listen = listen
@@ -175,14 +195,21 @@ import ProductIdentity
             callPusher = nil
         }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
+        addressTransport = callPushes
+        addressLookup = callPushes != nil && (settings?.addressLookup ?? true)
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
         alternatePort = settings?.alternatePort
         bots?.placeName = hubName
+        noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
+            if case .botsChanged = event {
+                self?.noodlets?.botsChanged()
+                if self?.bots?.applets?.streamOnly == true { self?.closeRefused() }
+            }
             self?.schedulePushes(for: event, of: user)
             if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }
@@ -238,6 +265,7 @@ import ProductIdentity
                 }
                 state = .listening(port: boundPort)
                 watchNetwork()
+                publishAddresses()
                 break
             }
         } catch {
@@ -257,12 +285,16 @@ import ProductIdentity
         widgetUpdates.removeAll()
         widgetDue.removeAll()
         streams.values.forEach { $0.close() }
+        noodlets?.closeViewers(all: true)
+        views.forEach { $0.stream.close() }
+        views.removeAll()
         streams.removeAll()
         server?.stop()
         server = nil
         network?.stop()
         networkPath = nil
         state = .stopped
+        publishAddresses()
     }
 
     /// What invitations and paired devices are told to try, in order.
@@ -403,15 +435,16 @@ import ProductIdentity
         if let source {
             do {
                 let user = try user(key), source = card(for: source, of: user)
-                var (offer, open) = try await live(source, for: user)
+                var (offer, check, open) = try await live(source, for: user)
                 if case .openComputerTerminal(let terminal) = request {
                     let computers = try hubComputers()
                     open = { (try await computers.terminal(terminal, for: user), nil) }
                 }
+                let permitted = check
                 return .stream { stream in
                     Task { @MainActor in
                         self.views.removeAll { $0.stream.isClosed }
-                        self.views.append((user.id, source, offer, stream))
+                        self.views.append((user.id, source, offer, stream, permitted))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
@@ -456,7 +489,7 @@ import ProductIdentity
     /// What `source` opens live, once it is known to be the user's. Starting a computer or a noodlet can outlast a request,
     /// so that is left to `open`, and what goes wrong there comes down the channel.
     private func live(_ source: LinkSource, for user: HubUser) async throws
-        -> (offer: HubOffer, open: @MainActor () async throws -> (any HubLiveView, Gamepad?)) {
+        -> (offer: HubOffer, check: @MainActor () -> Bool, open: @MainActor () async throws -> (any HubLiveView, Gamepad?)) {
         if access.isPersonal { try readNoodlesTools() }
         let link: CompanionLink, bot: UUID?
         switch source {
@@ -475,19 +508,29 @@ import ProductIdentity
                 throw LinkError("That browser is not yours or no longer exists.")
             }
             let browsers = try hubBrowsers()
-            return (.browsers, { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) })
+            return (.browsers, { true }, { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) })
         case .computer(let computer, let terminal, _):
             guard try access.isPersonal || hubComputers().keeps(computer, for: user) else {
                 throw LinkError("That computer is not yours or no longer exists.")
             }
             let computers = try hubComputers()
-            return (.computers, { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) })
+            return (.computers, { true }, { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) })
         case .noodlet(let noodlet):
             let noodlets = try hubNoodlets(for: user)
             guard access.streamsNoodlets(for: user) else { throw LinkError(Self.noNoodlets) }
-            try await noodlets.checkRunsHere(noodlet, of: bot, for: user)
-            return (.noodlets, {
-                let opened = try await noodlets.liveView(noodlet, of: bot, for: user)
+            let ownsPage = noodlets.keeps(noodletOf: bot, for: user)
+            let permitted: @MainActor () -> Bool = { [weak self, weak noodlets] in
+                guard let self, let noodlets, let current = self.access.users.first(where: { $0.id == user.id }),
+                      !current.isSuspended, self.access.streamsNoodlets(for: current),
+                      ownsPage == noodlets.keeps(noodletOf: bot, for: current) else { return false }
+                if case .card(let conversation, _) = source {
+                    return self.bots?.canOpen(conversation, for: user.id) == true
+                }
+                return ownsPage
+            }
+            let viewer = try await noodlets.checkRunsHere(noodlet, of: bot, for: user)
+            return (.noodlets, permitted, {
+                let opened = try await noodlets.liveView(noodlet, of: bot, for: user, supportsViewer: viewer, mayOpen: permitted)
                 self.push(.noodletsChanged, to: user.id)
                 return opened
             })
@@ -502,6 +545,7 @@ import ProductIdentity
     /// `network` names the interface and routers in use, when they are known.
     func networkChanged(to network: String? = nil) {
         networkChanges += 1
+        publishAddresses()
         guard let network, network != networkPath else { return }
         let isNew = networkPath != nil
         networkPath = network
@@ -552,7 +596,9 @@ import ProductIdentity
     /// Tells admins' devices when the users change, however they change, including on the Hub, and people's own when what
     /// they are offered does.
     private func watchUsers() {
+        noodlets?.accessChanged()
         withObservationTracking {
+            _ = (access.botOwners, access.sharing)
             _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersBrowsers, access.offersNoodlets)
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -573,7 +619,10 @@ import ProductIdentity
     /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, a
     /// browser's tab, or a noodlet run on the Hub.
     private func closeRefused() {
-        for view in views { closeIfRefused(view.stream, view.offer, for: view.user) }
+        for view in views {
+            closeIfRefused(view.stream, view.offer, for: view.user)
+            if !view.stream.isClosed && !view.permitted() { view.stream.close() }
+        }
         views.removeAll { $0.stream.isClosed }
     }
 
@@ -608,6 +657,7 @@ import ProductIdentity
         (try? identity.get())?.peerTrust.setTemporaryPeers(Set(invitations.keys))
         gate.update(keys: Set(devices.map(\.key) + devices.compactMap(\.widgetKey)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
+        publishAddresses()
     }
 
     private func register(_ stream: any LinkServerStream) {
@@ -628,6 +678,9 @@ import ProductIdentity
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
+                // The shared subscription reports a device key, not where the device was.
+                // Check on every drop so we also catch a lost outside route.
+                self?.checkRouterSoon()
                 self?.bots?.hostsChanged()
                 HubLog.link.notice("\(who, privacy: .public) disconnected")
             }
@@ -798,6 +851,7 @@ import ProductIdentity
     /// Someone can no longer open a conversation: what they watch of it live closes, and their
     /// devices away stop showing its unread replies.
     private func close(_ conversation: UUID, for user: UUID) {
+        noodlets?.accessChanged()
         for view in views where view.user == user {
             if case .card(conversation, _) = view.source { view.stream.close() }
         }
@@ -847,7 +901,7 @@ import ProductIdentity
             case .connections where !devicesManageTools: return .connections([])
             case .computers where !devicesManageTools: return .computers([])
             case .browsers where !devicesManageTools: return .browsers([])
-            case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
+            case .toolRequestOptions, .answerToolRequest, .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
                  .createComputer, .updateComputer, .deleteComputer, .assignComputers,
                  .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile, .computerFileCopy,
                  .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
@@ -1057,6 +1111,11 @@ import ProductIdentity
             access.setPushTopic(topic, for: try paired(key))
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
+        case .addressReader:
+            guard addressLookup, addressTransport != nil else { throw LinkError("Address lookup is off.") }
+            let publisher = try access.addressPublisher(for: paired(key))
+            publishAddresses()
+            return .addressReader(try publisher.reader)
         case .widgetAccess(let reader, let proof, let grant):
             let device = try paired(key)
             guard bots != nil else { throw LinkError(LinkProtocol.unknownRequest) }
@@ -1120,6 +1179,11 @@ import ProductIdentity
         case .deleteConnection(let id):
             let user = try user(key)
             try hubConnections().remove(id, for: user)
+            return .done
+        case .toolRequestOptions(let botID, let requestID):
+            return .toolRequestOptions(try hubBots().toolRequestOptions(botID: botID, requestID: requestID, for: user(key)))
+        case .answerToolRequest(let botID, let requestID, let connectionID):
+            try hubBots().answerToolRequest(botID: botID, requestID: requestID, connectionID: connectionID, for: user(key))
             return .done
         case .assignConnections(let botID, let connectionIDs):
             let user = try user(key)
@@ -1252,12 +1316,17 @@ import ProductIdentity
         case .noodlets:
             let user = try user(key)
             // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
-            guard noodlets != nil, access.offers(.noodlets, to: user) else { return .noodlets([]) }
-            return .noodlets(try await hubNoodlets(for: user).list(for: user).map { noodlet in
+            guard access.offers(.noodlets, to: user) else { return .noodlets([], unavailable: false, disabled: true) }
+            let listed = try? await noodlets?.list(for: user)
+            guard try self.user(key).id == user.id, access.offers(.noodlets, to: user) else {
+                return .noodlets([], unavailable: false, disabled: true)
+            }
+            guard let listed else { return .noodlets([], unavailable: true) }
+            return .noodlets(listed.map { noodlet in
                 var noodlet = noodlet
                 noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
                 return noodlet
-            })
+            }, unavailable: false, disabled: false)
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)
@@ -1548,6 +1617,7 @@ import ProductIdentity
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
                           offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,
                           offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
+        if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
         result.widgetPushExpiresAt = device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
         return result
@@ -1567,15 +1637,25 @@ import ProductIdentity
         } else if opensRouterPort, let routerMapper { requests.append((port, routerMapper)) }
         for (port, mapper) in requests {
             let lease = RouterPortLease(port: port, mapper: mapper, checks: routerChecks) { [weak self] in self?.routerChanged() }
+            lease.useAddressLookup(addressLookup && addressTransport != nil)
             routerLeases.append(lease)
             await lease.open()
             guard ticket == listenerGeneration, case .listening = state else { lease.close(); return }
         }
     }
 
+    /// A burst of failed uploads or disconnected subscriptions needs one router check.
+    private func checkRouterSoon() {
+        guard addressLookup, addressTransport != nil, !routerLeases.isEmpty,
+              ContinuousClock.now >= nextRouterCheck else { return }
+        nextRouterCheck = .now + .seconds(1)
+        routerLeases.forEach { $0.checkSoon() }
+    }
+
     private func routerChanged() {
         networkChanges += 1
         router = routerLeases.first?.state ?? .off
+        publishAddresses()
     }
 
     private func closeRouterPort() {
@@ -1583,12 +1663,80 @@ import ProductIdentity
         routerLeases = []
         leases.forEach { $0.close() }
         router = .off
+        publishAddresses()
+    }
+
+    /// Reconcile each paired device independently. A changed mapping or removed pairing
+    /// takes effect immediately. Regular check-ins never postpone the renewal timer.
+    private func publishAddresses(renew: Bool = false) {
+        guard let addressTransport, let hub = try? identity.get(),
+              !published.isEmpty || !publishing.isEmpty || access.devices.contains(where: { $0.addressPublisher != nil }) else { return }
+        var next: [LinkAddressPublisher: [LinkEndpoint]] = [:]
+        if addressLookup, case .listening = state {
+            let candidates = LinkAddressReader.candidates(endpoints)
+            if !candidates.isEmpty {
+                for device in access.devices where access.user(for: device)?.isSuspended == false {
+                    if let publisher = device.addressPublisher { next[publisher] = candidates }
+                }
+            }
+        }
+        for publisher in Set(next.keys).union(published.keys).union(publishing.keys) {
+            let target = next[publisher] ?? []
+            if let waiting = publishing[publisher] {
+                guard waiting.target != target else { continue }
+                // Even a return to the last confirmed address needs a newer signature.
+                // A cancelled request may already have reached Push.
+                waiting.task.cancel()
+            } else if !renew, published[publisher] == target { continue }
+
+            let task = Task { [weak self] in
+                let deadline = ContinuousClock.now + .seconds(600)
+                var delay = 300
+                while !Task.isCancelled, let self {
+                    self.lastIssued = max(self.lastIssued + 1, Int64(self.now().timeIntervalSince1970 * 1000))
+                    guard let record = try? publisher.publish(target, issued: self.lastIssued, hub: hub),
+                          let body = try? JSONEncoder().encode(record) else {
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    let url = LinkCallPush.service.appendingPathComponent("v1/address/publish")
+                    let answer = try? await addressTransport.post(body, to: url, timeout: 2)
+                    guard !Task.isCancelled else { return }
+                    if answer?.status == 200 {
+                        self.published[publisher] = target.isEmpty ? nil : target
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    // A withdrawal needs no further attempts after expiry. On stop or
+                    // opt-out, send only the final withdrawal and leave Push alone.
+                    if target.isEmpty, !self.addressLookup || self.state == .stopped || ContinuousClock.now >= deadline {
+                        self.published[publisher] = nil
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    self.checkRouterSoon()
+                    do { try await Task.sleep(for: .milliseconds(Int.random(in: delay...delay * 3 / 2))) } catch { return }
+                    delay = min(30_000, delay * 2)
+                }
+            }
+            publishing[publisher] = (target, task)
+        }
+        if next.isEmpty {
+            renewal?.cancel()
+            renewal = nil
+        } else if renewal == nil {
+            renewal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(Int.random(in: 270...300))) } catch { return }
+                self?.renewal = nil
+                self?.publishAddresses(renew: true)
+            }
+        }
     }
 
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                            uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                                                            addressLookup: addressLookup, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
                               to: directory.appendingPathComponent("link.json"))
     }
 }

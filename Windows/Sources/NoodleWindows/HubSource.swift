@@ -12,7 +12,7 @@ import ProductIdentity
 /// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
 /// followed live. Reading positions are stored alongside the pairing.
 @MainActor final class HubSource: ChatSource {
-    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
+    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName, save: AtomicFile.write)
     var changed: (() -> Void)?
     private var positions: [URL: TranscriptPositionStore] = [:]
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
@@ -408,8 +408,10 @@ import ProductIdentity
                                 Self.chat(of: bot, on: chats) } else { nil } }(),
                             share: message.share.map { id in
                                 ShownShare(share: chats.bots.first { $0.conversationID == message.conversationID }?.shares.first { $0.id == id })
-                            })
+                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) })
     }
+
+    func toolHost(in id: String) -> (any ToolRequestHost)? { row(id)?.chats }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
         switch author {

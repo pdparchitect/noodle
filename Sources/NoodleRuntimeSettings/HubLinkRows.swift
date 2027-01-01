@@ -66,6 +66,10 @@ public struct HubLinkRows<Extra: View>: View {
             routerStatus
         }
         .help("Asks the router, through UPnP or NAT-PMP, to forward the port so devices reach it away from home")
+        Toggle(isOn: $link.addressLookup) {
+            Text("Find This Hub Through Noodle Push")
+            Text("Paired devices can find a changed internet address. Noodle Push keeps it encrypted for up to ten minutes.")
+        }
         Picker("Largest File", selection: $link.uploadLimit) {
             ForEach(link.uploadLimitChoices, id: \.self) { limit in
                 Text(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)).tag(limit)

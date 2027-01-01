@@ -22,6 +22,10 @@ import WebKit
     self.offline = offline
   }
   func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage {
+    if setup.isViewer {
+      return WebRunner(setup, storeID: UUID(), offline: offline,
+        cache: URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil))
+    }
     // WebKit keeps a page's web storage by an ID, made the first time it opens.
     let key = "store.\(setup.package.key).\(setup.isTest ? "test" : "user")"
     let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
@@ -67,7 +71,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// Answers what the page asks of its session, such as the sound a recording hears.
   private let session: NoodletBridge
   /// Its data folder, which it can show in Finder; an embedding app's noodlets cannot.
-  private let dataRoot: URL?
+  var revealRoot: URL?
   /// Where a person watching from another device clicks and scrolls.
   private lazy var injector = SurfaceEventInjector(view: web)
   init(_ setup: NoodletPageSetup, storeID: UUID, offline: Bool = false, cache: URLCache? = nil) {
@@ -76,11 +80,10 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     self.foreground = foreground
     self.log = log
     session = setup.bridge
-    dataRoot = offline ? nil : (setup.bridge.store as? AppletDataStore)?.dataRoot
     page = NoodletPage(
       root: package.url, manifest: package.manifest, store: setup.bridge.store,
-      dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
-      features: (offline ? ["window"] : ["files", "window", "reveal"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
+      dataStore: setup.isViewer ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
+      features: setup.isViewer ? [] : (offline ? ["window"] : ["files", "window", "reveal"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
       // The person agreed to what the manifest declares before this page loaded.
       localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline, cache: cache,
       log: { [log] in log.append($0, $1) }
@@ -369,7 +372,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// What the page asks of its session and its window.
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
     if ["rendering", "sound"].contains(operation), let answer = session.host { return try await answer(operation, body) }
-    if operation == "reveal", let dataRoot {
+    if operation == "reveal", page.features.contains("reveal"), let dataRoot = revealRoot {
       try actions.takeClick()
       return try NoodletFiles.reveal(body["path"] as? String ?? "", in: dataRoot)
     }
@@ -408,6 +411,24 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     }
     return try await page.snapshot(width: width)
   }
+  /// Only a device's own hidden page is resized. A desktop layout that still overflows
+  /// after reflow is easier to use at its original width.
+  func resizeViewport(_ size: CGSize?) async -> Bool {
+    // A titled window cannot grow taller than the Mac display. This window stays invisible.
+    window.styleMask = .borderless
+    let options = package.manifest.window ?? NoodletWindowOptions()
+    if let size, options.resizable, CGFloat(options.minWidth ?? 120) <= size.width {
+      window.setContentSize(size)
+      let overflow = try? await page.evaluate("""
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return document.documentElement.scrollWidth > innerWidth + 2;
+        """)
+      if overflow == "false" { return false }
+    }
+    window.setContentSize(options.size())
+    return true
+  }
+
   /// The page as a live view shows it, straight from WebKit.
   func surface() async throws -> CGImage {
     guard let picture = try await frame().cgImage(forProposedRect: nil, context: nil, hints: nil) else {

@@ -31,6 +31,20 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
 
 /// What a noodlet's page is given and allowed, whichever web engine runs it.
 @MainActor final class PageRulesTests: XCTestCase {
+    func testChangeDetailIsDataAndReconnectClearsIt() throws {
+        let script = try NoodletBridge.dataChangeScript(path: "storage/a%22%2Fb.json", personal: true)
+        XCTAssertTrue(script.contains("noodledatachange"))
+        func detail(_ script: String) throws -> [String: Any] {
+            let payload = try XCTUnwrap(script.components(separatedBy: "detail: ").last).dropLast(3)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        }
+        let fields = try detail(script)
+        XCTAssertEqual(fields["key"] as? String, "a\"/b")
+        XCTAssertEqual(fields["personal"] as? Bool, true)
+        let refresh = try detail(NoodletBridge.dataChangeScript(path: nil, personal: nil))
+        XCTAssertEqual(refresh.values.filter { $0 is NSNull }.count, 3)
+    }
+
     private func bridge(localNetwork: Bool = false, features: [String] = []) -> (NoodletBridge, MemoryStore) {
         let store = MemoryStore()
         return (NoodletBridge(store: store, features: features, localNetwork: localNetwork, log: { _, _ in }), store)

@@ -101,7 +101,7 @@ struct ComputerScreen: View {
                 .toolbar(partSwitch == nil ? .visible : .hidden, for: .navigationBar)
                 .toolbar {
                     // No shortcut: Escape is the shell's.
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.modifier(PlayerActions()) }
                 }
         }
     }
@@ -174,6 +174,7 @@ struct ComputerBar<Actions: View>: View {
                     .contentShape(Rectangle())
                 }
                 .background(.regularMaterial, in: .capsule)
+                .modifier(PlayerActions())
                 .position(x: bar.done.midX, y: 22)
 
                 HStack(spacing: 0) {
@@ -219,5 +220,6 @@ struct ComputerBar<Actions: View>: View {
             .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .frame(height: 44)
+        .modifier(PlayerBarSwipe())
     }
 }

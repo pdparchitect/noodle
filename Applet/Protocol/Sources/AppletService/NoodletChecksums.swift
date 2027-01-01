@@ -94,18 +94,22 @@ actor NoodletChecksums {
         self.reading = reading
     }
 
-    func snapshot(_ package: NoodletPackage, allowRefresh: Bool = true) async throws -> Snapshot {
+    func snapshot(_ package: NoodletPackage, allowRefresh: Bool = true,
+                  beforeCaching: (@Sendable () async -> Void)? = nil) async throws -> Snapshot {
         if let task = active[package.key] { return try await task.value }
         let record = directory.appendingPathComponent(package.key)
         let cached = latest?.key == package.key ? latest : nil
-        let task = Task.detached { [now, reading, reliable] in
+        let task = Task.detached { [now, reading, reliable, indexes] in
             let old = cached ?? Self.load(record, key: package.key)
             // Save-by-rename can remove a file between enumeration, open and the final stamp check.
             // Keep the retry inside the shared task so concurrent callers still do a single scan.
             let pauses: [Duration] = [.milliseconds(40), .milliseconds(100), .milliseconds(200)]
             for attempt in 0...pauses.count {
                 do {
-                    return try Self.scan(package, previous: old, record: record, device: reliable(package.url), now: now, reading: reading)
+                    let result = try Self.scan(package, previous: old, record: record, device: reliable(package.url), now: now, reading: reading)
+                    // Every caller awaiting this task must see a ready or pending index, even if it resumes first.
+                    await indexes?.prepare(package, result)
+                    return result
                 } catch {
                     guard attempt < pauses.count else { throw error }
                     try await Task.sleep(for: pauses[attempt])
@@ -116,8 +120,8 @@ actor NoodletChecksums {
         active[package.key] = task
         defer { active[package.key] = nil }
         let result = try await task.value
+        if let beforeCaching { await beforeCaching() }
         latest = result
-        await indexes?.prepare(package, result)
         let end = now()
         if allowRefresh, result.files.contains(where: { !$0.reusable && !$0.stamp.settled(at: end) }) {
             prepare(package)

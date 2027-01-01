@@ -61,6 +61,100 @@ import XCTest
         try XCTUnwrap(repository.loadConversations().first { $0.kind == .direct && $0.participantIDs == [agent] })
     }
 
+    func testToolRequestSignInCleansOnlyItsOwnDraftAndCanRetry() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        _ = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let bot = try XCTUnwrap(f.hub.repository.loadAgents().first)
+        let request = try f.hub.repository.requestTool(agentID: bot.id, name: "Airtable", reason: "Check orders")
+        let following = Task { await mirror.run() }
+        defer { following.cancel() }
+        for _ in 0..<100 where !mirror.isConnected { try await Task.sleep(for: .milliseconds(50)) }
+        let options = try await mirror.toolOptions(request)
+        let preset = try XCTUnwrap(options.preset)
+        let existing = try await mirror.saveConnection(.init(name: preset.name, endpoint: preset.endpoint))
+        let redirect = try XCTUnwrap(URL(string: "noodle://mcp/oauth/callback"))
+        f.hub.connections.signInFlow = { _, _, _ in throw LinkError("Unable to sign in") }
+        do { _ = try await mirror.signInForRequest(request, preset: preset, redirect: redirect); XCTFail() } catch {}
+        XCTAssertEqual(mirror.connections.map(\.id), [existing.id])
+
+        let page = try XCTUnwrap(URL(string: "https://example.com/authorize"))
+        f.hub.connections.signInFlow = { _, _, browser in
+            _ = try await browser(page)
+            return (nil, false)
+        }
+        mirror.onSignInPage = { _, _ in throw CancellationError() }
+        do { _ = try await mirror.signInForRequest(request, preset: preset, redirect: redirect); XCTFail() } catch {}
+        XCTAssertEqual(mirror.connections.map(\.id), [existing.id])
+        XCTAssertEqual(try f.hub.repository.toolRequests(agentID: bot.id).first?.state, .waiting)
+
+        var opened = false, cancelled = false
+        mirror.onSignInPage = { _, _ in
+            opened = true
+            defer { cancelled = Task.isCancelled }
+            try await Task.sleep(for: .seconds(60))
+            return redirect
+        }
+        let pending = Task { try await mirror.signInForRequest(request, preset: preset, redirect: redirect) }
+        for _ in 0..<100 where !opened { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(opened)
+        pending.cancel()
+        do { _ = try await pending.value; XCTFail() } catch is CancellationError {}
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(mirror.connections.map(\.id), [existing.id])
+
+        f.hub.connections.signInFlow = { _, _, _ in (nil, true) }
+        let id = try await mirror.signInForRequest(request, preset: preset, redirect: redirect)
+        XCTAssertEqual(Set(mirror.connections.map(\.id)), [existing.id, id])
+        try await mirror.answer(request, connection: id)
+        XCTAssertEqual(f.hub.connections.assigned(to: bot.id, for: f.ada), [id])
+    }
+
+    func testToolRequest() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let bot = try XCTUnwrap(f.hub.repository.loadAgents().first)
+        let guest = try f.hub.access.addUser(named: "Grace")
+        try await mirror.share(localAgentID: agent.id, with: [guest.id])
+        let chat = try XCTUnwrap(f.hub.repository.loadConversations().first { $0.guest?.id == guest.id })
+        let ask = try f.hub.repository.requestTool(agentID: bot.id, name: "Airtable", reason: "Check orders", conversationID: chat.id)
+        let direct = try conversation(of: agent.id, in: f.local)
+        func card() throws -> ToolRequest {
+            try XCTUnwrap(f.local.loadMessages(conversationID: direct.id).first { $0.id == ask.id }?.toolRequest)
+        }
+        await mirror.sync()
+        let request = try card()
+        XCTAssertEqual(request.botID, agent.id)
+        XCTAssertEqual(request.conversationID, direct.id)
+        let options = try await mirror.toolOptions(request)
+        XCTAssertTrue(options.choices.isEmpty)
+        XCTAssertEqual(options.preset?.id, ask.catalogueID)
+        let folder = f.folder.deletingLastPathComponent().appendingPathComponent("Guest")
+        let pairing = HubPairing(directory: folder, deviceName: "Grace")
+        await pairing.join(try f.link.invite(guest).url().absoluteString)
+        let repo = WorkspaceRepository(rootURL: folder.appendingPathComponent("Local"))
+        try repo.prepare()
+        let other = HubMirror(pairing: pairing, repository: repo, directory: folder)
+        await other.sync()
+        let shared = try XCTUnwrap(repo.loadAgents().first)
+        let thread = try conversation(of: shared.id, in: repo)
+        func guestCard() throws -> ToolRequest {
+            try XCTUnwrap(repo.loadMessages(conversationID: thread.id).first { $0.id == ask.id }?.toolRequest)
+        }
+        let copy = try guestCard()
+        XCTAssertEqual(other.owner(ofAgent: copy.botID), "Ada")
+        do { _ = try await other.toolOptions(copy); XCTFail("Leaked options to guest") } catch {}
+        do { try await other.answer(copy, connection: nil); XCTFail("Guest declined") } catch {}
+        let following = Task { await mirror.run() }
+        defer { following.cancel() }
+        for _ in 0..<100 where !mirror.isConnected { try await Task.sleep(for: .milliseconds(50)) }
+        try await mirror.answer(request, connection: nil)
+        for _ in 0..<100 where try card().state == .waiting { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(try card().state, .declined)
+        // No live stream for the guest. The same message must update on reconnect.
+        await other.sync()
+        XCTAssertEqual(try guestCard().state, .declined)
+    }
+
     func testCreatingABotKeepsItOnTheHubAndShowsItHere() async throws {
         let f = try await fixture()
         let mirror = f.mirror()

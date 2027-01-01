@@ -68,28 +68,51 @@ struct NoodletScreen: View {
     var places = NoodletPlaces()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
-    @State private var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest, previous: URL?, cached: NoodletCache.Copy?)?
+    @State private var readied: NoodletOpening?
     @State private var place: NoodletManifest.Placement?
     @State private var failure: String?
 
+    private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
+
+    private var gameManifest: Bool {
+        if let readied { return readied.manifest.isGame }
+        guard let id = item.cacheHint, let record = chats.library.noodlets.first(where: { $0.id == id }) else { return false }
+        return (try? JSONDecoder().decode(NoodletManifest.self, from: record.manifest))?.isGame == true
+    }
+
     var body: some View {
-        switch place {
+        switch streamOnly ? .hub : place {
         case .hub?:
-            LiveSurfaceScreen(chats: chats, item: item,
-                              runHere: readied.map { _ in { choose(.device) } })
+            if chats.pairing.isUnreachable {
+                NavigationStack {
+                    ContentUnavailableView {
+                        Label(streamOnly ? "Pion Unreachable" : "Hub Unreachable", systemImage: "wifi.slash")
+                    } description: {
+                        Text(streamOnly ? LiveItem.needsPion : "Running this noodlet on the Hub needs a connection.")
+                    } actions: {
+                        if !streamOnly, readied?.installed != nil { Button("Run on This Device") { choose(.device) } }
+                    }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) } }
+                }
+            } else {
+                LiveSurfaceScreen(chats: chats, item: item,
+                                  runHere: streamOnly ? nil : readied.map { _ in { choose(.device) } },
+                                  gameManifest: gameManifest)
+            }
         case .device?:
             if let readied {
-                NoodletDeviceScreen(chats: chats, item: item, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
-                                    previous: readied.previous, cached: readied.cached,
-                                    title: readied.manifest.title,
+                NoodletDeviceScreen(chats: chats, item: item, opening: readied,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
+                    .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
+                        if !available { close() }
+                    }
             }
         case nil:
             NavigationStack {
                 NoodletLaunchView(launch: NoodletLaunch(arrival: nil, failure: failure)) {
                     LaunchBackdrop(library: chats.library, item: item, isGame: false, background: Color(.systemBackground))
                 } actions: {}
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) } }
             }
             .task { await ready() }
         }
@@ -99,19 +122,23 @@ struct NoodletScreen: View {
     private func close() { if let closeNoodlet { closeNoodlet() } else { dismiss() } }
 
     private func ready() async {
+        guard !streamOnly else { return }
         do {
             let cache = NoodletCache(root: chats.noodletCache)
-            let hint = item.cacheHint
-            async let copies = cache.readAhead(hint)
-            let session = try await chats.pairing.openNoodlet(item.source)
-            let noodlet = await session.noodlet
-            let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
-            let cached = await copies.first { $0.matches(noodlet.noodletID, revision: noodlet.revision, manifest: manifest) }
+            let pairing = chats.pairing, source = item.source
+            let listed = item.cacheHint.flatMap { id in
+                chats.offersNoodlets && chats.library.noodlets.contains(where: { $0.id == id }) ? id : nil
+            }
+            let opening = try await NoodletOpening.ready(cache: cache, listed: listed) {
+                try await pairing.openNoodlet(source)
+            }
             try Task.checkCancellation()
-            let previous = cached == nil ? cache.downloaded(noodlet.noodletID, except: noodlet.revision) : nil
-            readied = (session, noodlet, manifest, previous, cached)
-            if let requested { places.choose(requested, for: noodlet.noodletID) }
-            place = manifest.placement(chosen: places.chosen(noodlet.noodletID), hubRuns: chats.streamsNoodlets)
+            if opening.installed != nil, !chats.library.noodlets.contains(where: { $0.id == opening.id }) {
+                throw AppletError("This noodlet is no longer available.")
+            }
+            readied = opening
+            if let requested { places.choose(requested, for: opening.id) }
+            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: chats.streamsNoodlets)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
@@ -120,7 +147,7 @@ struct NoodletScreen: View {
     }
 
     private func choose(_ next: NoodletManifest.Placement) {
-        if let readied { places.choose(next, for: readied.noodlet.noodletID) }
+        if let readied { places.choose(next, for: readied.id) }
         place = next
     }
 }
@@ -192,13 +219,9 @@ struct NoodletLaunchView<Preview: View, Actions: View>: View {
 struct NoodletDeviceScreen: View {
     let chats: HubChats
     let item: LiveItem
-    let session: LinkNoodletSession
-    let noodlet: LinkNoodlet
-    let manifest: NoodletManifest
-    /// The revision of it this phone has, when the Hub has another.
-    let previous: URL?
-    let cached: NoodletCache.Copy?
-    let title: String
+    let opening: NoodletOpening
+    private var manifest: NoodletManifest { opening.manifest }
+    private var title: String { manifest.title }
     /// For a noodlet the Hub may stream, switches to watching it there.
     let runOnHub: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -214,19 +237,16 @@ struct NoodletDeviceScreen: View {
     @State private var host: NoodletDeviceHost?
     @State private var failure: String?
     @State private var arrival: NoodletArrival?
-    /// While a new revision downloads, plays the one this phone had instead.
-    @State private var playPrevious: (() -> Void)?
-    /// The new revision's download, going on while the previous one plays.
     @State private var download: Task<Void, Never>?
-    @State private var playingPrevious = false
-    /// Whether the new revision is in, or failed to come, while the previous one plays.
-    @State private var downloadEnded = false
+    @State private var packageReady = false
     @State private var attempt = 0
     @State private var pageStopped = false
+    @State private var reloading = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
+    @State private var personalReady = false
     private var launch: NoodletLaunch {
-        NoodletLaunch(arrival: arrival, packageReady: playingPrevious || downloadEnded,
+        NoodletLaunch(arrival: arrival, packageReady: packageReady,
                       drawn: page?.activity.drawn, failure: failure)
     }
     private var revealed: Bool { launch == .playing }
@@ -254,6 +274,10 @@ struct NoodletDeviceScreen: View {
     /// Sideways, or for a noodlet that asks for the whole screen, the page gets it and the
     /// buttons float over its corners.
     private var fullScreen: Bool { verticalSize == .compact || manifest.display == .fullscreen || onTV }
+
+    private var gameWindow = PlayerWindowAction()
+    private var placement = NoodletButtonPreferences()
+    @State private var barHeight: CGFloat = 44
 
     /// A game plays on a connected TV, and the phone is its controller.
     private var showingTV: Bool { !small && !separate && ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
@@ -331,17 +355,14 @@ struct NoodletDeviceScreen: View {
         return controls.onScreen(with: controller)
     }
 
-    @ViewBuilder private var buttons: some View {
-        if manifest.controls != nil {
-            TVButton(onTV: showingTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
-        }
-        if !onTV {
-            if manifest.controls != nil {
-                Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
-            }
-            Button("Keyboard", systemImage: "keyboard") { host?.toggleKeyboard() }
-        }
-        if let runOnHub { Button("Run on Hub", systemImage: "play.display", action: runOnHub) }
+    private func noodletOptions() -> [NoodletOption] {
+        var options = NoodletOption.play(hasControls: manifest.controls != nil, controller: hardware.hasController,
+                                      controls: $showsControls, onTV: onTV, available: tvAvailable,
+                                      onPhone: $onPhone, connecting: $connectingTV)
+        if !onTV { options.insert(NoodletOption("Keyboard", "keyboard") { host?.toggleKeyboard() }, at: 0) }
+        if let runOnHub { options.append(NoodletOption("Run on Hub", "play.display", action: runOnHub)) }
+        if !onTV, let window = gameWindow.option { options.append(window) }
+        return options
     }
 
     var body: some View {
@@ -350,12 +371,13 @@ struct NoodletDeviceScreen: View {
             ZStack {
                 if onTV {
                     Color.black.ignoresSafeArea()
-                    if screenControls == nil { ConnectedControllersView() }
+                    if screenControls == nil && gameMenu.selected == nil { ConnectedControllersView() }
                 } else if let page, !separate {
-                    MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
+                    MovableView(view: page.web, coveredTop: manifest.isGame || placement.above ? 0 : barHeight)
+                        .ignoresSafeArea(edges: placement.above ? .bottom : .all)
                 }
-                if let screenControls, page != nil, !small {
-                    GamepadOverlay(gamepad: screenControls, haptics: haptics) { change in
+                if page != nil, !small {
+                    PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics) { change in
                         feedback.touched()
                         press(change)
                     }
@@ -370,61 +392,43 @@ struct NoodletDeviceScreen: View {
                             download?.cancel()
                             arrival = nil
                             failure = nil
-                            playingPrevious = false
                             readsControllers = false
-                            downloadEnded = false
+                            packageReady = false
                             newVersionReady = false
                             attempt += 1
                         }
                         .buttonStyle(.glass)
-                    }
-                    // Reserve the button's space so the progress card stays put.
-                    if previous != nil && failure == nil {
-                        let available = playPrevious != nil && page == nil && arrival != .unpacking
-                        Button("Play Previous Version") { playPrevious?() }
-                            .buttonStyle(.glass)
-                            .opacity(available ? 1 : 0)
-                            .disabled(!available)
                     }
                 }
             }
             // The whole screen even while loading, so the buttons over it start in its corners.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Under the buttons that float over the top corners of a full-screen page.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, fullScreen ? 44 : 0) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, placement.above ? 0 : barHeight) }
             .overlay(alignment: .top) {
-                if newVersionReady && !onTV {
+                if let notice = chats.saveNotice(opening.id), !onTV {
+                    newVersionNotice { Label(notice, systemImage: "icloud.slash") }
+                } else if personalReady && !onTV {
+                    newVersionNotice { Label("Reopen to use personal saves", systemImage: "person.crop.circle") }
+                } else if newVersionReady && !onTV {
                     newVersionNotice { Label("New version ready for next time", systemImage: "checkmark.circle.fill") }
-                } else if playingPrevious && !downloadEnded && revealed && !onTV {
-                    newVersionNotice {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Downloading new version")
-                            NoodletProgressBar(fraction: downloadedFraction, pace: 0.25)
-                        }
-                        .frame(width: 200, alignment: .leading)
-                    }
                 }
             }
             .animation(.default, value: newVersionReady)
-            .animation(.default, value: playingPrevious && !downloadEnded && revealed)
-            .overlay(alignment: .top) {
-                if fullScreen && !small {
-                    HStack {
-                        Button("Done", action: close)
-                        Spacer()
-                        buttons.labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.glass).padding(.horizontal, 12)
-                }
-            }
+            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: !small && !separate,
+                                         playing: feedbackVisibility.inFront && failure == nil && !pageStopped &&
+                                            !reloading && page?.activity.notice == nil,
+                                         onTV: onTV, controller: hardware.hasController, title: title,
+                                         height: $barHeight, close: close, options: noodletOptions))
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen || small ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(fullScreen && !small && !separate)
+            .toolbar(placement.above && !small ? .visible : .hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
-                ToolbarItemGroup(placement: .primaryAction) { buttons }
+                if placement.above && !small {
+                    NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
+                }
             }
+            .statusBarHidden((fullScreen || manifest.isGame) && !placement.above && !small && !separate)
         }
         .background(backdrop)
         .alert(asking.map { NoodletGrants.question($0.manifest) } ?? "", isPresented: .constant(asking != nil)) {
@@ -443,6 +447,14 @@ struct NoodletDeviceScreen: View {
         .onChange(of: feedbackVisibility, initial: true) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .onChange(of: haptics) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .task(id: attempt) { await start() }
+        .task(id: page.map(ObjectIdentifier.init)) {
+            reloading = false
+            guard let page else { return }
+            for await loading in page.web.publisher(for: \.isLoading, options: [.initial, .new]).values {
+                guard !Task.isCancelled else { return }
+                reloading = loading
+            }
+        }
         .onChange(of: small) {
             ScreenOrientation.hold(small ? nil : manifest.orientation)
             if small { hardware.detach() }
@@ -507,16 +519,9 @@ struct NoodletDeviceScreen: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect()
-            .padding(.top, fullScreen ? 56 : 12)
+            .padding(.top, placement.above ? 12 : barHeight + 12)
             .transition(.move(edge: .top).combined(with: .opacity))
             .allowsHitTesting(false)
-    }
-
-    /// How much of the new revision has arrived, while the previous one plays; none while the Hub
-    /// still prepares it.
-    private var downloadedFraction: Double? {
-        guard case .downloading(let received, let total)? = arrival else { return nil }
-        return Double(received) / Double(max(total, 1))
     }
 
     /// Back to where it was opened from: the conversation, or the console's shelves.
@@ -531,59 +536,47 @@ struct NoodletDeviceScreen: View {
     private func start() async {
         do {
             let opened = Date()
-            let session = session, noodlet = noodlet, previous = previous
             let cache = NoodletCache(root: chats.noodletCache)
-            let target = cache.root.appendingPathComponent(noodlet.noodletID.uuidString.lowercased())
-                .appendingPathComponent(noodlet.revision)
-            lease = NoodletDownload.Lease(target)
-            var suggested = previous.map(NoodletDownload.Lease.init)
-            defer { withExtendedLifetime(suggested) {} }
-            let pairing = chats.pairing, source = item.source
-            let (roots, ready) = AsyncThrowingStream.makeStream(of: (URL, LinkNoodletSession).self)
-            download = Task {
-                do {
-                    let initial = NoodletDownload(cache: cache, session: session, opening: noodlet)
-                    let transfer = try await initial.prepared(previous: previous, preparing: {
-                        guard let previous, !Task.isCancelled else { return }
-                        arrival = .preparing
-                        playPrevious = { playingPrevious = true; ready.yield((previous, session)) }
-                    }, reopen: { try await pairing.openNoodlet(source) })
-                    let package = try await transfer.package(previous: previous, planned: { bytes in
-                        guard let previous, !playingPrevious, !Task.isCancelled else { return }
-                        if NoodletCache.worthWaiting(for: bytes) {
-                            playPrevious = { playingPrevious = true; ready.yield((previous, transfer.session)) }
-                        } else {
-                            playingPrevious = true
-                            ready.yield((previous, transfer.session))
+            let opening = opening
+            let store = try await chats.phoneStore(opening)
+            let root: URL
+            if let installed = opening.installed {
+                root = installed.folder
+                download = Task {
+                    do {
+                        let grant = try await opening.session().noodlet
+                        try await store.saves?.granted(grant)
+                        Task { await store.saves?.resume(using: store.link) }
+                        if grant.personalStore == true, !store.supportsPersonalStore, store.saves != nil {
+                            personalReady = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(5))
+                                personalReady = false
+                            }
                         }
-                    }, progress: { next in Task { @MainActor in arrival = next } })
-                    try Task.checkCancellation()
-                    ready.yield((package, transfer.session))
-                    ready.finish()
-                    downloadEnded = true
-                    if playingPrevious {
+                        let next = try await opening.download(cache: cache, progress: { _ in })
+                        guard !Task.isCancelled, next.path != root.path else { return }
                         newVersionReady = true
-                        try? await Task.sleep(for: .seconds(4))
+                        try await Task.sleep(for: .seconds(4))
                         newVersionReady = false
+                    } catch {
+                        // A failed background check leaves the installed page playable.
+                        guard !Task.isCancelled else { return }
+                        Self.log.debug("Noodlet update unavailable: \(error.localizedDescription)")
+                        if let link = error as? LinkError, !link.isUnreachable {
+                            try? await chats.refreshNoodlets()
+                        }
                     }
-                } catch {
-                    downloadEnded = true
-                    if previous != nil { Self.log.error("The new revision did not download: \(error.localizedDescription)") }
-                    ready.finish(throwing: error)
                 }
+            } else {
+                root = try await opening.download(cache: cache) { next in Task { @MainActor in arrival = next } }
             }
-            var first: (URL, LinkNoodletSession)?
-            for try await root in roots { first = root; break }
-            playPrevious = nil
             try Task.checkCancellation()
-            guard let (root, current) = first else { throw CancellationError() }
             lease = NoodletDownload.Lease(root)
-            suggested = nil
-            let store = RemoteNoodletStore(send: { try await current.call(id: $0, offset: $1, total: $2, data: $3) },
-                                           renew: { try await current.renew(after: $0) })
+            packageReady = true
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
-                noodlet.noodletID, from: root, store: store, cached: cached,
+                opening.id, from: root, store: store, cached: opening.installed,
                 haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
@@ -605,13 +598,26 @@ struct NoodletDeviceScreen: View {
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
+            // Subscribe before loading so even changes during startup are buffered.
+            let changes = chats.pairing.noodletChanges(for: opening.id, excluding: store.pageID)
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             if !small { page.web.becomeFirstResponder() }
-            if !playingPrevious {
-                await NoodletDownload.cleanup(cache, id: noodlet.noodletID, playing: root, before: opened)
+            await NoodletDownload.cleanup(cache, id: opening.id, playing: root, before: opened)
+            if let saves = store.saves, (try? store.link.connected()) == true {
+                await saves.resume(using: store.link)
+                if await saves.refresh(using: store.link), !Task.isCancelled {
+                    await page.dataChanged(path: nil, personal: nil)
+                }
+            }
+            // This task belongs to the opening. Closing or restarting cancels the stream.
+            for await change in changes {
+                guard !Task.isCancelled, !page.stopped else { return }
+                guard await store.prepareChange(change), !Task.isCancelled else { continue }
+                await page.dataChanged(path: change.path, personal: change.personal)
             }
         } catch {
+            download?.cancel()
             lease = nil
             page?.stop()
             page = nil

@@ -20,7 +20,9 @@
 #include <wchar.h>
 #include "NoodleQUICWindows.h"
 #include <bcrypt.h>
+#include <ws2tcpip.h>
 #else
+#include <netdb.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -558,6 +560,22 @@ static HQUIC client_configuration(const char *certificate_pem, const char *key_p
     remove_file(certificate);
     remove_folder(folder);
     return handle;
+}
+
+void nq_resolve(const char *host, void *context, void (*visit)(void *, const char *, int)) {
+    if (!ready(NULL, 0)) return;
+    struct addrinfo hints = {0}, *list = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    if (getaddrinfo(host, NULL, &hints, &list) != 0) return;
+    for (struct addrinfo *item = list; item; item = item->ai_next) {
+        if (item->ai_family != AF_INET6 && item->ai_family != AF_INET) continue;
+        char address[NI_MAXHOST];
+        if (getnameinfo(item->ai_addr, (int)item->ai_addrlen, address, sizeof address, NULL, 0, NI_NUMERICHOST) == 0)
+            visit(context, address, item->ai_family == AF_INET6);
+    }
+    freeaddrinfo(list);
 }
 
 nq_client *nq_connect(const char *host, uint16_t port, const char *certificate_pem, const char *key_pem,

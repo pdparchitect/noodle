@@ -40,6 +40,62 @@ import Testing
 }
 
 extension FloatingPlayerTests {
+    @Test func reopeningTheSameStreamStopsSystemPictureBeforeRestoring() {
+        let player = FloatingPlayer()
+        let hub = NSObject()
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.open(hub, item) { Text("Game") }
+        let id = player.active?.id
+        player.minimize()
+        var stops = 0
+        player.stopSystemPicture = {
+            #expect(player.small)
+            stops += 1
+        }
+        #expect(!player.visible && !player.coversChat && !player.canMinimize)
+        player.open(hub, item) { Text("Game") }
+        #expect(stops == 1 && player.active?.id == id && player.pending == nil)
+        #expect(player.visible && player.coversChat && player.canMinimize)
+        player.open(hub, item) { Text("Game") }
+        #expect(stops == 1)
+    }
+
+    @Test func invisiblePlayerNeverCoversChatDuringSystemRestore() {
+        let player = FloatingPlayer()
+        let item = LiveItem(source: .own(.computer(UUID())), kind: .computer, title: "Mac", symbol: "desktopcomputer")
+        player.open(nil, item) { Text("Mac") }
+        player.minimize()
+        player.stopSystemPicture = {}
+        player.restore() // The system may ask to restore before reporting that PiP stopped.
+        #expect(!player.small && !player.visible && !player.coversChat && !player.canMinimize)
+        player.stopSystemPicture = nil
+        #expect(player.visible && player.coversChat)
+        player.separate = true
+        #expect(!player.visible && !player.coversChat)
+        player.close()
+        #expect(!player.visible && !player.coversChat)
+    }
+
+    @Test func returnTabStaysInTheWindowWhenKeyboardAndDraftFillChat() {
+        for size in [CGSize(width: 852, height: 150), CGSize(width: 375, height: 400),
+                     CGSize(width: 100, height: 200), CGSize(width: 32, height: 24)] {
+            for area in [CGRect.zero, CGRect(x: 0, y: 60, width: size.width, height: 52),
+                         CGRect(x: 0, y: size.height + 8, width: size.width, height: 0)] {
+                for left in [true, false] {
+                    let corner = FloatingCorner(left: left)
+                    let picture = corner.frame(for: size, in: area, typing: true)
+                    #expect(picture.isEmpty)
+                    let tab = corner.tabFrame(for: picture, in: area, size: size)
+                    #expect(CGRect(origin: .zero, size: size).contains(tab))
+                    #expect(tab.width == min(44, size.width) && tab.height == min(44, size.height))
+                    #expect(left ? tab.minX == 0 : tab.maxX == size.width)
+                }
+            }
+        }
+    }
+}
+
+extension FloatingPlayerTests {
     @Test func onlyTheSmallPictureClipsOverflow() throws {
         for small in [true, false] {
             let size = CGSize(width: 160, height: 160)
@@ -120,5 +176,127 @@ extension FloatingPlayerTests {
         #expect(player.active?.source == next.source && player.pending == nil && !player.small)
         player.keepJoined([])
         #expect(player.active == nil)
+    }
+}
+
+extension FloatingPlayerTests {
+    @Test func onlyDeliberateDownwardSwipesMinimize() {
+        #expect(PlayerSwipe.minimizes(CGSize(width: 0, height: 64)))
+        #expect(PlayerSwipe.minimizes(CGSize(width: -25, height: 100)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 0, height: 32)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 0, height: -120)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 100, height: 75)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: -100, height: 75)))
+    }
+
+    @Test func onlyTouchesInTheNavigationBarReachItsPan() {
+        let root = UIView()
+        let bar = UINavigationBar()
+        let done = UIButton()
+        let page = UIScrollView()
+        root.addSubview(bar)
+        root.addSubview(page)
+        bar.addSubview(done)
+        #expect(PlayerSwipe.inNavigationBar(bar))
+        #expect(PlayerSwipe.inNavigationBar(done))
+        #expect(!PlayerSwipe.inNavigationBar(page))
+        #expect(!PlayerSwipe.inNavigationBar(root))
+        #expect(!PlayerSwipe.inNavigationBar(nil))
+    }
+
+    @Test func onlyActiveFullScreenContentOffersMinimize() {
+        let player = FloatingPlayer()
+        #expect(!player.canMinimize)
+        player.open(nil, nil) { Text("Play") }
+        #expect(!player.canMinimize)
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.changed(to: item, on: nil)
+        #expect(player.canMinimize)
+        for state in [\FloatingPlayer.separate, \FloatingPlayer.onTV] {
+            player[keyPath: state] = true
+            #expect(!player.canMinimize)
+            player.minimize()
+            #expect(!player.small)
+            player[keyPath: state] = false
+        }
+        player.minimize()
+        #expect(player.small && !player.canMinimize)
+        player.restore()
+        #expect(player.canMinimize)
+        player.changed(to: nil, on: nil)
+        #expect(!player.canMinimize)
+    }
+}
+
+extension FloatingPlayerTests {
+    @Test func gameControlsShareOneRowWithOnlyLandscapeClearance() {
+        let player = FloatingPlayer()
+        player.open(nil, nil) { Text("Play") }
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.changed(to: item, on: nil)
+        let bar = NoodletPlayerBar(mode: .constant(.over), close: {}, title: "Game", options: [NoodletOption("Play on TV", "tv") {}])
+        .environment(\.floatingPlayer, player)
+        .dynamicTypeSize(.large)
+
+        for width: CGFloat in [320, 390, 568, 750] {
+            let upright = width < 500
+            let host = UIHostingController(rootView: bar.environment(\.verticalSizeClass, upright ? .regular : .compact))
+            host.safeAreaRegions = []
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 200))
+            #expect(size.height == (upright ? 44 : 48))
+            #expect(size.width <= width)
+            #expect(size.width >= 3 * 44)
+        }
+    }
+}
+
+extension FloatingPlayerTests {
+    @Test func connectedControllersRemoveOnlyTheTouchControlsOption() {
+        func labels(_ connected: Bool, tv: Bool = false) -> [String] {
+            NoodletOption.play(hasControls: true, controller: connected, controls: .constant(true), onTV: tv,
+                               available: true, onPhone: .constant(false), connecting: .constant(false)).map(\.title)
+        }
+        #expect(labels(false).first == "Hide Controls")
+        #expect(labels(true) == Array(labels(false).dropFirst()))
+        #expect(!labels(false, tv: true).contains("Hide Controls"))
+    }
+
+    @Test func buttonSettingsUseStableValues() {
+        #expect(NoodletButtons.allCases.map(\.rawValue) == ["above", "over", "hidden"])
+        #expect(NoodletButtons.allCases.map(\.title) == ["Above the Page", "Over the Page", "Hidden"])
+    }
+
+    @Test func noodletsAlwaysHaveAnExit() {
+        var state = NoodletBarVisibility(mode: .hidden, playing: true, onTV: false,
+                                      voiceOver: false, switchControl: false, keyboard: false,
+                                      size: CGSize(width: 734, height: 372))
+        func check(_ expected: NoodletBarVisibility.Phase, after: Duration = .seconds(60), learned: Bool = true) {
+            let phase = state.phase(after: after, learned: learned)
+            #expect(phase == expected)
+            #expect(phase.showsBar != phase.showsHandle)
+        }
+        check(.visible, after: .milliseconds(2999))
+        check(.hint, after: .seconds(3), learned: false)
+        check(.hint, learned: false)
+        check(.handle)
+        check(.visible, after: .zero)
+        state.mode = .over
+        check(.visible)
+        state.mode = .above
+        check(.visible)
+        state.mode = .hidden
+        // Losing readiness includes loading, a call, the game menu, a stalled page or an error.
+        for flag in [\NoodletBarVisibility.playing, \.onTV, \.menuOpen, \.voiceOver, \.switchControl, \.keyboard] {
+            state[keyPath: flag].toggle()
+            check(.visible)
+            state[keyPath: flag].toggle()
+            check(.visible, after: .zero)
+            check(.handle)
+        }
+        state.size = .zero
+        check(.visible)
+        state.size = CGSize(width: 393, height: 759)
+        check(.visible, after: .zero)
+        check(.handle)
     }
 }

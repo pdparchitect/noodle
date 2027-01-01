@@ -231,6 +231,8 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         let score = try await page.evaluate("await noodle.storage.set('score', {best: 3}); return await noodle.storage.get('score')")
         XCTAssertEqual(score, #"{"best":3}"#)
         XCTAssertEqual(store.calls.map(\.operation), ["write", "read"])
+        let nothing = try await page.evaluate("await noodle.storage.set('score', undefined); return await noodle.storage.get('score') === null")
+        XCTAssertEqual(nothing, "true")
         // Storage lists its own names; data files are bytes, and their listing leaves storage out.
         let keys = try await page.evaluate("return await noodle.storage.list()")
         XCTAssertEqual(keys, #"["score"]"#)

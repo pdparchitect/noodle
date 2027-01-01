@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
 import AVFoundation
 import BrowserBridge
 import ComputerBridge
@@ -29,7 +30,7 @@ import XCTest
     private func fixture(bots names: [String], runtime: AgentRuntimeCoordinator? = nil, installed: [String] = [],
                          models: [HarnessProvider: [HarnessModel]] = [:],
                          profiles named: [(HarnessProvider, String)] = [],
-                         devicesManageTools: Bool = true,
+                         devicesManageTools: Bool = true, applets: AppletController? = nil,
                          sharing: HubSharing = HubSharing()) async throws -> (Fixture, [AgentRecord]) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-personal-hub-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -55,7 +56,7 @@ import XCTest
         let profiles = HarnessProfilesController(store: repository.harnessProfiles)
         for (provider, name) in named { _ = try profiles.create(provider: provider, named: name) }
         let personal = PersonalHub(name: "Studio", directory: root.appendingPathComponent("Remote"), repository: repository,
-                                   runtime: runtime, applets: AppletController(),
+                                   runtime: runtime, applets: applets ?? AppletController(),
                                    profiles: profiles, service: Self.service(), devicesManageTools: devicesManageTools,
                                    sharing: sharing,
                                    computer: { try computer.call($0) }, browser: { try browser.call($0) }, port: 0,
@@ -795,6 +796,65 @@ import XCTest
         f.personal.setSharing(HubSharing())
         guard case .bots(let all) = try await f.device.request(.bots) else { return XCTFail("no bots") }
         XCTAssertEqual(Set(all.map(\.id)), [kai, eli, ada, max])
+    }
+
+    func testEmbeddedLibraryStreamsChosenAgentsWithoutSendingPreviews() async throws {
+        let applet = HubAppletsTests.FakeApplet()
+        let surfaces = FakeSurfaces(width: 960)
+        let controller = AppletController(connection: { applet.call($0) }, surface: { request in
+            try surfaces.open(XCTUnwrap(request.sessionID).uuidString)
+        }, liveHub: { applet.call($0) })
+        let (f, agents) = try await fixture(bots: ["Kai", "Eli"], devicesManageTools: false,
+                                           applets: controller, sharing: HubSharing(onlyChosen: true))
+        let ids = [UUID(), UUID()]
+        applet.items = zip(agents, ids).map { agent, id in
+            let path = f.repository.directory(for: agent).appendingPathComponent("Board.noodlet").path
+            applet.sources[id] = path
+            var item = AppletItem(path: path, title: "Board", runtime: "html")
+            item.bot = agent.id.uuidString.lowercased()
+            item.noodletID = id
+            item.manifest = NoodletManifest(title: "Board")
+            item.pictureRevision = "picture"
+            item.clipRevision = "clip"
+            item.clipID = UUID()
+            return item
+        }
+        f.personal.setSharing(HubSharing(onlyChosen: true, chosen: [agents[0].id]))
+        guard case .noodlets(let kept, _, _) = try await f.device.request(.noodlets) else { return XCTFail() }
+        XCTAssertEqual(kept.map(\.id), [ids[0]])
+        let visible = try XCTUnwrap(kept.first)
+        XCTAssertEqual(visible.streamOnly, true)
+        XCTAssertNil(visible.pictureRevision)
+        XCTAssertNil(visible.clipRevision)
+        let picture = try await f.device.request(.picture(.noodlet(ids[0])))
+        XCTAssertEqual(picture, .picture(nil))
+        do {
+            _ = try await f.device.request(.ownNoodlet(id: ids[0]))
+            XCTFail("An older phone downloaded an embedded applet")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Update Noodle")) }
+        let hidden = try? await f.device.firstSurfacePackets(.openOwn(.noodlet(ids[1])))
+        XCTAssertNil(hidden)
+        let (live, _) = try await f.device.firstSurfacePackets(.openOwn(.noodlet(ids[0])))
+        defer { live.cancel() }
+        XCTAssertEqual(applet.opened, [ids[0]])
+        XCTAssertFalse(applet.asked.contains { $0.0 == .archive || $0.0 == .artifact })
+        let conversation = try XCTUnwrap(f.repository.loadConversations().first { $0.participantIDs == [agents[0].id] }).id
+        let attachment = try f.repository.importLinkAttachment(NoodletLink.url(for: ids[0]), into: conversation)
+        _ = try f.repository.sendAgentMessage(agentID: agents[0].id, conversationID: conversation, body: "Board", attachmentIDs: [attachment.id])
+        for request in [LinkRequest.messages(conversationID: conversation, after: 0), .messagePage(.init(conversationID: conversation))] {
+            guard case .messages(let page) = try await f.device.request(request) else { return XCTFail() }
+            let card = try XCTUnwrap(page.messages.last?.attachments.first?.card)
+            XCTAssertEqual(card.streamOnly, true)
+            XCTAssertNil(card.image)
+        }
+        guard case .linkCard(let card) = try await f.device.request(.linkCard(conversationID: conversation, attachmentID: attachment.id)) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(card?.streamOnly, true)
+        XCTAssertNil(card?.image)
+        f.personal.setSharing(HubSharing(onlyChosen: true))
+        guard case .noodlets(let left, _, _) = try await f.device.request(.noodlets) else { return XCTFail() }
+        XCTAssertTrue(left.isEmpty)
     }
 
     /// An app that shares only what is chosen until its owner says otherwise, as Pion does: the phone sees nothing

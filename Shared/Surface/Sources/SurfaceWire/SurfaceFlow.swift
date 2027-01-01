@@ -308,7 +308,7 @@ public extension SurfaceSocket {
         var recoverable = false
         for await frame in frames {
             // Few and small, a status always goes through, whatever the video is doing.
-            if SurfaceStatus(frame) != nil || SurfacePaste(frame) != nil {
+            if SurfaceStatus(frame) != nil || SurfacePaste(frame) != nil || SurfaceViewportApplied(frame) != nil {
                 send(frame)
                 continue
             }

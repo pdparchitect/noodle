@@ -33,7 +33,7 @@ final class MessengerDocumentationTests: XCTestCase {
         for command in MessengerCommandKind.allCases {
             XCTAssertFalse(command.guidance.isEmpty)
             XCTAssertTrue(command.usage.hasPrefix(command.rawValue))
-            XCTAssertTrue(MessengerDocumentation.cliHelp.contains(command.usage))
+            XCTAssertTrue(MessengerDocumentation.cliHelp(handlesToolRequests: true).contains(command.usage))
         }
     }
 
@@ -139,6 +139,9 @@ final class MessengerDocumentationTests: XCTestCase {
         message.interrupt = true
         message.imported = true
         message.share = UUID()
+        message.toolRequest = ToolRequest(id: message.id, botID: botID, conversationID: conversation.id, catalogueID: "gmail",
+                                          name: "Gmail", summary: "Read email", iconName: "gmail", reason: "Find the receipt",
+                                          createdAt: Date(), expiresAt: Date().addingTimeInterval(60), state: .waiting)
         var delivery = MessengerDelivery(me: me, conversation: conversation, participants: [me],
             sender: .init(handle: .user, displayName: "User"), message: message, attachments: [])
         delivery.reactions = [.init(emoji: "✅", sender: me)]
@@ -257,6 +260,7 @@ final class MessengerDocumentationTests: XCTestCase {
             let options: [String]
             switch command {
             case .help, .listEffects, .getLatest, .listConversations: options = []
+            case .requestTool, .listToolRequests, .withdrawToolRequest: continue // Covered with a running broker in ToolRequestTests.
             case .tool: continue // Needs the app's tool bridge; covered by ToolCLITests.
             case .listBots, .addParticipant, .removeParticipant: continue // Needs a group lead; covered by LeadMembershipTests.
             case .withdrawApproval: continue // Needs a held call; covered by AgentApprovalTests.

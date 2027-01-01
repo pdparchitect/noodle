@@ -97,7 +97,7 @@ import Glibc
         // A base this ncomputerd is not making, left by one that stopped while it made it, has nobody going through its
         // setup: it is turned off rather than left holding its memory and one of the Macs the licence allows.
         await QEMUBases(data: data, system: .macOS).whenIdle {
-            if let pid = Self.running(reimsFolder.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")) {
+            if let pid = QEMUWindows.running(reimsFolder.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")) {
                 kill(pid, SIGKILL)
             }
         }
@@ -116,14 +116,14 @@ import Glibc
     }
 
     public func isRunning(in folder: URL) -> Bool {
-        Self.running(folder.appendingPathComponent("run/qemu.pid")) != nil
+        QEMUWindows.running(folder.appendingPathComponent("run/qemu.pid")) != nil
     }
 
     /// Asks macOS to shut down through the agent, which macOS's apps cannot refuse; else as the power button's
     /// chord does, which they can; and turns the machine off if neither finishes in time.
     public func stop(in folder: URL) async {
         let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard let pid = Self.running(run.appendingPathComponent("qemu.pid")) else { return }
+        guard let pid = QEMUWindows.running(run.appendingPathComponent("qemu.pid")) else { return }
         let agent = try? await reach(run.appendingPathComponent("agent.sock"), while: { kill(pid, 0) == 0 }, within: .seconds(20))
         await shutDown(pid, agent: agent, monitor: run.appendingPathComponent("qmp.sock"))
     }
@@ -168,6 +168,7 @@ import Glibc
     private func launch(_ machine: MacOSMachine, runtime: MacOSRuntime) async throws {
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
         guard let firmware = runtime.firmware else { throw ComputerError(unavailable() ?? "macOS cannot run here.") }
+        if machine.network { try await QEMUWindows.checkNetworkRuntime(runtime.qemu.path) }
         guard Self.runningMacs() < Self.licensed else { throw ComputerError(Self.atLimit) }
         try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
         for stale in [machine.monitor, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
@@ -215,7 +216,7 @@ import Glibc
         if await Self.ends(pid, within: .seconds(30)) { return }
         try? await QEMUMonitor.send(monitor, "quit")
         try? await Task.sleep(for: .seconds(2))
-        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        if QEMUWindows.running(monitor.deletingLastPathComponent().appendingPathComponent("qemu.pid")) == pid { kill(pid, SIGKILL) }
     }
 
     private static func ends(_ pid: Int32, within limit: Duration) async -> Bool {
@@ -225,13 +226,6 @@ import Glibc
             try? await Task.sleep(for: .seconds(1))
         }
         return kill(pid, 0) != 0
-    }
-
-    /// The QEMU whose process id `file` holds, while it runs.
-    private static func running(_ file: URL) -> Int32? {
-        guard let pid = QEMUWindows.number(in: file), kill(pid_t(pid), 0) == 0,
-              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8), command.contains("qemu-system") else { return nil }
-        return pid_t(pid)
     }
 
     /// How many macOS virtual machines run on this machine, ncomputerd's and anyone else's, as Apple's licence counts.
@@ -254,6 +248,9 @@ import Glibc
 
         var environment: [String: String] {
             var environment = ProcessInfo.processInfo.environment
+            // reims-ctl checks these overrides before XDG. Keep its base and qemu.pid under our own folder.
+            environment.removeValue(forKey: "REIMS_CTL_CONFIG_DIR")
+            environment.removeValue(forKey: "REIMS_CTL_DATA_DIR")
             for (key, path) in [("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"), ("XDG_RUNTIME_DIR", "run")] {
                 environment[key] = folder.appendingPathComponent(path).path
             }
@@ -314,7 +311,7 @@ import Glibc
         let reims = Reims(folder: reimsFolder, runtime: runtime)
         let making = macOS.appendingPathComponent("making", isDirectory: true)
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
-        if let pid = Self.running(reims.machine.appendingPathComponent("qemu.pid")) { kill(pid, SIGKILL) }
+        if let pid = QEMUWindows.running(reims.machine.appendingPathComponent("qemu.pid")) { kill(pid, SIGKILL) }
         guard Self.runningMacs() < Self.licensed else { throw ComputerError(Self.atLimit) }
         try reims.make()
         try? FileManager.default.removeItem(at: making)
@@ -335,6 +332,7 @@ import Glibc
 
         progress("Starting macOS for the first time")
         let extras = MacOSBase.firstStartArguments(in: making).map { "'\($0)'" }.joined(separator: " ")
+        try await QEMUWindows.checkNetworkRuntime(runtime.qemu.path)
         let starting = try reims.start(["start", "base", "--headless", "--extra-args", extras], log: making.appendingPathComponent("start.log"))
         let pidFile = reims.machine.appendingPathComponent("qemu.pid")
         do {
@@ -343,7 +341,7 @@ import Glibc
             let deadline = ContinuousClock.now + .seconds(30 * 60)
             while true {
                 let firstLeft = FileManager.default.fileExists(atPath: reims.machine.appendingPathComponent("isc.pre-eacs").path)
-                let running = Self.running(pidFile) != nil
+                let running = QEMUWindows.running(pidFile) != nil
                 if !firstLeft, running { break }
                 if !starting.isRunning, starting.terminationStatus != 0 || firstLeft || !running {
                     let said = (try? String(contentsOf: making.appendingPathComponent("start.log"), encoding: .utf8)) ?? ""
@@ -364,13 +362,13 @@ import Glibc
                 throw error
             }
             progress("Finishing macOS")
-            let agent = try await reach(making.appendingPathComponent("agent.sock"), while: { Self.running(pidFile) != nil }, within: .seconds(5 * 60))
-            guard let pid = Self.running(pidFile) else { throw ComputerError("macOS stopped before it was set up.") }
+            let agent = try await reach(making.appendingPathComponent("agent.sock"), while: { QEMUWindows.running(pidFile) != nil }, within: .seconds(5 * 60))
+            guard let pid = QEMUWindows.running(pidFile) else { throw ComputerError("macOS stopped before it was set up.") }
             await shutDown(pid, agent: agent, monitor: monitor)
             for _ in 0..<30 where starting.isRunning { try await Task.sleep(for: .seconds(1)) }
             if starting.isRunning { starting.terminate() }
         } catch {
-            if let pid = Self.running(pidFile) { kill(pid, SIGKILL) }
+            if let pid = QEMUWindows.running(pidFile) { kill(pid, SIGKILL) }
             if starting.isRunning { starting.terminate() }
             throw error
         }
