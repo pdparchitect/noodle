@@ -933,8 +933,10 @@ class ScopeGateTests(unittest.TestCase):
                 {'run': f'bash scripts/compile-incubator-app.sh {app.title()}'},
             ])
         compile_app = (ROOT / 'scripts/compile-incubator-app.sh').read_text()
-        for flag in ['TUIST_COMPILE_ONLY=true', '-scheme "$app"', '-configuration Debug', 'ARCHS=arm64',
-                     'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO build']:
+        for flag in ['TUIST_COMPILE_ONLY=true', 'build_scheme "$app" build', '-configuration Debug', 'ARCHS=arm64',
+                     'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',
+                     'build_scheme "${app}AppTests" build-for-testing',
+                     'swift build --build-tests --disable-sandbox --package-path "Incubator/$app"']:
             self.assertIn(flag, compile_app)
 
     def test_a_release_cannot_be_tagged_with_a_skipped_suite(self):
@@ -1159,7 +1161,10 @@ class PathScopeTests(unittest.TestCase):
             ('Incubator/Shared/Backdrop.metal', both),
             ('Incubator/Rook/Project.swift', ['rook']),
             ('Incubator/Pion/Sources/PionApp/WindowState.swift', ['pion']),
-            ('Incubator/Rook/Tests/RookCoreTests/Example.swift', []),
+            ('Incubator/Rook/Tests/RookCoreTests/Example.swift', ['rook']),
+            ('Incubator/Rook/Tests/RookAppTests/Example.swift', ['rook']),
+            ('Incubator/Pion/Tests/PionAppTests/Example.swift', ['pion']),
+            ('Incubator/Pion/Tests/PionCoreTests/Fixtures/APIContracts/example.json', ['pion']),
             ('Sources/NoodleCore/Bot.swift', both),
             ('Shared/HubLink/Sources/HubLink/Pairing.swift', both),
             ('Browser/Sources/BrowserEngine/Engine.swift', ['pion']),

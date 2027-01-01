@@ -157,7 +157,7 @@ def pr_compiles(paths, nodes):
         relative = path.removeprefix(package + "/")
         if relative in ("Package.swift", "Package.resolved"):
             return True
-        if package == project and (relative in ("Project.swift", "Tuist.swift") or
+        if package == project and (relative.startswith("Tests/") or relative in ("Project.swift", "Tuist.swift") or
                                    relative.endswith((".plist", ".entitlements", ".resolved"))):
             return True
         return "Sources" in Path(relative).parts and "Tests" not in Path(relative).parts
