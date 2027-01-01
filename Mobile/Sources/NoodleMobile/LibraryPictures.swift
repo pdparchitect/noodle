@@ -31,17 +31,28 @@ import Network
                             lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState)
     }
 
-    func checkConditions() { if !allowed { interrupt() } }
-    func interrupt() { loads.interrupt() }
+    private var active = true
+
+    func setActive(_ value: Bool) {
+        active = value
+        checkConditions()
+    }
+
+    func checkConditions() { loads.setEligible(active && allowed) }
+
+    func requestStarting(_ request: LinkRequest) { loads.requestStarting(request) }
 
     private func key(_ library: HubLibrary, _ id: UUID, _ revision: String) -> String {
         "\(ObjectIdentifier(library)):\(id):\(revision)"
     }
 
     private func fetch(_ library: HubLibrary, _ id: UUID, _ revision: String) async -> URL? {
+        if PreviewLoads.isPreparing && (!active || !allowed) {
+            loads.setEligible(false)
+            return nil
+        }
         guard !Task.isCancelled, library.disabled != true,
-              library.noodlets.contains(where: { $0.id == id && $0.pictureRevision == revision }),
-              !PreviewLoads.isPreparing || allowed else { return nil }
+              library.noodlets.contains(where: { $0.id == id && $0.pictureRevision == revision }) else { return nil }
         let file = await library.pictureFile(of: id)
         if let file { BotWidgetPublisher.shared.previewReady(file, in: library, id: id) }
         return file
@@ -57,11 +68,12 @@ import Network
     }
 
     func prepare(_ library: HubLibrary) {
-        guard allowed else { return }
+        checkConditions()
         for item in library.noodlets.sorted(by: { ($0.openedAt ?? .distantPast) > ($1.openedAt ?? .distantPast) }) {
             guard let revision = item.pictureRevision else { continue }
-            loads.prepare(key(library, item.id, revision)) {
-                await self.fetch(library, item.id, revision)
+            loads.prepare(key(library, item.id, revision)) { [weak library] in
+                guard let library else { return nil }
+                return await self.fetch(library, item.id, revision)
             }
         }
     }

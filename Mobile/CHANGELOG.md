@@ -11,12 +11,13 @@
 
 ### Changed
 
-- Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items.
+- Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items. Downloads resume after five quiet seconds when you send a message or transfer files.
 - Home stays above the in-game cards in Play. Tap it or press Up and A to return to Play.
 - Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Secrets still need a connection.
 
 ### What to Test
 
+- Send a message during preview downloads. Check that they resume on Wi-Fi without reopening Library. Switch to mobile data while scrolling and check that visible pictures still load.
 - Connect to a Hub with many chats and leave a second Hub offline. Reopen the app and check that cached items appear immediately and Library and Play fill in while chats are still updating. Try once on mobile data and once on Wi-Fi with Low Data Mode off.
 - In Play on iPhone, iPad or a connected TV, press View, then Up and A. Check that Home returns to the game list with the game you were playing selected. Try tapping Home on the phone and pressing B to resume instead.
 - Save in one of two windows showing the same noodlet. Only the other window should receive the change notification. Disable noodlets on the Hub with an unsent save, then re-enable them and check that it syncs.

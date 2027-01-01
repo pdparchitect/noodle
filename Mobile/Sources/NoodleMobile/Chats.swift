@@ -369,7 +369,7 @@ enum WidgetLibraryState {
          backoff: HubBackoff = HubBackoff(), spaceList: SpaceList = .phone) {
         self.pairing = pairing
         library = HubLibrary(pairing: pairing)
-        pairing.requestStarting = { LibraryPictures.shared.interrupt() }
+        pairing.requestStarting = { LibraryPictures.shared.requestStarting($0) }
         self.spaceList = spaceList
         self.networkChanges = networkChanges
         self.pause = pause
@@ -2361,7 +2361,8 @@ struct AgentsView: View {
         // Back in front, as after switching airplane mode off in Control Center, a Hub not connected is tried at once.
         .onChange(of: phase) {
             // Going away, what was last synced is written now rather than a moment later, which may not come.
-            if phase == .background { LibraryPictures.shared.interrupt(); for hub in chats { hub.flushCache() } }
+            LibraryPictures.shared.setActive(phase == .active)
+            if phase == .background { for hub in chats { hub.flushCache() } }
             guard phase == .active else { return }
             for hub in chats { hub.resume() }
         }

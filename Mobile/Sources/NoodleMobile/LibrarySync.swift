@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 
 @MainActor enum LibrarySync {
     typealias Load = @MainActor @Sendable () async throws -> Void
@@ -36,7 +37,7 @@ import Foundation
 
     private final class Job {
         let key: String
-        let fetch: Fetch
+        var fetch: Fetch
         var task: Task<Void, Never>?
         var waiting: [UUID: CheckedContinuation<URL?, Never>] = [:]
         init(_ key: String, fetch: @escaping Fetch) {
@@ -46,6 +47,12 @@ import Foundation
     }
 
     private var jobs: [Job] = []
+
+    private let quiet: Duration
+    private var delay: Task<Void, Never>?
+    private var eligible = true
+
+    init(quiet: Duration = .seconds(5)) { self.quiet = quiet }
 
     func prepare(_ key: String, fetch: @escaping Fetch) {
         guard !jobs.contains(where: { $0.key == key }) else { return }
@@ -60,6 +67,7 @@ import Foundation
             await withCheckedContinuation { result in
                 let job = jobs.first { $0.key == key } ?? Job(key, fetch: fetch)
                 if !jobs.contains(where: { $0 === job }) { jobs.append(job) }
+                job.fetch = fetch
                 job.waiting[token] = result
                 start()
             }
@@ -73,13 +81,42 @@ import Foundation
         }
     }
 
-    func interrupt() {
-        guard !Self.isPreparing else { return }
-        jobs.removeAll { job in
-            guard job.waiting.isEmpty else { return false }
-            job.task?.cancel()
-            return true
+    func requestStarting(_ request: LinkRequest) {
+        // Quiet bookkeeping can run throughout a session. Give interactive
+        // requests and bulk transfers five seconds without speculative work.
+        switch request {
+        case .status, .subscribe, .markRead, .takeEffect, .ownerAway, .pushTopic, .callPush,
+             .widgetAccess, .widgetBots, .bots, .people, .groups, .connections, .toolCatalog,
+             .computers, .browsers, .noodlets, .hostedMembers, .linkCard, .usage, .activity, .watchActivity:
+            return
+        case .messagePage(let page) where page.before == nil && page.limit <= 100:
+            return
+        case .noodletCall(let call) where call.total < 64 * 1024:
+            return
+        default:
+            pause()
         }
+    }
+
+    private func pause() {
+        guard !Self.isPreparing else { return }
+        delay?.cancel()
+        delay = Task { [weak self, quiet] in
+            do { try await Task.sleep(for: quiet) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.delay = nil
+            self?.start()
+        }
+        stopPreparing()
+    }
+
+    func setEligible(_ value: Bool) {
+        eligible = value
+        if value { start() } else { stopPreparing() }
+    }
+
+    private func stopPreparing() {
+        for job in jobs where job.waiting.isEmpty { job.task?.cancel() }
     }
 
     private func start() {
@@ -87,12 +124,20 @@ import Foundation
             let active = jobs.filter { $0.task != nil }.count
             guard active < 3 else { return }
             let visible = jobs.first { $0.task == nil && !$0.waiting.isEmpty }
-            guard let next = visible ?? (active < 2 ? jobs.first { $0.task == nil } : nil) else { return }
+            let canPrepare = eligible && delay == nil && active < 2
+            guard let next = visible ?? (canPrepare ? jobs.first { $0.task == nil } : nil) else { return }
             let preparing = visible == nil
             next.task = Task(priority: preparing ? .background : .userInitiated) {
                 let file = await Self.$isPreparing.withValue(preparing) {
                     if Task.isCancelled { return nil as URL? }
                     return await next.fetch()
+                }
+                // Preserve queue order on pause. A card that joined a speculative
+                // fetch as the network changed gets its ordinary foreground load.
+                if preparing && file == nil && (Task.isCancelled || !next.waiting.isEmpty) {
+                    next.task = nil
+                    start()
+                    return
                 }
                 jobs.removeAll { $0 === next }
                 for result in next.waiting.values { result.resume(returning: file) }
