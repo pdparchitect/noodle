@@ -4,6 +4,7 @@
 
 ### Changed
 
+- While the Hub prepares an update, you can play the previous version. After about ten seconds the phone starts a full download if the list of changes is still unavailable.
 - Older copies are cleared after the game opens. Copies still playing in another window stay available.
 - Noodle reads the saved game’s details while the Hub confirms access, so less work remains before it opens.
 - If the first download stops, reopen the noodlet to continue where it left off. The phone checks the complete game before opening it.

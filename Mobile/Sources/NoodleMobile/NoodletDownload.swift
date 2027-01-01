@@ -74,6 +74,35 @@ struct NoodletDownload: Sendable {
               current.indexDigest == opening.indexDigest else { throw AppletError("The noodlet changed. Open it again.") }
     }
 
+    /// Only a Hub explicitly building the index gets a short grace period. Each
+    /// refresh authorises the original source again and replaces the entire grant.
+    func prepared(previous: URL?, preparing: @MainActor @Sendable () -> Void,
+                  reopen: @Sendable () async throws -> LinkNoodletSession,
+                  pause: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) async throws -> Self {
+        try await check()
+        guard let previous, opening.indexPending == true, opening.indexDigest == nil,
+              opening.byteCount > NoodletIndex.maximumPart,
+              FileManager.default.fileExists(atPath: previous.appendingPathComponent("noodlet.json").path),
+              cache.downloaded(opening.noodletID, except: opening.revision) != nil else { return self }
+        await preparing()
+        let deadline = ContinuousClock.now + .seconds(10)
+        var latest = self
+        for _ in 0..<10 {
+            if ContinuousClock.now >= deadline { break }
+            try await pause()
+            try Task.checkCancellation()
+            let fresh = try await reopen()
+            let next = await fresh.noodlet
+            try Task.checkCancellation()
+            guard next.noodletID == opening.noodletID, next.revision == opening.revision else {
+                throw AppletError("The noodlet changed. Open it again.")
+            }
+            latest = Self(cache: cache, session: fresh, opening: next)
+            if next.indexDigest != nil || next.indexPending != true { break }
+        }
+        return latest
+    }
+
     func package(previous: URL?, planned: @MainActor @Sendable (Int) -> Void,
                  progress: @escaping @Sendable (NoodletArrival) -> Void) async throws -> URL {
         try await check()

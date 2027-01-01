@@ -467,20 +467,27 @@ struct NoodletDeviceScreen: View {
             lease = NoodletDownload.Lease(target)
             var suggested = previous.map(NoodletDownload.Lease.init)
             defer { withExtendedLifetime(suggested) {} }
-            let (roots, ready) = AsyncThrowingStream.makeStream(of: URL.self)
+            let pairing = chats.pairing, source = item.source
+            let (roots, ready) = AsyncThrowingStream.makeStream(of: (URL, LinkNoodletSession).self)
             download = Task {
                 do {
-                    let transfer = NoodletDownload(cache: cache, session: session, opening: noodlet)
+                    let initial = NoodletDownload(cache: cache, session: session, opening: noodlet)
+                    let transfer = try await initial.prepared(previous: previous, preparing: {
+                        guard let previous, !Task.isCancelled else { return }
+                        arrival = .preparing
+                        playPrevious = { playingPrevious = true; ready.yield((previous, session)) }
+                    }, reopen: { try await pairing.openNoodlet(source) })
                     let package = try await transfer.package(previous: previous, planned: { bytes in
                         guard let previous, !playingPrevious, !Task.isCancelled else { return }
                         if NoodletCache.worthWaiting(for: bytes) {
-                            playPrevious = { playingPrevious = true; ready.yield(previous) }
+                            playPrevious = { playingPrevious = true; ready.yield((previous, transfer.session)) }
                         } else {
                             playingPrevious = true
-                            ready.yield(previous)
+                            ready.yield((previous, transfer.session))
                         }
                     }, progress: { next in Task { @MainActor in arrival = next } })
-                    ready.yield(package)
+                    try Task.checkCancellation()
+                    ready.yield((package, transfer.session))
                     ready.finish()
                     downloadEnded = true
                     if playingPrevious {
@@ -494,15 +501,15 @@ struct NoodletDeviceScreen: View {
                     ready.finish(throwing: error)
                 }
             }
-            var first: URL?
+            var first: (URL, LinkNoodletSession)?
             for try await root in roots { first = root; break }
             playPrevious = nil
             try Task.checkCancellation()
-            guard let root = first else { throw CancellationError() }
+            guard let (root, current) = first else { throw CancellationError() }
             lease = NoodletDownload.Lease(root)
             suggested = nil
-            let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
-                                           renew: { try await session.renew(after: $0) })
+            let store = RemoteNoodletStore(send: { try await current.call(id: $0, offset: $1, total: $2, data: $3) },
+                                           renew: { try await current.renew(after: $0) })
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store, cached: cached,

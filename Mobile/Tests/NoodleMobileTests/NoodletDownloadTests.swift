@@ -28,6 +28,11 @@ import Testing
 
         func continueArchive() { initialSize = nil; opening.grant = UUID() }
         func changeRevision() { opening.revision = "different" }
+        func pending(_ value: Bool?) {
+            opening.indexPending = value
+            opening.indexDigest = value == false ? NoodletIndex.sha256(index) : nil
+            opening.grant = UUID()
+        }
         var corrupt = 0
         var stopAfter: Int?
         var rollOver = false
@@ -49,7 +54,7 @@ import Testing
 
         func answer(_ request: LinkRequest) throws -> LinkResponse {
             switch request {
-            case .ownNoodlet: return .noodlet(opening)
+            case .ownNoodlet: opening.grant = UUID(); return .noodlet(opening)
             case .noodletIndex(let page):
                 pages += 1
                 let end = min(index.count, page.offset + 211)
@@ -368,5 +373,56 @@ import Testing
         await NoodletDownload.cleanup(cache, id: f.id, playing: current, before: opened)
         #expect(!fm.fileExists(atPath: old.path))
         for path in [stage, current, newer] { #expect(fm.fileExists(atPath: path.path)) }
+    }
+
+    @Test func waitOnlyForAnExplicitlyPendingUpdateAndUseTheNewGrant() async throws {
+        for mode in 0..<6 {
+            let f = try Fixture()
+            defer { f.close() }
+            await f.hub.pending(mode == 3 ? nil : true)
+            let initial = try await f.download()
+            let id = f.id
+            if mode == 4 {
+                try FileManager.default.copyItem(at: f.previous, to: f.folder.appendingPathComponent(f.index.revision))
+            }
+            let ticks = Mutex(0)
+            var preparing = false, refused = false
+            do {
+                let refreshed = try await initial.prepared(previous: mode == 2 ? nil : f.previous, preparing: {
+                    preparing = true
+                }, reopen: {
+                    if mode == 0 { await f.hub.pending(false) }
+                    if mode == 5 { await f.hub.changeRevision() }
+                    return try await LinkNoodletSession.open(.own(.noodlet(id))) { try await f.hub.answer($0) }
+                }, pause: { ticks.withLock { $0 += 1 } })
+                if mode <= 1 {
+                    #expect(refreshed.opening.grant != initial.opening.grant)
+                    let result = try await refreshed.package(previous: f.previous, planned: { _ in }, progress: { _ in })
+                    try NoodletUpdate.verify(result, revision: f.index.revision)
+                    let archives = await f.hub.archives
+                    #expect((archives > 0) == (mode == 1))
+                }
+            } catch { refused = true }
+            #expect(refused == (mode == 5))
+            #expect(preparing == (mode <= 1 || mode == 5))
+            #expect(ticks.withLock { $0 } == [1, 10, 0, 0, 0, 1][mode])
+        }
+    }
+
+    @Test func cancelledRefreshCannotLaunch() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        await f.hub.pending(true)
+        let initial = try await f.download()
+        let task = Task {
+            try await initial.prepared(previous: f.previous, preparing: {}, reopen: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return initial.session
+            }, pause: {})
+        }
+        var cancelled = false
+        do { _ = try await task.value }
+        catch is CancellationError { cancelled = true }
+        #expect(cancelled)
     }
 }
