@@ -28,8 +28,13 @@ import WinUI
                                                confirm: "Stop sharing", over: root) == .primary else { return }
                         try await commit(.withdrawNoodlet(id: item.id), on: chats, owner: share.ownerID)
                     case .primary:
-                        try checkSupport(chats.pairing.status?.acceptsNoodlets)
-                        guard let audience = try await choosePeople(on: chats, current: share.people, editing: true, root: root) else { return }
+                        await chats.pairing.refresh(quietly: true)
+                        guard chats.pairing.status?.acceptsNoodlets != nil else { throw LinkError("Update the Hub to share noodlets.") }
+                        guard chats.pairing.status?.userID == share.ownerID,
+                              case .noodlets(let listed, _, _) = try await chats.pairing.request(.noodlets),
+                              let latest = listed.first(where: { $0.id == item.id })?.share,
+                              latest.isOwner, latest.ownerID == share.ownerID else { throw LinkError("You no longer own this copy.") }
+                        guard let audience = try await choosePeople(on: chats, current: latest.people, editing: true, root: root) else { return }
                         try await commit(.setNoodletPeople(id: item.id, people: audience.ids), on: chats, owner: share.ownerID)
                     default: return
                     }
@@ -72,7 +77,7 @@ import WinUI
     static func checkSupport(_ accepts: Bool?) throws {
         guard let accepts else { throw LinkError("Update the Hub to share noodlets.") }
         guard accepts else {
-            throw LinkError("Ask the Hub admin to turn on “Allow Noodlet Sharing” under Noodlets in Hub settings, or enable applets.allow-sharing in noodled.yaml.")
+            throw LinkError("New copies and updates are off. Existing copies stay until removed. Ask the Hub admin to turn on “Allow Noodlet Sharing” under Noodlets in Hub settings, or enable applets.allow-sharing in noodled.yaml.")
         }
     }
 
@@ -111,7 +116,8 @@ import WinUI
             return try encoder.encode(LinkNoodletShare(sourceID: source, people: ids, files: files))
         }
 
-        static func choice(everyone: Bool, selected: [UUID]) -> Audience? {
+        static func choice(everyone: Bool, selected: [UUID], removingOnly: Bool = false) -> Audience? {
+            if removingOnly { return Audience(ids: selected) }
             if everyone { return Audience(ids: nil) }
             return selected.isEmpty ? nil : Audience(ids: selected)
         }
@@ -119,35 +125,43 @@ import WinUI
 
     private static func choosePeople(on chats: HubChats, current: [UUID]?, editing: Bool, root: FrameworkElement) async throws -> Audience? {
         guard let owner = chats.pairing.status?.userID else { throw LinkError("Reconnect to the Hub.") }
-        let people = try await chats.people().filter { $0.id != owner }
+        let removingOnly = editing && chats.pairing.status?.acceptsNoodlets == false
+        let people = try await chats.people().filter { $0.id != owner && (!removingOnly || current?.contains($0.id) != false) }
+        let help = removingOnly ? LinkNoodletSharing.removalAdvice :
+            editing ? "Who can open this copy?" : "Only the noodlet files are sent. Personal saves, secrets and permissions stay behind."
         let dialog = Dialog.load("""
         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource DefaultContentDialogStyle}"
                        Title="Share on \(MessageText.escaped(chats.hubName))" PrimaryButtonText="\(editing ? "Save" : "Share")" CloseButtonText="Cancel">
           <StackPanel Spacing="8">
-            <TextBlock TextWrapping="Wrap" Text="\(editing ? "Who can open this copy?" : "Only the noodlet files are sent. Personal saves, secrets and permissions stay behind.")"/>
+            <TextBlock TextWrapping="Wrap" Text="\(MessageText.escaped(help))"/>
+            <TextBlock x:Name="OwnerOnly" Text="Owner only" Visibility="Collapsed"/>
             <CheckBox x:Name="Everyone" Content="Everyone, including future members"/>
             <ScrollViewer MaxHeight="260"><StackPanel x:Name="People"/></ScrollViewer>
           </StackPanel>
         </ContentDialog>
         """, over: root)
         let everyone: CheckBox = Xaml.find(dialog, "Everyone")
-        everyone.isChecked = current == nil
+        let ownerOnly: TextBlock = Xaml.find(dialog, "OwnerOnly")
+        everyone.visibility = removingOnly ? .collapsed : .visible
+        everyone.isChecked = !removingOnly && current == nil
         let list: StackPanel = Xaml.find(dialog, "People")
         let boxes = people.map { person in
             let box = CheckBox()
             box.content = person.name
-            box.isChecked = current?.contains(person.id) == true
+            box.isChecked = removingOnly || current?.contains(person.id) == true
             list.children.append(box)
             return (person.id, box)
         }
-        let update = { @MainActor [weak everyone, weak dialog, weak list] in
+        let update = { @MainActor [weak everyone, weak dialog, weak list, weak ownerOnly] in
             guard let everyone, let dialog, let list else { return }
             let all = everyone.isChecked == true
             list.visibility = all ? .collapsed : .visible
-            dialog.isPrimaryButtonEnabled = all || (0..<list.children.size).contains { index in
-                (list.children.getAt(index) as? CheckBox)?.isChecked == true
+            let selected = (0..<list.children.size).compactMap { index -> UUID? in
+                (list.children.getAt(index) as? CheckBox)?.isChecked == true ? people[Int(index)].id : nil
             }
+            ownerOnly?.visibility = editing && !all && selected.isEmpty && (removingOnly || current == []) ? .visible : .collapsed
+            dialog.isPrimaryButtonEnabled = removingOnly ? LinkNoodletSharing.narrows(selected, from: current) : all || !selected.isEmpty
         }
         for box in [everyone] + boxes.map({ $0.1 }) {
             box.click.addHandler { _, _ in MainActor.assumeIsolated { update() } }
@@ -155,7 +169,7 @@ import WinUI
         update()
         guard await Dialog.show(dialog) == .primary else { return nil }
         let ids = boxes.filter { $0.1.isChecked == true }.map { $0.0 }
-        return Audience.choice(everyone: everyone.isChecked == true, selected: ids)
+        return Audience.choice(everyone: everyone.isChecked == true, selected: ids, removingOnly: removingOnly)
     }
 
     private static func upload(_ item: LinkKeptNoodlet, from source: HubChats, sourceUser: UUID, to target: HubChats,

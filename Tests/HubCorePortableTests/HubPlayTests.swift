@@ -596,6 +596,60 @@ extension HubPlayTests {
         await rejects(guest, .ownNoodlet(id: kept))
     }
 
+    func testDisabledSharingOnlyAllowsRemovingPeople() async throws {
+        let hub = try TestHub(self, applets: Runner())
+        try await hub.start()
+        hub.access.setAcceptsNoodlets(true)
+        let ada = try hub.access.addUser(named: "Ada")
+        let lee = try hub.access.addUser(named: "Lee")
+        let sam = try hub.access.addUser(named: "Sam")
+        let owner = try await hub.device("Owner", of: ada)
+        let guest = try await hub.device("Guest", of: lee)
+        let other = try await hub.device("Other", of: sam)
+        func rejects(_ device: HubPairing, _ request: LinkRequest, line: UInt = #line) async {
+            do { _ = try await device.request(request); XCTFail("Expected refusal", line: line) } catch {}
+        }
+        let data = try payload(UUID())
+        func upload() -> LinkRequest {
+            .shareNoodlet(.init(id: UUID(), offset: 0, total: data.count, data: data))
+        }
+        _ = try await owner.request(upload())
+        guard case .noodlets(let list, _, _) = try await owner.request(.noodlets),
+              let id = list.first?.id else { return XCTFail("Missing copy") }
+        let open = LinkRequest.ownNoodlet(id: id)
+        func set(_ people: [UUID]?) -> LinkRequest { .setNoodletPeople(id: id, people: people) }
+        hub.access.setAcceptsNoodlets(false)
+        guard case .noodlet(let page) = try await other.request(open) else { return XCTFail() }
+        await rejects(owner, upload())
+        await rejects(guest, set([]))
+        await rejects(owner, set([UUID()]))
+        await rejects(owner, set([lee.id, lee.id]))
+        _ = try await owner.request(set([lee.id, sam.id]))
+        await rejects(owner, set(nil))
+        _ = try await owner.request(set([lee.id]))
+        await rejects(other, open)
+        await rejects(other, .noodletArchive(grant: page.grant, offset: 0))
+        await rejects(owner, set([sam.id]))
+        await rejects(owner, set([lee.id, sam.id]))
+        guard case .noodlet = try await guest.request(open) else { return XCTFail() }
+        _ = try await owner.request(set([]))
+        await rejects(guest, open)
+        await rejects(owner, set([lee.id]))
+        hub.access.setAcceptsNoodlets(true)
+        await rejects(guest, open)
+        await rejects(other, open)
+        guard case .noodlets(let kept, _, _) = try await owner.request(.noodlets),
+              case .noodlet(let mine) = try await owner.request(open) else { return XCTFail() }
+        XCTAssertEqual(kept.first?.share?.people, [])
+        let bytes = try JSONEncoder().encode(NoodletStoreCall(operation: "read", path: "book"))
+        let read = LinkNoodletCall(grant: mine.grant, id: UUID(), offset: 0, total: bytes.count, data: bytes)
+        guard case .noodletAnswer(let raw) = try await owner.request(.noodletCall(read)) else { return XCTFail() }
+        XCTAssertEqual(try JSONDecoder().decode(NoodletValue.self, from: raw), .text(Data("first".utf8).base64EncodedString()))
+        hub.access.setAcceptsNoodlets(false)
+        _ = try await owner.request(.withdrawNoodlet(id: id))
+        await rejects(owner, open)
+    }
+
     func testNoodletSharingNeverRunsACopyOnTheHub() async throws {
         let runner = Runner(), hub = try TestHub(self, applets: runner)
         runner.video = true

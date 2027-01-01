@@ -223,7 +223,7 @@ struct HubPlansSettingsView: View {
                     .help("People’s bots can make noodlets, and people can open them.")
                 Toggle("Allow Noodlet Sharing", isOn: Binding(get: { access.offersNoodlets && access.acceptsNoodlets },
                                                               set: { access.setAcceptsNoodlets($0) }))
-                    .help("Let people bring noodlets to this Hub and share them with others.")
+                    .help("Turning this off stops new copies, updates and adding people. Existing copies stay until removed. Owners can still remove people.")
                     .disabled(!access.offersNoodlets)
                 Toggle("Allow Run on Hub", isOn: Binding(get: { access.offersNoodlets && access.streamsNoodlets },
                                                          set: { access.setStreamsNoodlets($0) }))

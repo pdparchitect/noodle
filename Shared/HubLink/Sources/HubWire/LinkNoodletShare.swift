@@ -43,8 +43,19 @@ public struct LinkNoodletSharing: Codable, Equatable, Sendable {
     public let ownerName: String
     public let sourceID: UUID
     public let isOwner: Bool
-    /// Only the owner receives a selected audience.
+    /// Only the owner receives a selected audience. On an existing copy [] means owner only.
+    /// Nil for an owner includes everyone, including future members.
     public let people: [UUID]?
+
+    /// With incoming shares off, changing everyone to a fixed list also removes future members.
+    /// Compare identities, not counts. Replacing one person with another adds access.
+    public static func narrows(_ proposed: [UUID]?, from current: [UUID]?) -> Bool {
+        guard let proposed else { return false }
+        guard let current else { return true }
+        return Set(proposed).isStrictSubset(of: Set(current))
+    }
+
+    public static let removalAdvice = "Sharing is off. Keep only the people who still need access. New members won’t be added. Clear all names for owner-only access."
 
     public init(ownerID: UUID, ownerName: String, sourceID: UUID, isOwner: Bool, people: [UUID]? = nil) {
         self.ownerID = ownerID

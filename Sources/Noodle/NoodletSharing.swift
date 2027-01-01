@@ -111,7 +111,7 @@ struct NoodletTransfer: Sendable {
     static func refusal(_ allowed: Bool?) -> String? {
         switch allowed {
         case nil: "Update this Hub to share noodlets with people."
-        case false: "Ask the admin to enable Allow Noodlet Sharing in Hub Settings › Noodlets, or applets.allow-sharing in noodled.yaml."
+        case false: "New copies and updates are off. Existing copies stay until removed. Ask the admin to enable Allow Noodlet Sharing in Hub Settings › Noodlets, or applets.allow-sharing in noodled.yaml."
         case true: nil
         }
     }
@@ -184,6 +184,7 @@ private struct NoodletAudience: View {
     @Binding var transfer: Task<Void, Never>?
     @State private var people: [LinkPerson] = []
     @State private var copy: LinkKeptNoodlet?
+    @State private var removingOnly = false
     @State private var everyone = false
     @State private var selected = Set<UUID>()
     @State private var includeData = false
@@ -194,6 +195,10 @@ private struct NoodletAudience: View {
     @State private var attempt = 0
 
     private var refusal: String? { NoodletDestination.refusal(hub.pairing.status?.acceptsNoodlets) }
+    private var canSave: Bool {
+        if removingOnly { return LinkNoodletSharing.narrows(Array(selected), from: copy?.share?.people) }
+        return updating || everyone || !selected.isEmpty
+    }
     private var updating: Bool { !managing && copy != nil }
     private var action: String { managing ? "Save Changes" : updating ? "Update" : "Share" }
 
@@ -202,20 +207,25 @@ private struct NoodletAudience: View {
         if item.isPrivate {
             Text(NoodletTransfer.isPrivate.message)
         } else {
-            if let refusal { Text(refusal) }
+            if removingOnly { Text(LinkNoodletSharing.removalAdvice) }
+            else if let refusal { Text(refusal) }
             if let problem {
                 Text(problem).foregroundStyle(.red)
                 if !ready { Button("Try Again") { attempt += 1 } }
             }
             if ready {
-                if refusal == nil {
+                if refusal == nil || removingOnly {
                     if updating {
                         Text("Update the code on this Hub. Its data and who can use it stay the same. To change access, open Manage Sharing on the copy.")
                     } else {
                         Section("Who can use it") {
-                            Toggle("Everyone on this Hub, including new people", isOn: $everyone)
-                            if !everyone {
-                                if people.isEmpty { Text("There’s nobody else here yet.").foregroundStyle(.secondary) }
+                            if !removingOnly {
+                                Toggle("Everyone on this Hub, including new people", isOn: $everyone)
+                            }
+                            if !everyone || removingOnly {
+                                if managing && selected.isEmpty && (removingOnly || copy?.share?.people == []) {
+                                    Text("Owner only").foregroundStyle(.secondary)
+                                } else if people.isEmpty { Text("There’s nobody else here yet.").foregroundStyle(.secondary) }
                                 ForEach(people) { person in
                                     Toggle(person.name, isOn: Binding(get: { selected.contains(person.id) }, set: { on in
                                         if on { selected.insert(person.id) } else { selected.remove(person.id) }
@@ -233,20 +243,20 @@ private struct NoodletAudience: View {
                         }
                     }
                     if transfer == nil {
-                        Button(action) { start() }.disabled(!updating && !everyone && selected.isEmpty)
+                        Button(action) { start() }.disabled(!canSave)
                     } else if let progress {
                         ProgressView("Sending to \(hub.name)", value: progress)
                     } else { ProgressView(managing ? "Saving…" : "Preparing…") }
                 }
-                if managing, let copy {
-                    Button("Stop Sharing…", role: .destructive) { confirming = true }
-                        .disabled(transfer != nil)
-                        .confirmationDialog("Remove this copy and its saved data from \(hub.name)?", isPresented: $confirming, titleVisibility: .visible) {
-                            Button("Stop Sharing", role: .destructive) { start(withdraw: copy.id) }
-                        }
-                }
             } else if problem == nil && (refusal == nil || managing) {
                 ProgressView("Checking access…")
+            }
+            if managing, let copy {
+                Button("Stop Sharing…", role: .destructive) { confirming = true }
+                    .disabled(transfer != nil)
+                    .confirmationDialog("Remove this copy and its saved data from \(hub.name)?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Stop Sharing", role: .destructive) { start(withdraw: copy.id) }
+                    }
             }
         }
     }
@@ -259,12 +269,18 @@ private struct NoodletAudience: View {
         do {
             copy = try await currentCopy()
             guard !managing || copy != nil else { throw LinkError("You no longer own this copy.") }
-            if !updating && refusal == nil {
+            removingOnly = managing && hub.pairing.status?.acceptsNoodlets == false
+            if !updating && (refusal == nil || removingOnly) {
                 guard case .people(let list) = try await hub.request(.people) else { throw LinkError("The Hub didn’t send its people.") }
                 people = list.filter { $0.id != hub.pairing.status?.userID }
                 if let share = copy?.share {
-                    everyone = share.people == nil
-                    selected = Set(share.people ?? []).intersection(people.map(\.id))
+                    everyone = !removingOnly && share.people == nil
+                    if removingOnly {
+                        people = people.filter { share.people?.contains($0.id) != false }
+                        selected = Set(people.map(\.id))
+                    } else {
+                        selected = Set(share.people ?? []).intersection(people.map(\.id))
+                    }
                 }
             }
             try Task.checkCancellation()
@@ -289,7 +305,7 @@ private struct NoodletAudience: View {
         transfer = Task {
             defer { transfer = nil }
             do {
-                let audience = everyone ? nil : Array(selected)
+                let audience = everyone && !removingOnly ? nil : Array(selected)
                 if let id {
                     try await hub.change(.withdrawNoodlet(id: id))
                 } else if managing {

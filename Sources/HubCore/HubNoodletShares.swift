@@ -87,19 +87,23 @@ import NoodleCore
         copies = next
     }
 
-    private func audience(_ people: [UUID]?, owner: UUID) throws -> [UUID]? {
+    private func audience(_ people: [UUID]?, owner: UUID, allowOwnerOnly: Bool = false) throws -> [UUID]? {
         guard let people else { return nil }
         let others = Set(access.users.map(\.id)).subtracting([owner])
-        guard !people.isEmpty, people.count <= others.count, Set(people).count == people.count,
+        guard allowOwnerOnly || !people.isEmpty, people.count <= others.count, Set(people).count == people.count,
               others.isSuperset(of: people) else { throw LinkError("Choose other people on this Hub.") }
         return people
     }
 
     func setPeople(_ people: [UUID]?, id: UUID, user: HubUser) throws {
-        guard access.acceptsNoodlets, let i = copies.firstIndex(where: { $0.id == id && $0.owner == user.id })
+        guard let i = copies.firstIndex(where: { $0.id == id && $0.owner == user.id })
         else { throw LinkError("You cannot share this noodlet.") }
+        let removingOnly = !access.acceptsNoodlets
+        if removingOnly && !LinkNoodletSharing.narrows(people, from: copies[i].people) {
+            throw LinkError("Sharing is off on this Hub. You can only remove people.")
+        }
         var next = copies
-        next[i].people = try audience(people, owner: user.id)
+        next[i].people = try audience(people, owner: user.id, allowOwnerOnly: removingOnly)
         try save(next)
     }
 
