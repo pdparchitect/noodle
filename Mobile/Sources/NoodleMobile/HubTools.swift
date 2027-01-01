@@ -1201,7 +1201,12 @@ struct LiveSurfaceScreen: View {
 
     /// Nothing but Mark Up while something is being marked.
     @ViewBuilder private var buttons: some View {
-        if still == nil { inputButtons }
+        if still == nil {
+            inputButtons
+            if !onTV && !small && showing && pip.available && player?.call != true {
+                Button("Picture in Picture", systemImage: "pip.enter") { pip.start() }
+            }
+        }
         markUp
     }
 
@@ -1278,12 +1283,7 @@ struct LiveSurfaceScreen: View {
                     if let partSwitch, still == nil {
                         ComputerBar(selection: partSwitch) { buttons }
                     } else {
-                        HStack {
-                            Button("Done", action: close)
-                            Spacer()
-                            buttons.labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.glass).padding(.horizontal, 12)
+                        PlayerBar(close: close) { buttons }
                     }
                 }
             }
@@ -1297,21 +1297,11 @@ struct LiveSurfaceScreen: View {
             .toolbar(fullScreen || (partSwitch != nil && still == nil) ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
+                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }
         .toolbar(small ? .hidden : .automatic, for: .navigationBar)
-        .overlay(alignment: .bottomTrailing) {
-            if !onTV && !small && showing && still == nil && pip.available && player?.call != true {
-                Button { pip.start() } label: {
-                    Image(systemName: "pip.enter").frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: .circle)
-                }
-                .accessibilityLabel("Picture in Picture")
-                .padding(.trailing, 12).padding(.bottom, 4)
-            }
-        }
         .alert("Picture in Picture Unavailable", isPresented: $pip.failed) {
             Button("OK") {}
         }

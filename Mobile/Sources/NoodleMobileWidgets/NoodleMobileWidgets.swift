@@ -32,6 +32,7 @@ struct BotEntry: TimelineEntry {
     let hasBots: Bool
     /// The widget's Show Call Button.
     var showsCallButton = true
+    var showWaitingForYou = false
     var row: LinkWidgetBot?
 }
 
@@ -56,7 +57,8 @@ struct BotProvider: AppIntentTimelineProvider {
         }
         let entries = dates.map { date in
             let activity = shelf.activity(in: bot.hub, snapshots: snapshots, now: date, latest: false)?.first { $0.bot.id == id }
-            return BotEntry(date: date, bot: activity?.bot, hasBots: true, showsCallButton: configuration.showCallButton, row: activity?.row)
+            return BotEntry(date: date, bot: activity?.bot, hasBots: true, showsCallButton: configuration.showCallButton,
+                            showWaitingForYou: configuration.showWaitingForYou, row: activity?.row)
         }
         return Timeline(entries: entries, policy: .after(now.addingTimeInterval(LinkWidgetBot.workingLifetime)))
     }
@@ -65,7 +67,7 @@ struct BotProvider: AppIntentTimelineProvider {
         let shelf = Shelf.load()
         if shelf.bots.isEmpty, preview { return BotEntry(date: Date(), bot: Samples.bots[0], hasBots: true) }
         return BotEntry(date: Date(), bot: configuration.bot.flatMap { shelf.bot($0.id) }, hasBots: !shelf.bots.isEmpty,
-                        showsCallButton: configuration.showCallButton)
+                        showsCallButton: configuration.showCallButton, showWaitingForYou: configuration.showWaitingForYou)
     }
 }
 
@@ -88,25 +90,26 @@ struct BotWidgetView: View {
     var body: some View {
         if let bot = entry.bot {
             let activity = WidgetActivity(bot: bot, row: entry.row)
+                .displayed(showWaitingForYou: entry.showWaitingForYou)
             Group {
                 if family == .accessoryCircular {
                     ZStack {
                         AccessoryWidgetBackground()
-                        StatusPicture(activity: activity, showStatus: true).aspectRatio(1, contentMode: .fit).padding(4)
+                        StatusPicture(activity: activity).aspectRatio(1, contentMode: .fit).padding(4)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(activity.summary)
                 } else {
                     // The picture takes what room is left; a call button sits in the corner beside the name.
                     VStack(spacing: 6) {
-                        StatusPicture(activity: activity, showStatus: true).aspectRatio(1, contentMode: .fit).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+                        StatusPicture(activity: activity).aspectRatio(1, contentMode: .fit).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
                         if bot.showsCallButton(setting: entry.showsCallButton) {
                             HStack(spacing: 6) {
-                                BotName(name: bot.name).frame(maxWidth: .infinity, alignment: .leading)
+                                BotName(name: bot.name).accessibilityLabel(activity.summary).frame(maxWidth: .infinity, alignment: .leading)
                                 CallLink(bot: bot)
                             }
                         } else {
-                            BotName(name: bot.name).multilineTextAlignment(.center)
+                            BotName(name: bot.name).accessibilityLabel(activity.summary).multilineTextAlignment(.center)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -132,6 +135,7 @@ struct BotsEntry: TimelineEntry {
     let bots: [WidgetActivity]?
     let hasBots: Bool
     var showStatus: Bool
+    var showWaitingForYou = false
     var staleSince: Date?
 }
 
@@ -178,7 +182,7 @@ struct BotsProvider: AppIntentTimelineProvider {
             let last = bots?.compactMap(\.heardAt).min()
             let stale = last.flatMap { date.timeIntervalSince($0) >= LinkWidgetBot.workingLifetime ? $0 : nil }
             return BotsEntry(date: date, spaceName: name, bots: bots, hasBots: !shelf.bots.isEmpty,
-                             showStatus: configuration.showStatus, staleSince: stale)
+                             showStatus: configuration.showStatus, showWaitingForYou: configuration.showWaitingForYou, staleSince: stale)
         }
     }
 }
@@ -221,6 +225,8 @@ struct BotsWidgetView: View {
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .widgetURL(waiting.first?.link.url)
             } else {
+                // Filter after Latest First and only for Home Screen pictures. The Lock Screen counts every request.
+                let bots = bots.map { $0.displayed(showWaitingForYou: entry.showWaitingForYou, showStatus: entry.showStatus) }
                 let large = family == .systemLarge
                 VStack(alignment: .leading, spacing: large ? 8 : 2) {
                     if large || (entry.showStatus && entry.staleSince != nil) {
@@ -236,7 +242,7 @@ struct BotsWidgetView: View {
                             let height = proxy.size.height / CGFloat(count)
                             VStack(spacing: 0) {
                                 ForEach(Array(bots.prefix(count)), id: \.bot.id) { activity in
-                                    BotLink(activity: activity, showStatus: true) {
+                                    BotLink(activity: activity) {
                                         StatusLine(activity: activity, now: entry.date, size: min(height - 10, 42))
                                     }
                                     .frame(height: height)
@@ -244,7 +250,7 @@ struct BotsWidgetView: View {
                             }
                         }
                     } else {
-                        BotGrid(bots: bots, rows: large ? 4 : 2, showStatus: entry.showStatus)
+                        BotGrid(bots: bots, rows: large ? 4 : 2)
                     }
                 }
             }
@@ -276,7 +282,7 @@ private struct StatusLine: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            StatusPicture(activity: activity, showStatus: true).frame(width: size, height: size)
+            StatusPicture(activity: activity).frame(width: size, height: size)
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
                     Text(activity.bot.name).font(.subheadline.weight(.semibold))
@@ -303,28 +309,10 @@ private extension WidgetActivity {
         guard let heardAt, now.timeIntervalSince(heardAt) >= LinkWidgetBot.workingLifetime else { return nil }
         return heardAt
     }
-
-    var detail: String {
-        guard let row else { return bot.hubName }
-        if let request = row.waiting {
-            if let title = request.title, !title.isEmpty { return "Waiting for you · \(title)" }
-            return "Waiting for you"
-        }
-        return row.status ?? (row.working ? "Working" : row.unread ? "Unread" : bot.hubName)
-    }
-
-    var summary: String {
-        var words = [bot.name]
-        if row?.waiting != nil { words.append("Waiting for you") }
-        if row?.working == true { words.append("Working") }
-        if row?.unread == true { words.append("Unread") }
-        return words.joined(separator: ", ")
-    }
 }
 
 private struct StatusPicture: View {
     let activity: WidgetActivity
-    let showStatus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -338,14 +326,14 @@ private struct StatusPicture: View {
                     .padding(-2).widgetAccentable()
             }
             .overlay(alignment: .bottomTrailing) {
-                if showStatus && activity.row?.waiting != nil {
+                if activity.row?.waiting != nil {
                     Image(systemName: "exclamationmark.circle.fill").font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.purple).background(.background, in: Circle()).widgetAccentable()
                         .offset(x: 3, y: 2)
                 }
             }
             .overlay(alignment: .topLeading) {
-                if showStatus && activity.row?.unread == true {
+                if activity.row?.unread == true {
                     Circle().fill(.blue).frame(width: 9, height: 9)
                         .overlay(Circle().stroke(.background, lineWidth: 1.5)).widgetAccentable()
                 }
@@ -362,7 +350,6 @@ struct BotGrid: View {
 
     let bots: [WidgetActivity]
     let rows: Int
-    let showStatus: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -375,9 +362,9 @@ struct BotGrid: View {
                         ForEach(0..<Self.columns, id: \.self) { column in
                             let index = row * Self.columns + column
                             if index < bots.count {
-                                BotLink(activity: bots[index], showStatus: showStatus) {
+                                BotLink(activity: bots[index]) {
                                     VStack(spacing: 2) {
-                                        StatusPicture(activity: bots[index], showStatus: showStatus).frame(width: picture, height: picture)
+                                        StatusPicture(activity: bots[index]).frame(width: picture, height: picture)
                                         Text(bots[index].bot.name).font(.caption).lineLimit(1)
                                     }
                                 }
@@ -399,7 +386,6 @@ struct BotGrid: View {
 /// link's label and a clear link covers the cell, as in the Mac's widgets. https://developer.apple.com/forums/thread/795408
 private struct BotLink<Content: View>: View {
     let activity: WidgetActivity
-    let showStatus: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -411,7 +397,7 @@ private struct BotLink<Content: View>: View {
                     Rectangle().fill(.clear).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showStatus ? activity.summary : activity.bot.name)
+                .accessibilityLabel(activity.summary)
             }
     }
 }

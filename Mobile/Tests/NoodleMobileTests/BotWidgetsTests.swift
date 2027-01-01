@@ -184,6 +184,35 @@ extension BotWidgetsTests {
         #expect(WidgetLink(url: a.url) == nil)
     }
 
+    @Test func waitingIsOptInAfterSortingAndIndependentOfStatus() throws {
+        let a = Self.bot("Scout"), b = Self.bot("Nova"), now = Date()
+        let request = LinkTask(id: UUID(), title: "Review", state: .waiting, waitingOn: .you,
+                               conversationID: a.conversationID, updatedAt: now)
+        let agent = LinkBot(id: UUID(), conversationID: a.conversationID, draft: LinkBotDraft(name: a.name, provider: "claude"),
+                            createdAt: now, phase: .working, status: "Drafting", tasks: [request])
+        let row = try #require(LinkWidgetBot(bot: agent, latest: now, unread: true))
+        var recent = row
+        recent.conversationID = b.conversationID
+        recent.waiting = nil
+        recent.latest = now.addingTimeInterval(1)
+        let shelf = WidgetShelf(bots: [b, a], spaces: [WidgetSpace(id: a.hub, name: "Studio", bots: [b.id, a.id])])
+        let rows = try #require(shelf.activity(in: "all", snapshots: [a.hub: WidgetSnapshot(heardAt: now, rows: [recent, row])],
+                                               now: now, latest: true))
+        let first = try #require(rows.first)
+        #expect(first.bot.id == a.id)
+        let hidden = first.displayed()
+        #expect(hidden.detail == "Drafting")
+        #expect(hidden.summary == "Scout, Working, Unread")
+        #expect(hidden.link.request == nil)
+        #expect(first.displayed(showStatus: false).summary == "Scout")
+        let visible = first.displayed(showWaitingForYou: true, showStatus: false)
+        #expect(visible.summary == "Scout, Waiting for you")
+        #expect(visible.detail.hasPrefix("Waiting for you"))
+        #expect(visible.link.request == request.id)
+        #expect(first.displayed(showWaitingForYou: true).summary == "Scout, Waiting for you, Working, Unread")
+        #expect(rows.compactMap { $0.row?.waiting }.count == 1)
+    }
+
     @Test func onlyWidgetFoldersAreReadAndOfflineRowsKeepTheirOwnTime() async throws {
         let store = BotWidgetShelf(rootURL: Self.folder())
         defer { try? FileManager.default.removeItem(at: store.keys) }

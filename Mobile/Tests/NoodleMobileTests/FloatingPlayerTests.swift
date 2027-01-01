@@ -122,3 +122,52 @@ extension FloatingPlayerTests {
         #expect(player.active == nil)
     }
 }
+
+extension FloatingPlayerTests {
+    @Test func onlyDeliberateDownwardSwipesMinimize() {
+        #expect(PlayerSwipe.minimizes(CGSize(width: 0, height: 64)))
+        #expect(PlayerSwipe.minimizes(CGSize(width: -25, height: 100)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 0, height: 32)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 0, height: -120)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: 100, height: 75)))
+        #expect(!PlayerSwipe.minimizes(CGSize(width: -100, height: 75)))
+    }
+
+    @Test func onlyTouchesInTheNavigationBarReachItsPan() {
+        let root = UIView()
+        let bar = UINavigationBar()
+        let done = UIButton()
+        let page = UIScrollView()
+        root.addSubview(bar)
+        root.addSubview(page)
+        bar.addSubview(done)
+        #expect(PlayerSwipe.inNavigationBar(bar))
+        #expect(PlayerSwipe.inNavigationBar(done))
+        #expect(!PlayerSwipe.inNavigationBar(page))
+        #expect(!PlayerSwipe.inNavigationBar(root))
+        #expect(!PlayerSwipe.inNavigationBar(nil))
+    }
+
+    @Test func onlyActiveFullScreenContentOffersMinimize() {
+        let player = FloatingPlayer()
+        #expect(!player.canMinimize)
+        player.open(nil, nil) { Text("Play") }
+        #expect(!player.canMinimize)
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.changed(to: item, on: nil)
+        #expect(player.canMinimize)
+        for state in [\FloatingPlayer.separate, \FloatingPlayer.systemPicture, \FloatingPlayer.onTV] {
+            player[keyPath: state] = true
+            #expect(!player.canMinimize)
+            player.minimize()
+            #expect(!player.small)
+            player[keyPath: state] = false
+        }
+        player.minimize()
+        #expect(player.small && !player.canMinimize)
+        player.restore()
+        #expect(player.canMinimize)
+        player.changed(to: nil, on: nil)
+        #expect(!player.canMinimize)
+    }
+}

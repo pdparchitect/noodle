@@ -42,11 +42,15 @@ struct BotWidgetIntent: WidgetConfigurationIntent {
     @Parameter(title: "Show Call Button", default: true)
     var showCallButton: Bool
 
+    @Parameter(title: "Show Waiting for You", default: false)
+    var showWaitingForYou: Bool
+
     static var parameterSummary: some ParameterSummary {
         When(\.$bot, .hasAnyValue) {
             Summary {
                 \.$bot
                 \.$showCallButton
+                \.$showWaitingForYou
             }
         } otherwise: {
             Summary {
@@ -80,6 +84,9 @@ struct BotsWidgetIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Show Status", default: true)
     var showStatus: Bool
+
+    @Parameter(title: "Show Waiting for You", default: false)
+    var showWaitingForYou: Bool
 
     init() {}
 }

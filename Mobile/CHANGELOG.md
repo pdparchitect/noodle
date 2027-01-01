@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
+- Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
+
+### What to Test
+
+- Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
+- On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.
+
 ## [0.76.0] - 2027-01-01
 
 ### Added

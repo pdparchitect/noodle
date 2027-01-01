@@ -33,12 +33,14 @@ struct SpaceCommand: Identifiable {
 }
 
 extension FocusedValues {
+    @Entry var activePlayer: FloatingPlayer?
     @Entry var homeCommands: HomeCommands?
 }
 
 /// The app's menus, laid out as the Mac's where it has the same command: in the menu bar on a Mac and on iPad,
 /// and listed by holding ⌘ with a hardware keyboard. Sections draw the separators; a divider shows none there.
 struct NoodleCommands: Commands {
+    @FocusedValue(\.activePlayer) private var player
     @FocusedValue(\.homeCommands) private var home
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
@@ -57,6 +59,9 @@ struct NoodleCommands: Commands {
             command("New Group", home?.newGroup).keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(before: .toolbar) {
+            if let player {
+                command("Minimize", player.minimize).keyboardShortcut("m", modifiers: [.command, .shift])
+            }
             Section {
                 Menu("Sidebar") {
                     Section { choices($listStyle, ConversationListStyle.allCases) { $0.name } }

@@ -86,7 +86,7 @@ struct NoodletScreen: View {
                     } actions: {
                         if !streamOnly, readied?.installed != nil { Button("Run on This Device") { choose(.device) } }
                     }
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) } }
                 }
             } else {
                 LiveSurfaceScreen(chats: chats, item: item,
@@ -105,7 +105,7 @@ struct NoodletScreen: View {
                 NoodletLaunchView(launch: NoodletLaunch(arrival: nil, failure: failure)) {
                     LaunchBackdrop(library: chats.library, item: item, isGame: false, background: Color(.systemBackground))
                 } actions: {}
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) } }
             }
             .task { await ready() }
         }
@@ -352,6 +352,7 @@ struct NoodletDeviceScreen: View {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
             Button("Keyboard", systemImage: "keyboard") { host?.toggleKeyboard() }
+            PlayerWindowButton()
         }
         if let runOnHub { Button("Run on Hub", systemImage: "play.display", action: runOnHub) }
     }
@@ -407,12 +408,7 @@ struct NoodletDeviceScreen: View {
             .animation(.default, value: newVersionReady)
             .overlay(alignment: .top) {
                 if fullScreen && !small {
-                    HStack {
-                        Button("Done", action: close)
-                        Spacer()
-                        buttons.labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.glass).padding(.horizontal, 12)
+                    PlayerBar(close: close) { buttons }
                 }
             }
             .navigationTitle(title)
@@ -420,7 +416,7 @@ struct NoodletDeviceScreen: View {
             .toolbar(fullScreen || small ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen && !small && !separate)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
+                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }

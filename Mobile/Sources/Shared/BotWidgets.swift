@@ -161,6 +161,34 @@ struct WidgetActivity: Sendable {
     var row: LinkWidgetBot?
     var heardAt: Date?
 
+    /// A presentation copy keeps the shelf and its request-first ordering intact.
+    func displayed(showWaitingForYou: Bool = false, showStatus: Bool = true) -> Self {
+        var copy = self
+        if !showWaitingForYou { copy.row?.waiting = nil }
+        if !showStatus {
+            copy.row?.working = false
+            copy.row?.unread = false
+        }
+        return copy
+    }
+
+    var detail: String {
+        guard let row else { return bot.hubName }
+        if let request = row.waiting {
+            if let title = request.title, !title.isEmpty { return "Waiting for you · \(title)" }
+            return "Waiting for you"
+        }
+        return row.status ?? (row.working ? "Working" : row.unread ? "Unread" : bot.hubName)
+    }
+
+    var summary: String {
+        var words = [bot.name]
+        if row?.waiting != nil { words.append("Waiting for you") }
+        if row?.working == true { words.append("Working") }
+        if row?.unread == true { words.append("Unread") }
+        return words.joined(separator: ", ")
+    }
+
     var link: WidgetLink {
         var link = WidgetLink(bot)
         link.request = row?.waiting?.id

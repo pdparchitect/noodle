@@ -208,8 +208,12 @@ struct FloatingStage<Content: View>: View {
         if let hub = active?.hub, !hubs.contains(hub) { close() }
     }
 
+    var canMinimize: Bool {
+        active?.source != nil && !small && !onTV && !separate && !systemPicture
+    }
+
     func minimize() {
-        guard !small, !onTV, active?.source != nil else { return }
+        guard canMinimize else { return }
         endEditing()
         small = true
     }
@@ -248,9 +252,6 @@ struct PlayerLayer: ViewModifier {
     let player: FloatingPlayer
     let hubs: [HubChats]
     @State private var lastSize: CGSize?
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.supportsMultipleWindows) private var windows
-    @Environment(FloatingWindow.self) private var window
 
     /// Keep a remote display's proportions without asking it for a screen as large as its native pixel count.
     private var viewport: CGSize? {
@@ -277,21 +278,14 @@ struct PlayerLayer: ViewModifier {
                             active.view
                                 .environment(\.floatingSession, active.id)
                                 .environment(\.closeNoodlet, player.close)
-                                .overlay(alignment: .bottom) {
-                                    if !player.small && !player.onTV && active.source != nil {
-                                        controls(active.id)
-                                    }
-                                }
+                                .accessibilityElement(children: .contain)
+                                .modifier(PlayerActions())
+                                .gesture(NavigationBarSwipe(player: player))
+                                .defersSystemGestures(on: player.canMinimize ? .top : [])
                         }
                         .onAppear { player.mounted(active.id) }
                         .onDisappear { Task { @MainActor in player.ended(active.id) } }
                         .id(active.id)
-                        .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { gesture in
-                            let movement = gesture.translation
-                            if gesture.startLocation.y < 56 && movement.height > max(64, abs(movement.width)) {
-                                player.minimize()
-                            }
-                        }, isEnabled: !player.small && !player.separate)
                         .opacity(player.separate || player.systemPicture ? 0 : 1)
                         .allowsHitTesting(!player.separate && !player.systemPicture)
                         .accessibilityHidden(player.separate || player.systemPicture)
@@ -301,6 +295,7 @@ struct PlayerLayer: ViewModifier {
                 }
             }
             .environment(\.floatingPlayer, player)
+            .focusedSceneValue(\.activePlayer, player.canMinimize ? player : nil)
             .onChange(of: hubs.map(ObjectIdentifier.init)) { _, ids in player.keepJoined(ids) }
             .onChange(of: hubs.contains { $0.calls.call != nil || !$0.calls.ringing.isEmpty }, initial: true) { _, call in
                 player.call = call
@@ -312,28 +307,115 @@ struct PlayerLayer: ViewModifier {
                 Button("Close and Open", role: .destructive) { player.replace() }
             } message: { Text("Opening \(player.pending?.title ?? "another view") may lose unsaved changes.") }
     }
+}
 
-    private func controls(_ id: UUID) -> some View {
-        HStack(spacing: 0) {
-            Button(action: player.minimize) {
-                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Minimize")
-            if windows && player.page != nil {
-                Button {
-                    window.player = player
-                    openWindow(id: "noodlet", value: id)
-                } label: {
-                    Image(systemName: "macwindow.badge.plus").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Open in New Window")
-                .help("Open in New Window")
-            }
+/// Keep the action on Done too, so VoiceOver can reach it when navigating by buttons.
+struct PlayerActions: ViewModifier {
+    @Environment(\.floatingPlayer) private var player
+
+    func body(content: Content) -> some View {
+        content.accessibilityActions {
+            if let player, player.canMinimize { Button("Minimize", action: player.minimize) }
         }
-        .buttonStyle(.plain)
-        .background(.regularMaterial, in: .capsule)
-        .padding(.bottom, 4)
-        .highPriorityGesture(DragGesture().onEnded { if $0.translation.height > 24 { player.minimize() } })
+    }
+}
+
+enum PlayerSwipe {
+    @MainActor static func inNavigationBar(_ target: UIView?) -> Bool {
+        var view = target
+        while let current = view {
+            if current is UINavigationBar { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    static func minimizes(_ movement: CGSize) -> Bool {
+        movement.height >= 64 && movement.height > abs(movement.width)
+    }
+}
+
+/// Use the actual navigation bar, including its buttons, regardless of orientation or safe area.
+/// Reject touches in the page before recognizing a pan so web games and remote input keep them.
+private struct NavigationBarSwipe: UIGestureRecognizerRepresentable {
+    let player: FloatingPlayer
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            PlayerSwipe.inNavigationBar(touch.view)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.isEnabled = player.canMinimize
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        pan.isEnabled = player.canMinimize
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let delta = pan.translation(in: pan.view)
+        if pan.state == .ended, PlayerSwipe.minimizes(CGSize(width: delta.x, height: delta.y)) { player.minimize() }
+    }
+}
+
+/// When navigation is hidden the player draws its own bar. Include the space between controls
+/// in its hit area and track the drag beyond the bar without installing a gesture on the game.
+struct PlayerBarSwipe: ViewModifier {
+    @Environment(\.floatingPlayer) private var player
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(coordinateSpace: .global).onEnded { drag in
+                if PlayerSwipe.minimizes(drag.translation) { player?.minimize() }
+            }, isEnabled: player?.canMinimize == true)
+    }
+}
+
+struct PlayerBar<Actions: View>: View {
+    let close: () -> Void
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack {
+            Button("Done", action: close).modifier(PlayerActions())
+            Spacer(minLength: 24)
+            ViewThatFits(in: .horizontal) {
+                HStack { actions }.fixedSize()
+                Menu("More", systemImage: "ellipsis") { actions }
+            }
+            .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.glass)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .modifier(PlayerBarSwipe())
+    }
+}
+
+struct PlayerWindowButton: View {
+    @Environment(\.floatingPlayer) private var player
+    @Environment(\.floatingSession) private var id
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var windows
+    @Environment(FloatingWindow.self) private var window
+
+    var body: some View {
+        if windows, let player, let id, player.active?.id == id, player.canMinimize, player.page != nil {
+            Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                window.player = player
+                openWindow(id: "noodlet", value: id)
+            }
+            .help("Open in New Window")
+        }
     }
 }
 

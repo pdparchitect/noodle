@@ -26,11 +26,14 @@ shows it live from the Hub instead, and Noodle remembers which you chose. In a b
 may use on the Hub.
 In a live view, tap with two fingers to right-click.
 
-Swipe down from the top of a noodlet or live view, or tap the down arrow, to keep it
-in a corner while you chat. Drag the picture to another corner, or push it past an edge
-and pull the tab back when you want it. Tap the picture to return or × to close it.
+Swipe down from inside the top bar of a game, noodlet or live view to keep it
+in a corner while you chat. With VoiceOver, use the Minimize action.
+On iPad, you can also press Shift–Command–M. Drag the picture to another corner,
+or push it past an edge and pull the tab back when you want it. Tap the picture
+to return or × to close it.
 Games usually pause in the corner. Other noodlets can keep going, including their sound.
-On iPad, Open in New Window puts a noodlet running on the iPad beside your chat.
+To use a local noodlet beside your chat on iPad, choose Open in New Window
+in the top bar.
 On supported devices, Picture in Picture lets you watch a live stream over another app.
 Your own noodlets may pause when you leave Noodle.
 
@@ -51,7 +54,8 @@ in Noodle’s Settings to remove these results.
 Noodle's widgets open a chat in one tap. Bot shows one bot on the Home Screen or the
 Lock Screen; Bots shows the bots of All, a Hub or a space you made. Touch and hold a
 widget and choose Edit Widget to pick the bot or space. A short arc means a bot is
-working. Purple means it needs you. Latest First puts those requests first. The Lock
+working. Turn on Show Waiting for You to see a purple exclamation mark when a bot
+needs you. Latest First puts those requests first even when the mark is off. The Lock
 Screen can show how many bots are waiting. Updates depend on iOS and your Hub.
 A working ring disappears after 15 minutes without an update.
 
