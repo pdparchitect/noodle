@@ -82,6 +82,7 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     dispatcher.prepared = { [weak self] session in
       // Someone may have started watching before the page was there.
       if let streamer = session.liveView as? SurfaceStreamer { Self.passNotices(of: session, to: streamer) }
+      if !embedded { session.web?.revealRoot = session.dataRoot }
       session.web?.castChanged = { self?.objectWillChange.send() }
       session.web?.annotate = { [weak session] event in session.map { Self.annotate(event, in: $0) } ?? false }
     }

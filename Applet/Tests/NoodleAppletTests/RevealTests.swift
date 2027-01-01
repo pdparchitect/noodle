@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
 import AppletCore
 import XCTest
 
@@ -52,6 +53,30 @@ import XCTest
         let result = await reveal("A", in: runner)
         XCTAssertNotNil(result.1)
         XCTAssertTrue(shown.isEmpty)
+    }
+
+    func testRunningSessionRevealsItsSharedFile() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "Reveal." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let runtime = AppletRuntime(library: botLibrary(root: root, defaults: defaults), defaults: defaults)
+        defer { runtime.shutdown() }
+        var open = AppletRequest(.open)
+        open.owner = "author"
+        open.mode = "background"
+        open.path = try botNoodlet(htmlNoodlet("Disk"), named: "Disk", owner: "author", root: root)
+        let answer = try await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID).checked()
+        let id = try XCTUnwrap(answer.sessionID)
+        let session = try XCTUnwrap(runtime.sessions[id])
+        let runner = try XCTUnwrap(session.web)
+        let file = session.dataRoot.appendingPathComponent("note.txt")
+        try Data("shared".utf8).write(to: file)
+        runner.window.orderBack(nil)
+        try click(runner)
+        let answerToClick = await reveal("note.txt", in: runner)
+        XCTAssertEqual(answerToClick.0 as? Bool, true, answerToClick.1 ?? "")
+        XCTAssertEqual(shown.map(\.path), [file.path])
     }
 
     func testEachClickShowsOneItem() async throws {
