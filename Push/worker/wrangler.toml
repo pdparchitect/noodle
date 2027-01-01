@@ -37,6 +37,11 @@ name = "RING_LIMITER"
 namespace_id = "1242"
 simple = { limit = 30, period = 60 }
 
+[[ratelimits]]
+name = "ADDRESS_LIMITER"
+namespace_id = "1243"
+simple = { limit = 120, period = 60 }
+
 # Built from ../Dockerfile with Push/ as the context. Cloudflare runs linux/amd64 images.
 # lite is 1/16 vCPU and 256 MiB: enough for a few rings a minute; move to basic if measurements say so.
 [[containers]]

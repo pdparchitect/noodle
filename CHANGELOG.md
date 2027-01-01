@@ -16,6 +16,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+- Paired devices can find a Hub after its router changes address. Turn off encrypted address lookup in Hub settings.
 
 ## [0.122.0] - 2027-01-01
 

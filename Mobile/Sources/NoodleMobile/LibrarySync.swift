@@ -85,7 +85,7 @@ import HubLink
         // Quiet bookkeeping can run throughout a session. Give interactive
         // requests and bulk transfers five seconds without speculative work.
         switch request {
-        case .status, .subscribe, .markRead, .takeEffect, .ownerAway, .pushTopic, .callPush,
+        case .status, .addressReader, .subscribe, .markRead, .takeEffect, .ownerAway, .pushTopic, .callPush,
              .widgetAccess, .widgetBots, .bots, .people, .groups, .connections, .toolCatalog,
              .computers, .browsers, .noodlets, .hostedMembers, .linkCard, .usage, .activity, .watchActivity:
             return

@@ -320,6 +320,64 @@ final class LinkQUICConnection: @unchecked Sendable {
     }
 }
 
+/// One hostname in a connection race. Keep the original endpoint for the cache and route history.
+final class HubAddressRace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var next = 0
+    let addresses: [String]
+
+    init(_ host: String) {
+        var families = ([String](), [String]())
+        withUnsafeMutablePointer(to: &families) { pointer in
+            nq_resolve(host, pointer) { context, name, ipv6 in
+                guard let context, let name else { return }
+                let lists = context.assumingMemoryBound(to: ([String], [String]).self)
+                let address = String(cString: name)
+                if ipv6 != 0 { lists.pointee.0.append(address) }
+                else { lists.pointee.1.append(address) }
+            }
+        }
+        addresses = Self.ordered(ipv6: families.0, ipv4: families.1)
+    }
+
+    /// Each handshake occupies a worker until it returns. Limit a name to six distinct addresses.
+    static func ordered(ipv6: [String], ipv4: [String]) -> [String] {
+        var result: [String] = []
+        var six = ipv6.makeIterator(), four = ipv4.makeIterator()
+        while result.count < 6 {
+            let previous = result.count
+            while let address = six.next() {
+                if !result.contains(address) { result.append(address); break }
+            }
+            if result.count == 6 { break }
+            while let address = four.next() {
+                if !result.contains(address) { result.append(address); break }
+            }
+            if result.count == previous { break }
+        }
+        return result
+    }
+
+    var count: Int { addresses.count }
+
+    /// A refusal and the timer can arrive together. Only one may start the next address.
+    func start(_ index: Int = 0, attempt: @escaping @Sendable (String) -> Bool) {
+        guard index < count, lock.withLock({
+            guard next == index else { return false }
+            next += 1
+            return true
+        }) else { return }
+        if index + 1 < count {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
+                self.start(index + 1, attempt: attempt)
+            }
+        }
+        if !attempt(addresses[index]), index + 1 < count {
+            DispatchQueue.global().async { self.start(index + 1, attempt: attempt) }
+        }
+    }
+}
+
 /// The connection each device keeps to each Hub it talks to, and how one is made: every address
 /// at once, the first whose handshake shows the pinned key winning.
 enum LinkSessions {
@@ -389,6 +447,7 @@ enum LinkSessions {
     private final class Race: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<LinkQUICConnection, Error>?
+        private var timers: [HubRouteHistory.Timer] = []
         private var left: Int
         private var answered = false
         private var cancelled = false
@@ -396,6 +455,19 @@ enum LinkSessions {
         init(entrants: Int) { left = entrants }
 
         var isOpen: Bool { lock.withLock { continuation != nil } }
+
+        func begin(_ endpoint: LinkEndpoint, history: HubRouteHistory?) -> HubRouteHistory.Timer? {
+            lock.withLock {
+                guard continuation != nil, let history else { return nil }
+                let timer = history.begin(endpoint, .handshake)
+                timers.append(timer)
+                return timer
+            }
+        }
+
+        func expand(to count: Int) {
+            lock.withLock { left += count - 1 }
+        }
 
         func start(_ waiting: CheckedContinuation<LinkQUICConnection, Error>) -> Bool {
             lock.lock()
@@ -411,6 +483,7 @@ enum LinkSessions {
         func cancel() {
             let waiting = lock.withLock {
                 cancelled = true
+                timers.forEach { $0.finish(.cancelled) }
                 defer { continuation = nil }
                 return continuation
             }
@@ -418,12 +491,16 @@ enum LinkSessions {
         }
         /// The first connection wins; one that comes after it closes as it goes. When every address
         /// has failed, the Hub could not be reached, or did not answer at all.
-        func finish(_ connection: LinkQUICConnection?, answered: Bool) {
+        func finish(_ connection: LinkQUICConnection?, answered: Bool, timer: HubRouteHistory.Timer? = nil, expired: Bool = false) {
             lock.lock()
-            left -= 1
+            guard let waiting = continuation else { return lock.unlock() }
+            timer?.finish(connection != nil ? .connected : (answered ? .refused : .unanswered))
+            if !expired { left -= 1 }
             self.answered = self.answered || answered
-            guard let waiting = continuation, connection != nil || left == 0 else { return lock.unlock() }
+            guard connection != nil || left == 0 || expired else { return lock.unlock() }
             continuation = nil
+            // Only waiting rows change. Native shutdown may outlast the winning handshake by seconds.
+            timers.forEach { $0.finish(expired ? .unanswered : .cancelled) }
             let anyAnswered = self.answered
             lock.unlock()
             if let connection { return waiting.resume(returning: connection) }
@@ -461,40 +538,55 @@ enum LinkSessions {
             certificates[certificateKey] = made
             return made
         }
-        let milliseconds = Int32(clamping: timeout.components.seconds * 1_000 + timeout.components.attoseconds / 1_000_000_000_000_000)
+        let deadline = ContinuousClock.now + timeout
         let preferred = HubRouteHistory.current?.preferred(in: endpoints)
         let entrants = Array(Set(endpoints))
         let race = Race(entrants: entrants.count)
         return try await withTaskCancellationHandler {
             return try await withCheckedThrowingContinuation { continuation in
                 guard race.start(continuation) else { return }
+                // DNS and staggered attempts share the original connection timeout.
+                DispatchQueue.global().asyncAfter(deadline: .now() + max(0, timeout / .seconds(1))) { [weak race] in
+                    race?.finish(nil, answered: false, expired: true)
+                }
                 for endpoint in entrants {
                     let history = HubRouteHistory.current
                     let delay = preferred == nil || preferred == endpoint ? 0 : 35
                     DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(delay)) {
                         guard race.isOpen else { return }
-                        let timer = history?.begin(endpoint, .handshake)
-                        let pin = Unmanaged.passRetained(Pin(hubKey, trust: identity.peerTrust))
-                        defer { pin.release() }
-                        var answered: Int32 = 0
-                        var error = [CChar](repeating: 0, count: 256)
-                        let handle = nq_connect(endpoint.host, endpoint.port, pem.certificate, pem.key, identity.postQuantumPrivateKey == nil ? 0 : 1, { context, bytes, length in
-                            guard let context, let bytes else { return 0 }
-                            let pin = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue()
-                            return pin.verify(Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0
-                        }, pin.toOpaque(), milliseconds, &answered, &error, error.count)
-                        guard let handle else {
-                            timer?.finish(answered != 0 ? .refused : .unanswered)
-                            return race.finish(nil, answered: answered != 0)
+                        let routes = HubAddressRace(endpoint.host)
+                        guard routes.count > 0 else { return race.finish(nil, answered: false) }
+                        race.expand(to: routes.count)
+                        routes.start { address in
+                            guard race.isOpen else { return true }
+                            let remaining = deadline - ContinuousClock.now
+                            guard remaining > .zero else { return true }
+                            let milliseconds = Int32(clamping: remaining.components.seconds * 1_000 + remaining.components.attoseconds / 1_000_000_000_000_000)
+                            let timer = race.begin(endpoint, history: history)
+                            guard race.isOpen else { return true }
+                            let pin = Unmanaged.passRetained(Pin(hubKey, trust: identity.peerTrust))
+                            defer { pin.release() }
+                            var answered: Int32 = 0
+                            var error = [CChar](repeating: 0, count: 256)
+                            let handle = nq_connect(address, endpoint.port, pem.certificate, pem.key, identity.postQuantumPrivateKey == nil ? 0 : 1, { context, bytes, length in
+                                guard let context, let bytes else { return 0 }
+                                let pin = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue()
+                                return pin.verify(Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0
+                            }, pin.toOpaque(), milliseconds, &answered, &error, error.count)
+                            guard let handle else {
+                                race.finish(nil, answered: answered != 0, timer: timer)
+                                return false
+                            }
+                            guard let peer = pin.takeUnretainedValue().verified,
+                                  (try? identity.peerTrust.commit(peer.key, postQuantumKey: peer.postQuantumKey)) != nil else {
+                                nq_client_close(handle)
+                                race.finish(nil, answered: true, timer: timer)
+                                return false
+                            }
+                            race.finish(LinkQUICConnection(handle: handle, endpoint: endpoint, peer: peer, identity: identity),
+                                        answered: true, timer: timer)
+                            return true
                         }
-                        guard let peer = pin.takeUnretainedValue().verified,
-                              (try? identity.peerTrust.commit(peer.key, postQuantumKey: peer.postQuantumKey)) != nil else {
-                            timer?.finish(.refused)
-                            nq_client_close(handle)
-                            return race.finish(nil, answered: true)
-                        }
-                        timer?.finish(.connected)
-                        race.finish(LinkQUICConnection(handle: handle, endpoint: endpoint, peer: peer, identity: identity), answered: true)
                     }
                 }
             }

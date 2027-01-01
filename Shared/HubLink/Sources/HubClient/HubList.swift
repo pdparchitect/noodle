@@ -46,8 +46,8 @@ import Observation
     @ObservationIgnored private var following: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     /// `directory` holds each Hub's folder and key; `deviceName` is what the Hub lists this device as.
-    public init(directory: URL, deviceName: String) {
-        memberships = HubMemberships(directory: directory, deviceName: deviceName)
+    public init(directory: URL, deviceName: String, save: ((Data, URL) throws -> Void)? = nil) {
+        memberships = HubMemberships(directory: directory, deviceName: deviceName, save: save)
         syncChats()
     }
 

@@ -28,8 +28,24 @@ import ProductIdentity
     public private(set) var state = State.stopped
     /// An address the owner knows reaches this Mac, such as a domain or a forwarded port.
     public var manualAddress: String {
-        didSet { saveSettings() }
+        didSet { saveSettings(); publishAddresses() }
     }
+    /// Hubs without a Push transport never advertise lookup or contact the service.
+    public var addressLookup: Bool {
+        didSet {
+            guard addressLookup != oldValue else { return }
+            routerLeases.forEach { $0.useAddressLookup(addressLookup && addressTransport != nil) }
+            saveSettings()
+            publishAddresses()
+        }
+    }
+    @ObservationIgnored private let addressTransport: (any CallPushTransport)?
+    @ObservationIgnored private var renewal: Task<Void, Never>?
+    @ObservationIgnored private var published: [LinkAddressPublisher: [LinkEndpoint]] = [:]
+    @ObservationIgnored private var lastIssued: Int64 = 0
+    @ObservationIgnored private var publishing: [LinkAddressPublisher: (target: [LinkEndpoint], task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var nextRouterCheck = ContinuousClock.now
+
     /// Whether the Hub asks the router to forward its port, for devices away from home.
     public var opensRouterPort: Bool {
         didSet {
@@ -125,6 +141,7 @@ import ProductIdentity
     private struct Settings: Codable {
         var manualAddress: String
         var opensRouterPort: Bool?
+        var addressLookup: Bool?
         var uploadLimit: Int?
         var name: String?
         var alternatePort: UInt16?
@@ -175,6 +192,8 @@ import ProductIdentity
             callPusher = nil
         }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
+        addressTransport = callPushes
+        addressLookup = callPushes != nil && (settings?.addressLookup ?? true)
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
@@ -240,6 +259,7 @@ import ProductIdentity
                 }
                 state = .listening(port: boundPort)
                 watchNetwork()
+                publishAddresses()
                 break
             }
         } catch {
@@ -268,6 +288,7 @@ import ProductIdentity
         network?.stop()
         networkPath = nil
         state = .stopped
+        publishAddresses()
     }
 
     /// What invitations and paired devices are told to try, in order.
@@ -518,6 +539,7 @@ import ProductIdentity
     /// `network` names the interface and routers in use, when they are known.
     func networkChanged(to network: String? = nil) {
         networkChanges += 1
+        publishAddresses()
         guard let network, network != networkPath else { return }
         let isNew = networkPath != nil
         networkPath = network
@@ -629,6 +651,7 @@ import ProductIdentity
         (try? identity.get())?.peerTrust.setTemporaryPeers(Set(invitations.keys))
         gate.update(keys: Set(devices.map(\.key) + devices.compactMap(\.widgetKey)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
+        publishAddresses()
     }
 
     private func register(_ stream: any LinkServerStream) {
@@ -649,6 +672,9 @@ import ProductIdentity
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
+                // The shared subscription reports a device key, not where the device was.
+                // Check on every drop so we also catch a lost outside route.
+                self?.checkRouterSoon()
                 self?.bots?.hostsChanged()
                 HubLog.link.notice("\(who, privacy: .public) disconnected")
             }
@@ -1079,6 +1105,11 @@ import ProductIdentity
             access.setPushTopic(topic, for: try paired(key))
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
+        case .addressReader:
+            guard addressLookup, addressTransport != nil else { throw LinkError("Address lookup is off.") }
+            let publisher = try access.addressPublisher(for: paired(key))
+            publishAddresses()
+            return .addressReader(try publisher.reader)
         case .widgetAccess(let reader, let proof, let grant):
             let device = try paired(key)
             guard bots != nil else { throw LinkError(LinkProtocol.unknownRequest) }
@@ -1575,6 +1606,7 @@ import ProductIdentity
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
                           offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,
                           offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
+        if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
         result.widgetPushExpiresAt = device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
         return result
@@ -1594,15 +1626,25 @@ import ProductIdentity
         } else if opensRouterPort, let routerMapper { requests.append((port, routerMapper)) }
         for (port, mapper) in requests {
             let lease = RouterPortLease(port: port, mapper: mapper, checks: routerChecks) { [weak self] in self?.routerChanged() }
+            lease.useAddressLookup(addressLookup && addressTransport != nil)
             routerLeases.append(lease)
             await lease.open()
             guard ticket == listenerGeneration, case .listening = state else { lease.close(); return }
         }
     }
 
+    /// A burst of failed uploads or disconnected subscriptions needs one router check.
+    private func checkRouterSoon() {
+        guard addressLookup, addressTransport != nil, !routerLeases.isEmpty,
+              ContinuousClock.now >= nextRouterCheck else { return }
+        nextRouterCheck = .now + .seconds(1)
+        routerLeases.forEach { $0.checkSoon() }
+    }
+
     private func routerChanged() {
         networkChanges += 1
         router = routerLeases.first?.state ?? .off
+        publishAddresses()
     }
 
     private func closeRouterPort() {
@@ -1610,12 +1652,80 @@ import ProductIdentity
         routerLeases = []
         leases.forEach { $0.close() }
         router = .off
+        publishAddresses()
+    }
+
+    /// Reconcile each paired device independently. A changed mapping or removed pairing
+    /// takes effect immediately. Regular check-ins never postpone the renewal timer.
+    private func publishAddresses(renew: Bool = false) {
+        guard let addressTransport, let hub = try? identity.get(),
+              !published.isEmpty || !publishing.isEmpty || access.devices.contains(where: { $0.addressPublisher != nil }) else { return }
+        var next: [LinkAddressPublisher: [LinkEndpoint]] = [:]
+        if addressLookup, case .listening = state {
+            let candidates = LinkAddressReader.candidates(endpoints)
+            if !candidates.isEmpty {
+                for device in access.devices where access.user(for: device)?.isSuspended == false {
+                    if let publisher = device.addressPublisher { next[publisher] = candidates }
+                }
+            }
+        }
+        for publisher in Set(next.keys).union(published.keys).union(publishing.keys) {
+            let target = next[publisher] ?? []
+            if let waiting = publishing[publisher] {
+                guard waiting.target != target else { continue }
+                // Even a return to the last confirmed address needs a newer signature.
+                // A cancelled request may already have reached Push.
+                waiting.task.cancel()
+            } else if !renew, published[publisher] == target { continue }
+
+            let task = Task { [weak self] in
+                let deadline = ContinuousClock.now + .seconds(600)
+                var delay = 300
+                while !Task.isCancelled, let self {
+                    self.lastIssued = max(self.lastIssued + 1, Int64(self.now().timeIntervalSince1970 * 1000))
+                    guard let record = try? publisher.publish(target, issued: self.lastIssued, hub: hub),
+                          let body = try? JSONEncoder().encode(record) else {
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    let url = LinkCallPush.service.appendingPathComponent("v1/address/publish")
+                    let answer = try? await addressTransport.post(body, to: url, timeout: 2)
+                    guard !Task.isCancelled else { return }
+                    if answer?.status == 200 {
+                        self.published[publisher] = target.isEmpty ? nil : target
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    // A withdrawal needs no further attempts after expiry. On stop or
+                    // opt-out, send only the final withdrawal and leave Push alone.
+                    if target.isEmpty, !self.addressLookup || self.state == .stopped || ContinuousClock.now >= deadline {
+                        self.published[publisher] = nil
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    self.checkRouterSoon()
+                    do { try await Task.sleep(for: .milliseconds(Int.random(in: delay...delay * 3 / 2))) } catch { return }
+                    delay = min(30_000, delay * 2)
+                }
+            }
+            publishing[publisher] = (target, task)
+        }
+        if next.isEmpty {
+            renewal?.cancel()
+            renewal = nil
+        } else if renewal == nil {
+            renewal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(Int.random(in: 270...300))) } catch { return }
+                self?.renewal = nil
+                self?.publishAddresses(renew: true)
+            }
+        }
     }
 
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                            uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                                                            addressLookup: addressLookup, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
                               to: directory.appendingPathComponent("link.json"))
     }
 }

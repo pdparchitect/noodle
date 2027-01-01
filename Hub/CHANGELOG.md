@@ -9,6 +9,7 @@
 - Library keeps its last list while Applet restarts and clears it after confirmed removal.
 - Secrets stay with the owner.
 - Shared noodlets can save settings and progress separately for each person. Sharing again within 30 days restores their saves.
+- Hubs using Noodle Push can leave an encrypted internet address for each paired device. Turn off “Find This Hub Through Noodle Push” in settings to use direct addresses alone.
 
 ## [0.83.0] - 2027-01-01
 
