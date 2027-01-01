@@ -89,6 +89,8 @@ import Testing
         #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: false) == nil)
         #expect(ConsolePreview(library: library, source: source, isGame: false, chosen: true) == nil)
         #expect(ConsolePreview(library: library, source: .own(.noodlet(UUID())), isGame: true, chosen: true) == nil)
+        let card = LinkSource.card(conversationID: UUID(), attachmentID: id)
+        #expect(ConsolePreview(library: library, source: card, isGame: true, chosen: true) == nil)
         let download = ConsolePreview.canDownload(online: true, constrained: true)
         let missing = try await library.clip(of: id, allowDownload: download)
         #expect(missing == nil)

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- When a game downloads, the TV and phone both show its progress over the saved preview until the game appears.
+
+### What to Test
+
+- Start a game from Play, the Library and a conversation. Connect or disconnect a TV while it downloads. Check both screens through unpacking, startup and a failed download. With Reduce Motion on, the preview should stay still.
+
 ## [0.74.0] - 2027-01-01
 
 ### Added
