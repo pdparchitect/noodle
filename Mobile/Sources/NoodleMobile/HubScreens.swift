@@ -1294,11 +1294,6 @@ struct SettingsView: View {
                         }
                     }
                 }
-                if PerformanceReport.shared.enabled {
-                    Section {
-                        NavigationLink("Share Performance Report") { PerformanceReportPage() }
-                    }
-                }
                 Section("Noodlet Internet Access") { PhoneInternetSettings(chats: chats) }
                 if !noodlets.isEmpty {
                     Section("Noodlet Permissions") {

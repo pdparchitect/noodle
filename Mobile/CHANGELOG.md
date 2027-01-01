@@ -4,7 +4,6 @@
 
 ### Added
 
-- In TestFlight, review a local report of freezes, scrolling, memory use and noodlet frame rates in Settings. You choose whether to share it.
 - Tap a bot’s picture in a chat, Group Info or Library to find your groups with that bot, most recent first.
 
 ### Changed
@@ -18,10 +17,8 @@
 ### What to Test
 
 - Open chats and scroll during a burst of messages, first without widgets and then with Bots and Noodlets on the Home Screen. Change a pin or space and return to the Home Screen. Check the order, pictures and unread counts.
-
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
-- Scroll through a long chat, play a game, then close it. Open **Settings → Share Performance Report** and check the game name and figures. Make sure no chat text appears. Cancel sharing, choose **Delete Report** and check that the old entries are gone.
 
 ## [0.77.0] - 2027-01-02
 

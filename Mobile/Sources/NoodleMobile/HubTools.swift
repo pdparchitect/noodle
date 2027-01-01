@@ -1039,14 +1039,6 @@ struct LiveItem: Identifiable, Equatable {
     /// The card URL can suggest a local folder to look in while its attachment is authorised.
     var cardNoodletID: UUID?
     var streamOnly = false
-    // liveTitle can fall back to an attachment filename. Keep the original card title separate.
-    var cardTitle: String?
-    var performanceTitle: String {
-        guard kind == .noodlet else { return "" }
-        if case .own(.noodlet) = source { return title }
-        return cardTitle ?? ""
-    }
-
     static let needsPion = "Connect to Pion on your Mac to open this applet."
 
     @MainActor func streamsOnly(in library: HubLibrary) -> Bool {
@@ -1068,21 +1060,12 @@ extension LinkAttachment {
         liveKind == .noodlet && (card?.streamOnly == true || library.streamsOnly(cardNoodletID))
     }
 
-    /// Both the Hub and older cached cards can supply the attachment filename as a title.
-    var performanceCardTitle: String? {
-        guard liveKind == .noodlet, let title = card?.title else { return nil }
-        let file = URL(fileURLWithPath: filename)
-        guard title != filename, title != file.lastPathComponent,
-              title != file.deletingPathExtension().lastPathComponent else { return nil }
-        return title
-    }
-
     /// What its card opens; nil for what is not live.
     func live(in conversation: some HubConversation) -> LiveItem? {
         liveKind.map {
             LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
                      title: liveTitle, symbol: liveSymbol, image: card?.streamOnly == true ? nil : card?.image,
-                     cardNoodletID: cardNoodletID, streamOnly: card?.streamOnly == true, cardTitle: performanceCardTitle)
+                     cardNoodletID: cardNoodletID, streamOnly: card?.streamOnly == true)
         }
     }
 }
@@ -1108,7 +1091,6 @@ struct LiveSurfaceScreen: View {
     @State private var pip = StreamPicture()
     @Environment(\.scenePhase) private var scenePhase
     @State private var streamID: UUID?
-    @State private var performanceFrames = NoodletFrames()
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
@@ -1437,17 +1419,6 @@ struct LiveSurfaceScreen: View {
         .alert("Can’t Paste", isPresented: Binding(get: { feed.paste.problem != nil }, set: { if !$0 { feed.paste.problem = nil } })) {
             Button("OK") {}
         } message: { Text(feed.paste.problem ?? "") }
-        .onChange(of: PerformanceReport.shared.enabled, initial: true) { _, enabled in
-            guard item.kind == .noodlet else { return }
-            if enabled { performanceFrames.open(title: item.performanceTitle, streamed: true) }
-            else { performanceFrames.close() }
-            if channel != nil { observePictures() }
-        }
-        .onChange(of: PerformanceReport.shared.generation) {
-            performanceFrames.close()
-            if channel != nil { observePictures() }
-        }
-        .onChange(of: scenePhase, initial: true) { performanceFrames.setActive(scenePhase == .active) }
         .task { await follow() }
         // The phone turns sideways as a controller does.
         .onChange(of: small) {
@@ -1466,7 +1437,6 @@ struct LiveSurfaceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
-            performanceFrames.close()
             streamID = nil
             feed.paste.disconnect()
             pip.stop()
@@ -1489,17 +1459,6 @@ struct LiveSurfaceScreen: View {
             defer { findingSignIn = false }
             do { signInForm = try await chats.pairing.signInForm(item.source) }
             catch { signInProblem = error.localizedDescription }
-        }
-    }
-
-    private func observePictures() {
-        let tracking = performanceFrames.recording ? performanceFrames : nil
-        let usesViewport = streamOnly
-        guard usesViewport || tracking != nil else { feed.onDisplayed = nil; return }
-        feed.onDisplayed = { packet in
-            tracking?.displayed(packet.sequence)
-            guard usesViewport, !viewport.ready else { return }
-            viewport.display(sequence: packet.sequence, size: packet.size)
         }
     }
 
@@ -1536,9 +1495,14 @@ struct LiveSurfaceScreen: View {
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             self.channel = channel
-            if streamOnly { viewport = PionViewport() }
-            observePictures()
-            if streamOnly { layoutApplet() }
+            if streamOnly {
+                viewport = PionViewport()
+                feed.onDisplayed = { packet in
+                    guard !viewport.ready else { return }
+                    viewport.display(sequence: packet.sequence, size: packet.size)
+                }
+                layoutApplet()
+            }
             for try await frame in channel.frames {
                 guard !Task.isCancelled, streamID == id else { return }
                 if streamOnly, frame.first != SurfacePacket.formatByte, let reply = SurfaceViewportApplied(frame) {

@@ -2811,7 +2811,6 @@ struct AgentsView: View {
                 .listStyle(.plain)
             }
         }
-        .modifier(MeasureScrolling(list: true))
         // Emptied while searching, the list would shrink, and the results over it with it.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Over the list rather than in its place, so the search field keeps the list it belongs to.
@@ -2844,7 +2843,6 @@ struct AgentsView: View {
                         }
                     }
                 }
-                .modifier(MeasureScrolling(list: true))
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .background(Color(uiColor: .systemBackground))
@@ -4182,7 +4180,6 @@ struct ConversationScrolling: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(MeasureScrolling(list: false))
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(following.atBottom ? .bottom : .top, for: .sizeChanges)

@@ -18,7 +18,6 @@ struct NoodleMobileApp: App {
 
     init() {
         AppAudio.rest()
-        PerformanceCapture.start()
         let shared = AppGroup.hubs ?? URL.applicationSupportDirectory.appendingPathComponent("Hubs", isDirectory: true)
         let memberships = HubMemberships(directory: shared, deviceName: UIDevice.current.name)
         _hubs = State(initialValue: memberships)
@@ -88,14 +87,8 @@ struct NoodleMobileApp: App {
             .task { await hubs.stayConnected() }
             .onChange(of: phase, initial: true) { old, next in
                 hubs.setForeground(next == .active)
-                if next == .active {
-                    PerformanceReport.shared.foreground()
-                    BotWidgetPublisher.shared.observer.foreground()
-                }
-                if next == .background {
-                    PerformanceReport.shared.background()
-                    BotWidgetPublisher.shared.observer.flush()
-                }
+                if next == .active { BotWidgetPublisher.shared.observer.foreground() }
+                if next == .background { BotWidgetPublisher.shared.observer.flush() }
                 if old == .background { for hub in hubs.hubs { hub.resume() } }
             }
             .task { await CallPushes.shared.keepGrants(hubs) }
