@@ -210,6 +210,17 @@ private extension Spaces {
     }
 }
 
+enum WidgetLibraryState {
+    case loading, loaded, unreachable
+
+    /// Only the first Library response may still satisfy a tap on a missing item.
+    func discardMissingNoodlet(_ route: inout NotificationRoute?) -> String? {
+        guard route?.noodlet != nil, self != .loading else { return nil }
+        route = nil
+        return self == .unreachable ? "Couldn’t reach the Hub for this noodlet." : "This noodlet is no longer available."
+    }
+}
+
 /// The bots and groups this phone's user keeps on the Hub and their conversations, kept current from the Hub's events.
 @MainActor @Observable final class HubChats: HubPins {
     let pairing: HubPairing
@@ -229,6 +240,8 @@ private extension Spaces {
     var error: String?
     /// Whether the list is known: from the last sync saved on this phone, or from the Hub itself.
     private(set) var isLoaded = false
+    // Cached chats can be loaded before the first Library response, even when both lists are empty.
+    private(set) var libraryState = WidgetLibraryState.loading
     /// Keeps All's pins; those of the Hub's own space are its bots' and groups' `pinnedAt`.
     @ObservationIgnored private let spaceList: SpaceList
     /// When each conversation was last read on this phone. Nil until the first sync after installing, which
@@ -1278,6 +1291,7 @@ private extension Spaces {
         } catch let error where !Task.isCancelled {
             self.error = error.localizedDescription
             connectionProblem = error.localizedDescription
+            libraryState = .unreachable
         } catch {}
         isConnected = false
         return opened
@@ -1295,6 +1309,7 @@ private extension Spaces {
                 return
             } catch let error where !Task.isCancelled {
                 self.error = error.localizedDescription
+                libraryState = .unreachable
             } catch {
                 return
             }
@@ -1351,6 +1366,7 @@ private extension Spaces {
             return
         case .noodletsChanged:
             try await library.refresh()
+            libraryState = .loaded
             return
         case .usersChanged:
             usersChanges += 1
@@ -1418,7 +1434,12 @@ private extension Spaces {
         for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
         // Chats work even when the Hub cannot list tools.
         try? await loadTools()
-        try? await library.refresh()
+        do {
+            try await library.refresh()
+            libraryState = .loaded
+        } catch {
+            if !Task.isCancelled { libraryState = .unreachable }
+        }
         if !isLoaded { isLoaded = true }
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
@@ -2166,6 +2187,7 @@ struct AgentsView: View {
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
     @State private var openingItem: LibraryItem?
+    @State private var widgetNotice: String?
     @State private var creating = false
     @State private var creatingGroup = false
     @State private var search = ""
@@ -2213,9 +2235,9 @@ struct AgentsView: View {
         }
     }
 
-    var body: some View {
+    private var home: some View {
         let rows = rows
-        presentations(Group {
+        return presentations(Group {
             if layout == .split {
                 split(rows)
             } else {
@@ -2234,6 +2256,14 @@ struct AgentsView: View {
         .onChange(of: layout) { old, new in navigation.adapt(from: old, to: new) }
         .onChange(of: opening, initial: true, open)
         .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
+        .onChange(of: chats.map(\.libraryState)) { if opening?.noodlet != nil { open() } }
+        .alert(widgetNotice ?? "", isPresented: Binding(get: { widgetNotice != nil }, set: { if !$0 { widgetNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    var body: some View {
+        home
         // Pushes bring changes while the app runs; coming to the front asks as well.
         .task(id: phase == .active) {
             if phase == .active { await spaceSync?.fetch() }
@@ -3134,9 +3164,12 @@ struct AgentsView: View {
         guard let route = opening,
               let hub = chats.first(where: { PushTopic.topic(for: $0.pairing) == route.topic }) else { return }
         if let id = route.noodlet {
-            guard let item = HubChats.library(of: [hub]).first(where: { $0.listing.kind == .noodlet && $0.listing.id == id }) else { return }
-            opening = nil
-            openingItem = item
+            if let item = HubChats.library(of: [hub]).first(where: { $0.listing.kind == .noodlet && $0.listing.id == id }) {
+                opening = nil
+                openingItem = item
+            } else if let notice = hub.libraryState.discardMissingNoodlet(&opening) {
+                widgetNotice = notice
+            }
             return
         }
         guard let original = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }

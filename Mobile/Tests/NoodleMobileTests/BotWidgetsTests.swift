@@ -218,3 +218,17 @@ extension BotWidgetsTests {
         #expect(store.snapshot(try #require(store.folder("first"))) == nil)
     }
 }
+
+extension BotWidgetsTests {
+    @Test func missingNoodletWaitsOnlyUntilTheLibraryAnswersOrFails() {
+        let id = UUID()
+        for state in [WidgetLibraryState.loaded, .unreachable] {
+            var route: NotificationRoute? = NotificationRoute(topic: "hub", conversation: id, noodlet: id)
+            #expect(WidgetLibraryState.loading.discardMissingNoodlet(&route) == nil)
+            #expect(route?.noodlet == id)
+            #expect(state.discardMissingNoodlet(&route) != nil)
+            #expect(route == nil)
+            #expect(WidgetLibraryState.loaded.discardMissingNoodlet(&route) == nil)
+        }
+    }
+}

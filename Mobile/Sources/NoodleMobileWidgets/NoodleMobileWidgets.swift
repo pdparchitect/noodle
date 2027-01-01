@@ -258,7 +258,14 @@ struct BotsWidgetView: View {
     }
 
     private func updated(_ date: Date) -> some View {
-        Text("Updated \(date, style: .relative) ago").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+        Text("Updated \(Text.widgetAge(since: date)) ago").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
+private extension Text {
+    static func widgetAge(since date: Date) -> Text {
+        Text(.currentDate, format: .offset(to: date, allowedFields: [.year, .month, .day, .hour, .minute],
+                                           maxFieldCount: 1, sign: .never))
     }
 }
 
@@ -275,7 +282,7 @@ private struct StatusLine: View {
                     Text(activity.bot.name).font(.subheadline.weight(.semibold))
                     Spacer(minLength: 4)
                     if let date = activity.staleDate(now) ?? activity.row?.waiting?.since ?? activity.row?.statusSetAt {
-                        Text(date, style: .relative).font(.caption2).foregroundStyle(.secondary)
+                        Text.widgetAge(since: date).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 if let date = activity.staleDate(now) {
