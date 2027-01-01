@@ -1047,7 +1047,8 @@ import WinUI
             if pending.focusComposer { focusCreatedChat(pending.id) }
         }
         // A conversation deleted, here or elsewhere, gives way to the first.
-        if let selection, source.chat(selection) == nil, pending == nil {
+        let selectedChat = selection.flatMap(source.chat)
+        if selection != nil, selectedChat == nil, pending == nil {
             self.selection = nil
             self.sections = []
         }
@@ -1055,6 +1056,8 @@ import WinUI
         if sections != self.sections || archived != self.archived || pinSpace != pinSpaceID {
             let badgesOnly = pinSpace == pinSpaceID && archived == self.archived && sections.count == self.sections.count
                 && zip(sections, self.sections).allSatisfy { $0.canUpdateBadges(from: $1) }
+            let edit = !badgesOnly && pinSpace == pinSpaceID && archived == self.archived && draggedPin == nil
+                ? ChatSection.singleEdit(from: self.sections, to: sections) : nil
             pinSpaceID = pinSpace
             self.sections = sections
             self.archived = archived
@@ -1064,6 +1067,20 @@ import WinUI
                         guard let item = sidebarItems[row.id], (item.infoBadge != nil) != row.isUnread else { continue }
                         item.infoBadge = row.isUnread ? InfoBadge() : nil
                     }
+                }
+            } else if let edit, let items = navigation.menuItems, Int(items.size) > edit.from,
+                      let previous = items.getAt(UInt32(edit.from)) as? ConversationItem,
+                      previous.conversationID == edit.row.id {
+                contextMenus[edit.row.id] = nil
+                let replacement = item(for: edit.row)
+                if edit.from == edit.to {
+                    items.setAt(UInt32(edit.to), replacement)
+                } else {
+                    items.removeAt(UInt32(edit.from))
+                    items.insertAt(UInt32(edit.to), replacement)
+                }
+                if page == nil, let selection, let selected = sidebarItems[selection] {
+                    navigation.selectedItem = selected
                 }
             } else {
                 fillPane()
@@ -1082,7 +1099,7 @@ import WinUI
             if let handle { notifier.setBadge(unread, on: handle) }
         }
         for (id, opened) in windows { opened.refresh(source.chat(id)) }
-        if let selection, let chat = source.chat(selection) {
+        if let selection, let chat = selectedChat?.id == selection ? selectedChat : source.chat(selection) {
             conversation.show(chat)
         } else if space?.ids != nil && selection == nil {
             source.show(nil)

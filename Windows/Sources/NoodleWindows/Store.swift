@@ -153,9 +153,10 @@ import ProductIdentity
     /// The calls this PC's bots hold for approval, one bot's calls to one tool together, then pinned, bots and groups.
     var sections: [ChatSection] {
         guard let store else { return [] }
+        let detail = ConversationRowDetail.shown
         return [ChatSection(title: "Approvals", rows: approvalRows(in: store))].filter { !$0.rows.isEmpty }
             + [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
-                ChatSection(title: title, rows: list.map { row($0, in: store) })
+                ChatSection(title: title, rows: list.map { row($0, in: store, detail: detail) })
             }
     }
 
@@ -245,15 +246,16 @@ import ProductIdentity
         }
     }
 
-    private func row(_ conversation: BotConversation, in store: Store) -> ChatRow {
+    private func row(_ conversation: BotConversation, in store: Store, detail: ConversationRowDetail = .shown) -> ChatRow {
+        let members = conversation.participantIDs.compactMap(store.agent)
         let isArchived = store.archived.contains { $0.id == conversation.id }
-        return ChatRow(id: conversation.id.uuidString, title: conversation.title(among: store.agents),
+        return ChatRow(id: conversation.id.uuidString, title: conversation.title(among: members),
                        lastActivity: store.lastMessageDate(of: conversation), picture: store.picture(of: conversation),
                        isUnread: !isArchived && unreadIDs.contains(conversation.id), isWorking: working.contains(conversation.id),
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
-                       tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"),
-                       detail: store.line(for: conversation),
-                       pause: runtime?.pause(of: conversation, among: store.agents, namingSuspended: false))
+                       tip: [store.about(conversation), store.statusText(of: conversation)].compactMap { $0 }.joined(separator: "\n"),
+                       detail: store.line(for: conversation, detail: detail),
+                       pause: runtime?.pause(of: conversation, among: members, namingSuspended: false))
     }
 
     var emptyState: (title: String, detail: String) {
@@ -427,6 +429,9 @@ struct Store: Sendable {
     /// Archived bots' conversations and archived groups, listed apart.
     let archived: [BotConversation]
     let unread: Set<UUID>
+    /// Built with the snapshot, away from the UI thread on refresh.
+    private let agentsByID: [UUID: AgentRecord]
+    private let directChat: [UUID: String]
     private let messagesByConversation: [UUID: [ChatMessage]]
     private let attachmentsByID: [UUID: ConversationAttachment]
 
@@ -452,6 +457,11 @@ struct Store: Sendable {
         pinned = sections.pinned
         bots = sections.rest.filter { $0.kind == .direct }
         groups = sections.rest.filter { $0.kind == .group }
+        agentsByID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        directChat = Dictionary((pinned + bots + archived).compactMap { chat -> (UUID, String)? in
+            guard chat.kind == .direct, chat.participantIDs.count == 1, let id = chat.participantIDs.first else { return nil }
+            return (id, chat.id.uuidString)
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     var conversations: [BotConversation] { pinned + bots + groups }
@@ -460,11 +470,11 @@ struct Store: Sendable {
         conversations.first { $0.id == id } ?? archived.first { $0.id == id }
     }
 
-    func agent(_ id: UUID) -> AgentRecord? { agents.first { $0.id == id } }
+    func agent(_ id: UUID) -> AgentRecord? { agentsByID[id] }
 
     /// The bot's own conversation, by the ID the sidebar knows it by.
     func chat(of agent: UUID) -> String? {
-        (conversations + archived).first { $0.kind == .direct && $0.participantIDs == [agent] }?.id.uuidString
+        directChat[agent]
     }
 
     func messages(in conversation: BotConversation) -> [ChatMessage] { messagesByConversation[conversation.id] ?? [] }
@@ -478,7 +488,7 @@ struct Store: Sendable {
 
     func picture(of conversation: BotConversation) -> Picture {
         guard conversation.kind == .direct else { return .group(conversation.id) }
-        return conversation.participants(among: agents).first.map { picture($0) } ?? .person(conversation.title(among: agents))
+        return conversation.participantIDs.lazy.compactMap(agent).first.map { picture($0) } ?? .person(conversation.title(among: agents))
     }
 
     func picture(of author: MessageAuthor) -> Picture {
@@ -490,32 +500,39 @@ struct Store: Sendable {
         .bot(id: agent.id, symbol: agent.avatarSymbolName, colour: agent.avatarColorIndex ?? agent.accentSeed, image: agent.avatarImageData)
     }
 
+    /// A tooltip only needs the text. Read the heartbeat setting for the
+    /// stale indicator in the open chat, once instead of for every row.
+    func statusText(of conversation: BotConversation) -> String? {
+        guard conversation.kind == .direct, let bot = conversation.participantIDs.lazy.compactMap(agent).first,
+              let status = bot.status, !status.isEmpty else { return nil }
+        return bot.statusSetAt.map { "\(status) \u{00B7} set \($0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))" } ?? status
+    }
+
     /// A direct conversation's bot status and when it was set, stale once older than the bot's heartbeat.
     func statusLine(of conversation: BotConversation, now: Date = Date()) -> (line: String, isStale: Bool)? {
-        guard conversation.kind == .direct, let bot = conversation.participants(among: agents).first,
-              let status = bot.status, !status.isEmpty else { return nil }
+        guard let line = statusText(of: conversation),
+              let bot = conversation.participantIDs.lazy.compactMap(agent).first else { return nil }
         let heartbeat = TimeInterval(AgentHeartbeatConfiguration.load(from: .standard).intervalMinutes * 60)
-        let line = bot.statusSetAt.map { "\(status) \u{00B7} set \($0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))" } ?? status
         return (line, bot.isStatusStale(at: now, after: heartbeat))
     }
 
     /// The line under the conversation's name in the sidebar, as the Mac decides it.
-    func line(for conversation: BotConversation) -> String {
+    func line(for conversation: BotConversation, detail: ConversationRowDetail = .shown) -> String {
         let messages = messages(in: conversation)
-        return ConversationRowDetail.shown.line(for: conversation,
-                                                agent: conversation.kind == .direct ? conversation.participants(among: agents).first : nil,
-                                                messages: messages, latestMessage: ConversationRowDetail.latestMessage(in: messages))
+        return detail.line(for: conversation,
+                           agent: conversation.kind == .direct ? conversation.participantIDs.lazy.compactMap(agent).first : nil,
+                           messages: messages, latestMessage: ConversationRowDetail.latestMessage(in: messages))
     }
 
     /// What the bot or group is for.
     func about(_ conversation: BotConversation) -> String? {
-        conversation.kind == .direct ? conversation.participants(among: agents).first?.publicDescription : conversation.publicDescription
+        conversation.kind == .direct ? conversation.participantIDs.lazy.compactMap(agent).first?.publicDescription : conversation.publicDescription
     }
 
     /// What the bot is for, or which bots are in the group.
     func detail(of conversation: BotConversation) -> String? {
         conversation.kind == .direct
-            ? conversation.participants(among: agents).first?.publicDescription
+            ? conversation.participantIDs.lazy.compactMap(agent).first?.publicDescription
             : conversation.shownParticipants(among: agents).map(\.displayName).joined(separator: ", ")
     }
 

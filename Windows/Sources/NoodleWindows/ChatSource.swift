@@ -222,6 +222,34 @@ struct ChatSection: Equatable {
     var more: String? = nil
     var elsewhere: String? = nil
 
+    /// One status change or reply can replace a row and move it toward the
+    /// front. Include section headers and footers in the NavigationView offsets.
+    struct Edit {
+        let from: Int
+        let to: Int
+        let row: ChatRow
+    }
+
+    static func singleEdit(from old: [Self], to new: [Self]) -> Edit? {
+        guard old.count == new.count else { return nil }
+        var offset = 0
+        var edit: Edit?
+        for (before, after) in zip(old, new) {
+            guard before.title == after.title, before.more == after.more, before.elsewhere == after.elsewhere,
+                  before.rows.count == after.rows.count else { return nil }
+            let a = before.rows, b = after.rows
+            offset += 1
+            if let first = a.indices.first(where: { a[$0] != b[$0] }) {
+                guard edit == nil, let source = a[first...].firstIndex(where: { $0.id == b[first].id }),
+                      a[first..<source].elementsEqual(b[(first + 1)..<(source + 1)]),
+                      a[(source + 1)...].elementsEqual(b[(source + 1)...]) else { return nil }
+                edit = Edit(from: offset + source, to: offset + first, row: b[first])
+            }
+            offset += a.count + (after.more == nil ? 0 : 1) + (after.elsewhere == nil ? 0 : 1)
+        }
+        return edit
+    }
+
     /// A read receipt changes the badge without replacing the row or reloading its picture.
     func canUpdateBadges(from old: ChatSection) -> Bool {
         guard title == old.title, more == old.more, elsewhere == old.elsewhere, rows.count == old.rows.count else { return false }

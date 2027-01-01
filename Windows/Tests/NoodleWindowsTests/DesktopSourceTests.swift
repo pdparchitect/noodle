@@ -27,6 +27,27 @@ struct DesktopSourceTests {
         #expect(!ChatSection(title: "Bots", rows: [unread, b]).canUpdateBadges(from: original))
     }
 
+    @Test func oneReplyMovesOnlyItsOwnRowAndAccountsForHeadersAndFooters() {
+        let pinned = ChatSection(title: "Pinned", rows: [row("p", 0)], more: "More", elsewhere: "Other")
+        let a = row("a", 3), b = row("b", 2), c = row("c", 1)
+        let old = [pinned, ChatSection(title: "Bots", rows: [a, b, c])]
+        func edit(_ rows: [ChatRow]) -> ChatSection.Edit? {
+            ChatSection.singleEdit(from: old, to: [pinned, ChatSection(title: "Bots", rows: rows)])
+        }
+        var changed = b
+        changed.detail = "Working"
+        #expect(edit([a, changed, c])?.from == 6)
+        #expect(edit([a, changed, c])?.to == 6)
+        let reply = edit([row("c", 4), a, b])
+        #expect(reply?.from == 7)
+        #expect(reply?.to == 5)
+        #expect(reply?.row.id == "c")
+        #expect(edit([c, a, changed]) == nil)
+        #expect(edit([a, b]) == nil)
+        #expect(edit([a, b, row("d", 1)]) == nil)
+        #expect(ChatSection.singleEdit(from: old, to: old.reversed()) == nil)
+    }
+
     @Test func clipboardFileKeepsItsNameAndCannotChangeTheOriginal() throws {
         let manager = FileManager.default
         let source = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
