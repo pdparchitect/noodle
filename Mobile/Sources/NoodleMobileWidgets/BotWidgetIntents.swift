@@ -76,7 +76,7 @@ struct WidgetOrders: DynamicOptionsProvider {
 
 struct BotsWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Bots"
-    static let description = IntentDescription("Choose the space whose bots to show.")
+    static let description = IntentDescription("Picked bots come first. Space and Order fill the remaining places.")
 
     @Parameter(title: "Space")
     var space: SpaceEntity?
@@ -137,7 +137,7 @@ struct Categories: DynamicOptionsProvider {
 
 struct NoodletsIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Noodlets"
-    static let description = IntentDescription("Pick a space or choose your own noodlets. Picked noodlets override the other filters and can be private.")
+    static let description = IntentDescription("Picked noodlets come first and can be private. Your filters fill the remaining places.")
     @Parameter(title: "Space") var space: SpaceEntity?
     @Parameter(title: "Show", default: .latest, optionsProvider: WidgetOrders()) var order: WidgetChoice
     @Parameter(title: "Picked Noodlets") var picks: [NoodletWidgetEntity]?

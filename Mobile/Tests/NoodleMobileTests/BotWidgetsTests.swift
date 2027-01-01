@@ -184,7 +184,7 @@ extension BotWidgetsTests {
         #expect(WidgetLink(url: a.url) == nil)
     }
 
-    @Test func explicitPicksOverrideSpaceCategoryAndOrderUntilCleared() throws {
+    @Test func picksComeFirstAndFiltersFillRemainingPlaces() throws {
         let a = Self.bot("Scout"), b = Self.bot("Nova", hub: "two")
         let first = WidgetNoodlet(hub: a.hub, uuid: UUID(), title: "A", category: "games",
                                   isPrivate: false, spaces: ["one"], artwork: "a")
@@ -197,6 +197,11 @@ extension BotWidgetsTests {
             #expect(picked == [second, first])
             let bots = shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [b.id, a.id, b.id])
             #expect(bots?.map(\.bot.id) == [b.id, a.id])
+            let games = shelf.noodlets(in: "one", category: "Games", order: mode, picks: [second.id])
+            #expect(games == (mode == .picked ? [second] : [second, first]))
+            let rows = shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [b.id])
+            #expect(rows?.map(\.bot.id) == (mode == .picked ? [b.id] : [b.id, a.id]))
+            #expect(shelf.noodlets(in: "one", category: "Tools", order: mode, picks: [second.id]) == [second])
             if mode != .picked {
                 #expect(shelf.noodlets(in: "one", category: "Games", order: mode, picks: []) == [first])
                 #expect(shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [])?.map(\.bot.id) == [a.id])
@@ -204,7 +209,7 @@ extension BotWidgetsTests {
         }
         #expect(shelf.noodlets(in: "one", category: "Tools", order: .latest, picks: []).isEmpty)
         #expect(shelf.noodlets(in: "two", category: "All", order: .space, picks: []).isEmpty)
-        #expect(shelf.noodlets(in: "one", category: "All", order: .latest, picks: ["gone"]).isEmpty)
+        #expect(shelf.noodlets(in: "one", category: "All", order: .latest, picks: ["gone"]) == [first])
         #expect(shelf.selectedNoodlet(nil) == nil)
         #expect(shelf.selectedNoodlet("gone") == nil)
         #expect(shelf.selectedNoodlet(second.id) == second)

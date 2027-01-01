@@ -172,9 +172,9 @@ struct BotsProvider: AppIntentTimelineProvider {
     private func entries(for configuration: BotsWidgetIntent, refresh: Bool) async -> [BotsEntry] {
         let shelf = Shelf.load()
         let picks = configuration.picks?.map(\.id) ?? []
-        let space = picks.isEmpty ? (configuration.space ?? .all) : SpaceEntity.all
-        let name = picks.isEmpty ? (shelf.spaces.first { $0.id == space.id }?.name ?? space.name) : "Picked Bots"
-        let snapshots = await BotWidgetShelf.configured()?.snapshots(for: shelf, space: space.id, refresh: refresh) ?? [:]
+        let space = configuration.space ?? .all
+        let name = configuration.order == .picked ? "Picked Bots" : (shelf.spaces.first { $0.id == space.id }?.name ?? space.name)
+        let snapshots = await BotWidgetShelf.configured()?.snapshots(for: shelf, space: picks.isEmpty ? space.id : WidgetSpace.allID, refresh: refresh) ?? [:]
         let now = Date()
         let dates = Set(snapshots.values.map { $0.heardAt.addingTimeInterval(LinkWidgetBot.workingLifetime) }.filter { $0 > now })
         return ([now] + dates.sorted()).map { date in

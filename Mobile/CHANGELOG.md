@@ -17,7 +17,7 @@
 
 ### Changed
 
-- The Bots and Noodlets widgets show your picks in the order you choose, even across spaces and categories. Clear the picks to use the other settings again.
+- The Bots and Noodlets widgets show your picks in the order you choose, even across spaces and categories. Your other settings fill the remaining places without repeating a pick. Widgets still set to Picked show only your picks.
 - Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
 - Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
 - Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items. Downloads resume after five quiet seconds when you send a message or transfer files.
@@ -26,7 +26,7 @@
 
 ### What to Test
 
-- Pick two bots or noodlets from different spaces with Latest First selected. Reverse the picks and change the space and category, then clear the picks and check that the filters apply again. Check an existing Picked widget after updating.
+- Pick two bots or noodlets from different spaces with Latest First selected. Reverse the picks and check they stay first. Change Space, Category and Show or Order and check that the remaining places follow those settings without duplicates. Clear the picks and check that private noodlets disappear. After updating, an existing Picked widget should still show only its picks.
 - Add a Noodlet widget in each size. Check the empty hint, choose a private noodlet, toggle Show Name and tap different parts of the widget to open it.
 - Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
 - On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.

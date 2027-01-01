@@ -62,8 +62,10 @@ A working ring disappears after 15 minutes without an update.
 Add Noodlet to open one noodlet with a tap. Choose its icon in the small size
 or its preview in medium and large. Show Name turns the title on or off.
 
-Add Noodlets for a grid or preview. In Noodlets and Bots, picks take priority
-over the order, space and category. Clear the picks to use those settings again.
+Add Noodlets for a grid or preview. In Noodlets and Bots, your picks
+come first in the order you choose, even across spaces. Show or Order, Space
+and Category fill the remaining places without repeating a pick. Older widgets
+still set to Picked show only your picks.
 Private noodlets appear only when you choose them explicitly.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
