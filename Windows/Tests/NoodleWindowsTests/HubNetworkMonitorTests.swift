@@ -10,6 +10,20 @@ import WinSDK
 @testable import NoodleWindowsApp
 
 @MainActor struct HubNetworkMonitorTests {
+    @Test func concurrentIdentityCreatorsKeepTheSameKeys() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = root.appendingPathComponent("identity")
+        try await withThrowingTaskGroup(of: LinkIdentity.self) { group in
+            for _ in 0..<8 { group.addTask { try LinkIdentity.loadOrCreate(at: key) } }
+            let first = try #require(try await group.next())
+            for try await other in group {
+                #expect(other.publicKey == first.publicKey)
+                #expect(other.postQuantumPrivateKey?.publicKey.rawRepresentation == first.postQuantumPrivateKey?.publicKey.rawRepresentation)
+            }
+        }
+    }
+
     @Test func listenerReportsUnwritableKeyBeforeStarting() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

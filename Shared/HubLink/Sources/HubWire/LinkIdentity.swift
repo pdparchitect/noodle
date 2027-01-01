@@ -162,9 +162,15 @@ private func storedKey(at url: URL, create: () throws -> Data) throws -> Data {
     let folder = url.deletingLastPathComponent()
     try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let temporary = folder.appendingPathComponent(".\(UUID().uuidString)")
+    #if os(Windows)
+    // createFile performs another atomic replacement, which can fail during concurrent process starts.
+    // This private staging file only needs an exclusive write. The move below publishes it once.
+    try create().write(to: temporary, options: .withoutOverwriting)
+    #else
     guard files.createFile(atPath: temporary.path, contents: try create(), attributes: [.posixPermissions: 0o600]) else {
         throw LinkError("Could not save the authentication key.")
     }
+    #endif
     defer { try? files.removeItem(at: temporary) }
     do {
         #if os(Windows)
