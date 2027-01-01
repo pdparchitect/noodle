@@ -39,9 +39,12 @@ for address in 127.0.0.1 "$lan"; do
     listeners+=($!)
 done
 sleep 2
-for address in 127.0.0.1 "$lan"; do
-    [[ $(curl --noproxy '*' -fsS --max-time 5 "http://$address:18473/check") == noodle-trial ]]
-done
+served() {
+    for address in 127.0.0.1 "$lan"; do
+        [[ $(curl --noproxy '*' -fsS --max-time 5 "http://$address:18473/check") == noodle-trial ]] || return 1
+    done
+}
+served
 "$work/ncomputerd/ncomputerd" --config "$config" &
 daemon=$!
 for _ in {1..30}; do
@@ -85,6 +88,8 @@ GUEST
         if [[ $answer == *NOODLE-ubuntu-24.04-x86_64* ]]; then
             echo "Ubuntu 24.04 x86_64 answered, downloaded data over HTTPS and could not reach the host's loopback."
             computer close --computer Trial --terminal "$terminal"
+            # The guest's refusal counts only while both addresses still answer here.
+            served || return 1
             return 0
         fi
         sleep 3

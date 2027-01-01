@@ -2,16 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-
-- Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
-- Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
-
-### What to Test
-
-- Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
-- On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.
-
 ## [0.76.0] - 2027-01-01
 
 ### Added
@@ -26,12 +16,16 @@
 
 ### Changed
 
+- Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
+- Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
 - Library and Play show saved items while each Hub catches up, even with hundreds of chats. On an unmetered connection, the app prepares still previews after chat updates, starting with recent items. Downloads resume after five quiet seconds when you send a message or transfer files.
 - Home stays above the in-game cards in Play. Tap it or press Up and A to return to Play.
 - Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Secrets still need a connection.
 
 ### What to Test
 
+- Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
+- On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.
 - Open a Pion applet, turn the phone sideways and switch between Wide View and Phone View. Tap a control after each change. Try pinching to zoom on a fixed-width applet. Disconnect and check for a message asking you to reconnect to Pion. Check that no preview appears in widgets or search.
 - On iPhone and iPad, ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, check that only the owner sees account names.
 - Send a message during preview downloads. Check that they resume on Wi-Fi without reopening Library. Switch to mobile data while scrolling and check that visible pictures still load.
