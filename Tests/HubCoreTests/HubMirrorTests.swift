@@ -591,18 +591,28 @@ import XCTest
         let f = try await fixture(), mirror = f.mirror()
         let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
         let id = bot.conversationID
+        let offline = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Coffee?")
         let reply = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: id, body: "Tea?")
         f.hub.bots.checkForChanges()
         await mirror.sync()
         let local = try XCTUnwrap(mirror.localConversation(remote: id))
-        let cursor = LinkReactionCursor(sequence: 1, changeID: UUID())
+        var savedCursor = LinkReactionCursor(sequence: 0, changeID: nil)
         let tea = ReactionPart(text: "Tea?")
         for localSend in [false, true] {
             let emoji = localSend ? "🎉" : "👍"
+            let cursor = LinkReactionCursor(sequence: savedCursor.sequence + 2, changeID: UUID())
             var pages = 0
             try await mirror.syncReactions(in: id, advertised: cursor) { request in
                 guard case .reactionSync(let query) = request else { throw LinkError("Expected reaction sync.") }
+                XCTAssertEqual(query.after, savedCursor)
                 pages += 1
+                if pages == 3 {
+                    XCTAssertNil(query.continuation)
+                    return .reactionPage(.init(cursor: cursor, reset: true, items: [
+                        .init(messageID: offline.id, reactions: [.init(author: .you, emoji: emoji)]),
+                        .init(messageID: reply.id, reactions: [.init(author: .you, emoji: emoji, part: tea)])
+                    ]))
+                }
                 if query.continuation == nil {
                     return .reactionPage(.init(cursor: cursor, reset: true, items: [
                         .init(messageID: reply.id, reactions: [])
@@ -621,7 +631,10 @@ import XCTest
                 }
                 return .reactionPage(.init(cursor: cursor, reset: true, items: [], continuation: nil))
             }
-            XCTAssertEqual(pages, 2)
+            XCTAssertEqual(pages, 3)
+            savedCursor = cursor
+            let repaired = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == offline.id })
+            XCTAssertEqual(repaired.reactions?.map(\.emoji), [emoji])
             let saved = try XCTUnwrap(f.local.loadMessages(conversationID: local).first { $0.id == reply.id })
             XCTAssertEqual(saved.reactions?.map(\.emoji), [emoji])
             XCTAssertEqual(saved.reactions?.compactMap(\.part), [tea])

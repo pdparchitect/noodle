@@ -6,6 +6,10 @@
 
 - Use `/react` to choose a paragraph or file in a message. Its reactions appear directly below it.
 
+### Fixed
+
+- Reactions on older messages now catch up when you reconnect to your Hub.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added

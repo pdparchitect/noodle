@@ -74,6 +74,7 @@ struct ChatsCache: Codable, Sendable {
     var start: [UUID: Int]?
     var computers: [LinkComputer]?
     var browsers: [LinkBrowser]?
+    var reactionCursors: [UUID: LinkReactionCursor]?
 
     /// Apply only this window's edits to the shared copy. Messages and their paging positions belong together.
     func applyingChanges(since previous: ChatsCache, to latest: ChatsCache) -> ChatsCache {
@@ -83,7 +84,10 @@ struct ChatsCache: Codable, Sendable {
         if computers != previous.computers { result.computers = computers }
         if browsers != previous.browsers { result.browsers = browsers }
         for id in Set(previous.conversations.keys).union(conversations.keys)
-        where previous.conversations[id] != conversations[id] || previous.read[id] != read[id] || previous.start?[id] != start?[id] {
+        where previous.conversations[id] != conversations[id] || previous.read[id] != read[id] || previous.start?[id] != start?[id]
+            || previous.reactionCursors?[id] != reactionCursors?[id] {
+            if result.reactionCursors == nil { result.reactionCursors = [:] }
+            result.reactionCursors?[id] = reactionCursors?[id]
             result.conversations[id] = conversations[id]
             result.read[id] = read[id]
             if result.start == nil { result.start = [:] }
@@ -297,6 +301,7 @@ enum WidgetLibraryState {
     @ObservationIgnored private let cacheFile: ChatsCacheFile
 
     @ObservationIgnored private let cacheWriter = UUID()
+    @ObservationIgnored private var reactionSync = HubReactionSync()
     @ObservationIgnored private var previousCache = ChatsCache(agents: [], groups: [], conversations: [:], read: [:])
 
     /// Voice calls with this Hub's bots, which the Hub runs.
@@ -386,6 +391,7 @@ enum WidgetLibraryState {
             groups = cache.groups ?? []
             conversations = cache.conversations
             read = cache.read
+            reactionSync = HubReactionSync(cursors: cache.reactionCursors ?? [:])
             start = cache.start ?? [:]
             computers = pairing.keptPictures(cache.computers ?? [])
             browsers = pairing.keptPictures(cache.browsers ?? [])
@@ -877,7 +883,8 @@ enum WidgetLibraryState {
             return copy
         }
         let snapshot = ChatsCache(agents: saved, groups: groups, conversations: conversations, read: read, start: start,
-                                  computers: computers.map(\.withoutPicture), browsers: browsers.map(\.withoutPicture))
+                                  computers: computers.map(\.withoutPicture), browsers: browsers.map(\.withoutPicture),
+                                  reactionCursors: reactionSync.cursors)
         cacheFile.save(snapshot, since: previousCache, writer: cacheWriter)
         previousCache = snapshot
         let targets = shareTargets
@@ -1160,6 +1167,7 @@ enum WidgetLibraryState {
         Task { await ConversationSuggestions.forget([key]) }
         setMessages(nil, of: conversation.conversationID)
         read[conversation.conversationID] = nil
+        reactionSync.forget(conversation.conversationID)
         linkPreviews.forget(conversation.conversationID)
         if seen?.removeValue(forKey: conversation.conversationID) != nil { saveSeen(updating: conversation.conversationID) }
         if isPinned(conversation) { try? togglePin(conversation) }
@@ -1441,6 +1449,7 @@ enum WidgetLibraryState {
             toolCards.changed(message)
             // Only a message already here; a new one arrives with its conversation's change.
             guard conversations[message.conversationID]?.contains(where: { $0.id == message.id }) == true else { return }
+            reactionSync.changed(message.conversationID)
             settle([message])
             merge([message], into: message.conversationID)
         case .botPhase(let id, let phase):
@@ -1513,6 +1522,7 @@ enum WidgetLibraryState {
             conversationID: conversation.conversationID, messageID: message.id, emoji: emoji, present: present, part: part))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
+        reactionSync.changed(conversation.conversationID)
         merge([changed], into: conversation.conversationID)
         saveCache()
     }
@@ -1528,7 +1538,7 @@ enum WidgetLibraryState {
         // A Hub from before groups does not know the request; it has none to show.
         let listed = (try? await listGroups()) ?? []
         async let faces: Void = fillPictures()
-        let failure = await loadConversations(bots.map(\.conversationID) + listed.map(\.id))
+        let failure = await loadChats(bots: bots, groups: listed)
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
         try Task.checkCancellation()
         forgetGone()
@@ -1567,7 +1577,7 @@ enum WidgetLibraryState {
     private func loadGroups() async throws -> Error? {
         let listed = try await listGroups()
         async let faces: Void = fillPictures()
-        let failure = await loadConversations(listed.map(\.id))
+        let failure = await loadChats(groups: listed)
         await faces
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
         return failure
@@ -1616,6 +1626,8 @@ enum WidgetLibraryState {
         if !gone.isEmpty { Task { await ConversationSuggestions.forget(gone) } }
         for gone in conversations.keys.filter({ !kept.contains($0) }) {
             setMessages(nil, of: gone)
+            read[gone] = nil
+            reactionSync.forget(gone)
             conversationRevisions[gone] = nil
         }
         linkPreviews.keep(only: kept)
@@ -2142,6 +2154,12 @@ enum WidgetLibraryState {
     /// How many conversations load at once when everything syncs: enough to hide the Hub's round trips, few enough
     /// not to crowd a slow link.
     static let loadingWidth = 4
+
+    private func loadChats(bots: [LinkBot] = [], groups: [LinkGroup]) async -> Error? {
+        await reactionSync.load(bots: bots, groups: groups, messages: { conversations[$0] },
+                                loadPages: loadConversations, request: pairing.request,
+                                replace: { setMessages($0, of: $1) })
+    }
 
     /// Publish the open conversation immediately and the first few recent
     /// ones together, without redrawing for each of the remaining pages.

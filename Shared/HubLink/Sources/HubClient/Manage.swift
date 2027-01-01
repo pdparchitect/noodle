@@ -79,6 +79,7 @@ extension HubChats {
             conversationID: message.conversationID, messageID: message.id, emoji: emoji, present: present, part: part))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
+        reactionSync.changed(message.conversationID)
         merge([changed], into: message.conversationID)
     }
 

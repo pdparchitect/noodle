@@ -139,6 +139,7 @@ public enum HubThread: Equatable, Sendable {
     public internal(set) var ownerAway: LinkOwnerAway?
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored public var shownConversation: UUID?
+    @ObservationIgnored let reactionSync = HubReactionSync()
     /// Where the next page of each conversation starts: it stops at a message the bot has not taken yet, so that
     /// message comes again until it shows as delivered.
     @ObservationIgnored private var next: [UUID: Int] = [:]
@@ -271,12 +272,13 @@ public enum HubThread: Equatable, Sendable {
             try await reload()
         case .groupsChanged:
             let listed = try await listGroups()
-            if let failure = await loadConversations(listed.map(\.id)) { throw failure }
+            if let failure = await loadChats(groups: listed) { throw failure }
         case .conversationChanged(let id, _):
             try await load(id)
         case .messageChanged(let message):
             // Only a message already here; a new one arrives with its conversation's change.
             guard conversations[message.conversationID]?.contains(where: { $0.id == message.id }) == true else { return }
+            reactionSync.changed(message.conversationID)
             settle([message])
             merge([message], into: message.conversationID)
         case .botPhase(let id, let phase):
@@ -323,13 +325,14 @@ public enum HubThread: Equatable, Sendable {
         for bot in listed { if let upTo = bot.readUpTo { noteRead(bot.conversationID, upTo: upTo) } }
         // A Hub from before groups does not know the request; it has none to show.
         let listedGroups = (try? await listGroups()) ?? []
-        let failure = await loadConversations(listed.map(\.conversationID) + listedGroups.map(\.id))
+        let failure = await loadChats(bots: listed, groups: listedGroups)
         try Task.checkCancellation()
         let kept = Set(threads.map(\.conversationID))
         for gone in conversations.keys where !kept.contains(gone) {
             conversations[gone] = nil
             start[gone] = nil
             next[gone] = nil
+            reactionSync.forget(gone)
         }
         if !isLoaded { isLoaded = true }
         forgetUnusedBackgrounds()
@@ -443,6 +446,12 @@ public enum HubThread: Equatable, Sendable {
 
     /// How many conversations load at once when everything syncs.
     static let loadingWidth = 4
+
+    private func loadChats(bots: [LinkBot] = [], groups: [LinkGroup]) async -> Error? {
+        await reactionSync.load(bots: bots, groups: groups, messages: { conversations[$0] },
+                                loadPages: loadConversations, request: pairing.request,
+                                replace: { conversations[$1] = $0 })
+    }
 
     /// Loads what is new in each conversation, the one on screen first. Why the first that did not load failed.
     private func loadConversations(_ ids: [UUID]) async -> Error? {
