@@ -182,6 +182,68 @@ final class SurfaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testPasteWithTrustedTypes() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        web.loadHTMLString("""
+            <!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+            <div contenteditable></div>
+            """, baseURL: nil)
+        while web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        for text in ["Hello 👋", String(repeating: "x", count: 4_001)] {
+            _ = try await web.evaluateJavaScript("""
+                var editor = document.querySelector("div");
+                editor.textContent = "";
+                editor.focus();
+                window.edits = [];
+                editor.oninput = event => window.edits.push(event.inputType);
+                true
+                """)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("editor.innerText")
+            try checkPaste(result, expected: text, editor: "Trusted Types")
+            let edits = try await web.evaluateJavaScript("window.edits") as? [String]
+            if text.count <= 4_000 { XCTAssertEqual(edits, ["insertText"]) }
+            else { XCTAssertEqual(edits?.count, 1) }
+        }
+    }
+
+    @MainActor func testPasteFallsBackOnlyBeforeAnEdit() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let text = String(repeating: "x", count: 4_001)
+        for (refusal, expected) in [("return false", text), ("throw new TypeError()", text),
+                                    ("field.value = 'handled'; return false", "handled")] {
+            _ = try await web.callAsyncJavaScript("""
+                const field = document.createElement("textarea");
+                document.body.replaceChildren(field);
+                field.focus();
+                document.execCommand = function(command, ...args) {
+                    if (command === "insertHTML") { \(refusal) }
+                    return Document.prototype.execCommand.call(document, command, ...args);
+                };
+                """, arguments: [:], in: nil, contentWorld: .defaultClient)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value")
+            try checkPaste(result, expected: expected, editor: refusal)
+        }
+    }
+
+    @MainActor func testPasteChoosesCommandByCharacterCount() async throws {
+        let web = WKWebView()
+        _ = try await web.callAsyncJavaScript("""
+            const field = document.createElement("textarea");
+            document.body.append(field);
+            field.focus();
+            document.execCommand = command => { field.value = command; return true; };
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        let short = String(repeating: "🌊", count: 4_000)
+        for (text, expected) in [(short, "insertText"), (short + "a", "insertHTML"),
+                                 (String(repeating: "🌊 é' <b>", count: 600) + "\nSecond line", "insertHTML")] {
+            try await SurfaceEditor.paste(text, in: web)
+            let command = try await web.evaluateJavaScript("document.activeElement.value")
+            XCTAssertEqual(command as? String, expected)
+        }
+    }
+
     private func checkPaste(_ result: Any?, expected: String, editor: String,
                             file: StaticString = #filePath, line: UInt = #line) throws {
         let actual = try XCTUnwrap(result as? String, editor, file: file, line: line)

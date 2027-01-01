@@ -6,10 +6,6 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
-### Fixed
-
-- Pasting long text into a live browser or noodlet on a Mac is faster and no longer adds an extra line to editable paragraphs.
-
 ## [0.122.0] - 2027-01-01
 
 ### Added
