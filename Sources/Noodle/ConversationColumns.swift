@@ -441,7 +441,7 @@ private struct ConversationColumn: View {
             return true
         }
         .modifier(AgentKickConfirmation(store: store, request: $kickRequest))
-        .onChange(of: model.composerFocusTarget?.token, initial: true) {
+        .onChange(of: isLoaded ? model.composerFocusTarget?.token : nil, initial: true) {
             guard let target = model.composerFocusTarget, target.id == conversation.id else { return }
             model.composerFocusTarget = nil
             DispatchQueue.main.async { composerFocusRequest = UUID() }

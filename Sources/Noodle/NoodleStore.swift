@@ -140,6 +140,7 @@ final class NoodleStore {
     /// What the main window shows, remembered so Noodle opens on it again next time.
     var selectedConversationID: UUID? {
         didSet {
+            if selectedConversationID != oldValue { createdConversationToFocus = nil }
             if selectedConversationID != nil { libraryShown = nil }
             // The Library in its place leaves it remembered.
             if selectedConversationID != oldValue, libraryShown == nil {
@@ -201,6 +202,8 @@ final class NoodleStore {
         drafts.clear(conversationID)
     }
     var creationSheet: CreationSheet?
+    var createdConversationToFocus: UUID?
+    var assignmentProblems: [UUID: String] = [:]
     /// The first launch's full-window welcome, which ends in setting up the first bot.
     var showsWelcome = false
     /// Help > Connect, in the main window as the welcome is: reaching this Mac from other devices, or sharing with other people.
@@ -1660,7 +1663,14 @@ final class NoodleStore {
         return Task { await refreshTranscriptsInBackground() }
     }
 
-    /// `tools` stores, on this Mac, what the new bot may use here.
+    private func openCreatedConversation(_ conversation: BotConversation, background: BackgroundSelection?) {
+        selectedConversationID = conversation.id
+        joinShownSpace(conversation.id)
+        applyChosenBackground(background, to: conversation)
+        createdConversationToFocus = conversation.id
+        refreshAppShortcuts()
+    }
+
     /// `connectionIDs`, `computerIDs` and `browserIDs` are the person's on that Hub, not this Mac's.
     private func createHubAgent(on choice: HubHarnessChoice, draft: LinkBotDraft, connectionIDs: Set<UUID>,
                                 computerIDs: Set<UUID>, browserIDs: Set<UUID>, background: BackgroundSelection?,
@@ -1673,14 +1683,18 @@ final class NoodleStore {
         Task {
             do {
                 let agent = try await mirror.createBot(draft)
-                if !connectionIDs.isEmpty { try await mirror.assignConnections(connectionIDs, toAgent: agent.id) }
-                if !computerIDs.isEmpty { try await mirror.assignComputers(computerIDs, toAgent: agent.id) }
-                if !browserIDs.isEmpty { try await mirror.assignBrowsers(browserIDs, toAgent: agent.id) }
+                guard let conversation = conversations.first(where: {
+                    $0.kind == .direct && $0.guest == nil && $0.participantIDs == [agent.id]
+                }) else { throw LinkError("The bot was created, but its chat is unavailable.") }
+                openCreatedConversation(conversation, background: background)
+                do {
+                    if !connectionIDs.isEmpty { try await mirror.assignConnections(connectionIDs, toAgent: agent.id) }
+                    if !computerIDs.isEmpty { try await mirror.assignComputers(computerIDs, toAgent: agent.id) }
+                    if !browserIDs.isEmpty { try await mirror.assignBrowsers(browserIDs, toAgent: agent.id) }
+                } catch {
+                    assignmentProblems[conversation.id] = error.localizedDescription
+                }
                 if introduces { try? await mirror.introduce(agent.id) }
-                selectedConversationID = conversations.first { $0.kind == .direct && $0.participantIDs == [agent.id] }?.id
-                joinShownSpace(selectedConversationID)
-                applyChosenBackground(background, to: conversations.first { $0.id == selectedConversationID })
-                refreshAppShortcuts()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -1796,11 +1810,8 @@ final class NoodleStore {
         runtime.refresh(agents: agents)
         runtime.start(agent: created.agent, repository: repository)
         if introduces { runtime.introduce([created.agent.id], in: created.conversation.id, repository: repository) }
-        selectedConversationID = created.conversation.id
-        joinShownSpace(created.conversation.id)
-        applyChosenBackground(background, to: created.conversation)
+        openCreatedConversation(created.conversation, background: background)
         creationSheet = nil
-        refreshAppShortcuts()
         return true
     }
 
@@ -2076,10 +2087,7 @@ final class NoodleStore {
                 do {
                     let conversation = try await hub.createGroup(named: name, publicDescription: publicDescription,
                                                                  agentIDs: Array(participantIDs))
-                    selectedConversationID = conversation.id
-                    joinShownSpace(conversation.id)
-                    applyChosenBackground(background, to: conversation)
-                    refreshAppShortcuts()
+                    openCreatedConversation(conversation, background: background)
                 } catch {
                     errorMessage = error.localizedDescription
                 }
@@ -2101,11 +2109,8 @@ final class NoodleStore {
             AccessLog.groupFoldersChanged(from: nil, to: conversation) { id in agents.first { $0.id == id }?.displayName }
             messagesByConversation[conversation.id] = []
             attachmentsByConversation[conversation.id] = []
-            selectedConversationID = conversation.id
-            joinShownSpace(conversation.id)
-            applyChosenBackground(background, to: conversation)
+            openCreatedConversation(conversation, background: background)
             creationSheet = nil
-            refreshAppShortcuts()
             return true
         } catch {
             errorMessage = error.localizedDescription

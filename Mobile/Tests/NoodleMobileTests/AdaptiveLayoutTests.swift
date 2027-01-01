@@ -419,3 +419,69 @@ private struct FormFixture: View {
         .frame(height: state.height)
     }
 }
+
+extension AdaptiveLayoutTests {
+    @Test func newConversationsOpenOnTheChosenHubAfterDismissal() throws {
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Scout", provider: "claude"), createdAt: .now)
+        let group = LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "Team", botIDs: [bot.id]), createdAt: .now)
+        for thread in [HubThread.bot(bot), .group(group)] {
+            for layout in [HomeLayout.stack, .stackBesideBar, .split] {
+                var navigation = HomeNavigation()
+                navigation.open(Self.house, in: layout)
+                var creation = ChatCreation()
+                let editor = ChatCreation.Editor(thread.bot == nil ? .group : .bot)
+                creation.editor = editor
+                let accepted = creation.completed(editor, hub: "Other", conversation: thread)
+                #expect(accepted)
+                #expect(navigation.current == Self.house)
+                creation.editor = nil
+                let destination = creation.dismissed()
+                let link = try #require(destination)
+                #expect(link == ChatLink(hub: "Other", thread: thread.id))
+                navigation.open(link, in: layout)
+                #expect(navigation.selection == (layout == .split ? link : nil))
+                #expect(navigation.path == (layout == .split ? [] : [link]))
+                #expect(creation.dismissed() == nil)
+            }
+        }
+    }
+
+    @Test func cancellingOrReplacingTheEditorIgnoresALateSuccess() {
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Scout", provider: "claude"), createdAt: .now)
+        var creation = ChatCreation()
+        let old = ChatCreation.Editor(.bot)
+        creation.editor = old
+        creation.editor = nil
+        #expect(creation.dismissed() == nil)
+        creation.editor = .init(.bot)
+        let late = creation.completed(old, hub: "Studio", conversation: bot)
+        #expect(!late)
+        creation.editor = nil
+        #expect(creation.dismissed() == nil)
+    }
+
+    @Test func newMessageFocusWaitsForTheWindowAndIsConsumedOnce() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let old = PastingTextView(frame: root.view.bounds, textContainer: nil)
+        root.view.addSubview(old)
+        #expect(old.becomeFirstResponder())
+        let field = PastingTextView(frame: root.view.bounds, textContainer: nil)
+        var requested = true
+        let request = Binding(get: { requested }, set: { requested = $0 })
+        field.focusOnOpen = request
+        #expect(!field.isFirstResponder && requested)
+        old.removeFromSuperview()
+        root.view.addSubview(field)
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+        #expect(field.isFirstResponder && !requested)
+        field.resignFirstResponder()
+        field.focusOnOpen = request
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+        #expect(!field.isFirstResponder)
+    }
+}

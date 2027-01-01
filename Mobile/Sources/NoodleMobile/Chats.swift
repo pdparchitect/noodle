@@ -2324,8 +2324,8 @@ struct AgentsView: View {
     /// Something pinned or found from the Library, open over the whole screen.
     @State private var openingItem: LibraryItem?
     @State private var widgetNotice: String?
-    @State private var creating = false
-    @State private var creatingGroup = false
+    @State private var creation = ChatCreation()
+    @State private var composeIn: ChatLink?
     @State private var search = ""
     /// Messages that say what was searched for, as the Hubs found them, for the search they belong to.
     @State private var mentions: (term: String, found: [Mention])?
@@ -2391,6 +2391,7 @@ struct AgentsView: View {
         .focusedSceneValue(\.homeCommands, commands(rows))
         // Unfolding the iPhone Duo or resizing an iPad window keeps the conversation that was open.
         .onChange(of: layout) { old, new in navigation.adapt(from: old, to: new) }
+        .onChange(of: navigation.current) { if composeIn != navigation.current { composeIn = nil } }
         .onChange(of: opening, initial: true, open)
         .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
         .onChange(of: chats.map(\.libraryState)) { if opening?.noodlet != nil { open() } }
@@ -2481,6 +2482,11 @@ struct AgentsView: View {
             ChatView(chats: hub, threadID: link.thread)
                 .environment(\.joinedHubs, chats)
                 .environment(\.openThread, opener)
+                .environment(\.focusNewMessage, composeIn == link ? Binding(get: {
+                    composeIn == link && navigation.current == link
+                }, set: { focused in
+                    if !focused && composeIn == link { composeIn = nil }
+                }) : .constant(false))
         }
     }
 
@@ -2581,8 +2587,8 @@ struct AgentsView: View {
         let order = listing(rows).order
         let canCreate = !chats.isEmpty
         return HomeCommands(
-            newBot: canCreate ? { creating = true } : nil,
-            newGroup: canCreate ? { creatingGroup = true } : nil,
+            newBot: canCreate ? { creation.editor = .init(.bot) } : nil,
+            newGroup: canCreate ? { creation.editor = .init(.group) } : nil,
             search: rows.isEmpty ? nil : {
                 // In one column the list is under the open conversation.
                 if layout != .split { navigation.path = [] }
@@ -2892,11 +2898,17 @@ struct AgentsView: View {
                 }, arrange: arrangePins).formSheetSizing()
             }
             // On the Hub whose space is shown, so the new bot or group shows there; its Hub picker still offers the others.
-            .sheet(isPresented: $creating) {
-                if let hub = spaceChats ?? chats.first { AgentEditor(chats: hub, agent: nil, hubs: chats, created: joinShownSpace).formSheetSizing() }
-            }
-            .sheet(isPresented: $creatingGroup) {
-                if let hub = spaceChats ?? chats.first { GroupEditor(chats: hub, group: nil, hubs: chats, created: joinShownSpace).formSheetSizing() }
+            .sheet(item: $creation.editor, onDismiss: openCreatedChat) { editor in
+                if let hub = spaceChats ?? chats.first {
+                    switch editor.kind {
+                    case .bot:
+                        AgentEditor(chats: hub, agent: nil, hubs: chats) { created($0, $1, in: editor) }
+                            .formSheetSizing()
+                    case .group:
+                        GroupEditor(chats: hub, group: nil, hubs: chats) { created($0, $1, in: editor) }
+                            .formSheetSizing()
+                    }
+                }
             }
             .alert("New Space", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
                 TextField("Name", text: $spaceName)
@@ -2975,10 +2987,23 @@ struct AgentsView: View {
         space = made.id.uuidString
     }
 
-    /// A bot or group made while a space the person made is shown joins it, so it shows there.
-    private func joinShownSpace(_ hub: HubChats, _ conversation: some HubConversation) {
-        guard let customSpace else { return }
-        changeSpaces { try spaceList.setMember(true, hub.spaceMember(of: conversation), of: customSpace.id) }
+    private func created(_ hub: HubChats, _ conversation: some HubConversation, in editor: ChatCreation.Editor) {
+        guard creation.completed(editor, hub: CurrentHub.name(of: hub.pairing), conversation: conversation) else { return }
+        if let customSpace {
+            changeSpaces { try spaceList.setMember(true, hub.spaceMember(of: conversation), of: customSpace.id) }
+        }
+    }
+
+    /// Let the form give up its keyboard before pushing the chat or replacing the selected detail.
+    private func openCreatedChat() {
+        guard let link = creation.dismissed(),
+              let hub = chats.first(where: { CurrentHub.name(of: $0.pairing) == link.hub }),
+              hub.thread(link.thread) != nil else { return }
+        if spaceChats != nil { space = CurrentHub.space(of: hub.pairing) }
+        searchFocused = false
+        search = ""
+        navigation.open(link, in: layout)
+        composeIn = link
     }
 
     private func moveHubs(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -3361,8 +3386,8 @@ struct AgentsView: View {
 
     private func openChosen() {
         switch chosen {
-        case .createBot: creating = true
-        case .createGroup: creatingGroup = true
+        case .createBot: creation.editor = .init(.bot)
+        case .createGroup: creation.editor = .init(.group)
         case .profiles: showingProfile = true
         case .settings: showingSettings = true
         case .library: showingLibrary = true
@@ -3506,6 +3531,31 @@ struct ChatLink: Hashable {
     static func path(_ path: [ChatLink], opening link: ChatLink) -> [ChatLink] {
         guard let index = path.firstIndex(of: link) else { return path + [link] }
         return Array(path[...index])
+    }
+}
+
+/// Only the editor still presented can request navigation. A slow response can arrive
+/// after cancellation, even after another editor for the same kind of conversation opened.
+struct ChatCreation {
+    struct Editor: Identifiable {
+        enum Kind { case bot, group }
+        let id = UUID()
+        let kind: Kind
+        init(_ kind: Kind) { self.kind = kind }
+    }
+
+    var editor: Editor?
+    private var destination: ChatLink?
+
+    mutating func completed(_ source: Editor, hub: String, conversation: some HubConversation) -> Bool {
+        guard source.id == editor?.id else { return false }
+        destination = ChatLink(hub: hub, thread: conversation.id)
+        return true
+    }
+
+    mutating func dismissed() -> ChatLink? {
+        defer { destination = nil }
+        return destination
     }
 }
 
@@ -5251,6 +5301,7 @@ struct AgentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: LinkBotDraft
     @State private var saving = false
+    @State private var cancelled = false
     @State private var confirmingDelete = false
     /// What the Hub asked before a Kick, and whether New Session is being confirmed, as on the Mac.
     @State private var kickConfirmation: LinkKickConfirmation?
@@ -5505,7 +5556,7 @@ struct AgentEditor: View {
                 Text(confirmation.message)
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancelled = true; dismiss() }.keyboardShortcut(.cancelAction) }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -5576,7 +5627,7 @@ struct AgentEditor: View {
         draft.name = draft.name.trimmingCharacters(in: .whitespaces)
         saving = true
         problem = nil
-        Task {
+        Task { [chats, draft] in
             defer { saving = false }
             do {
                 if var agent {
@@ -5584,7 +5635,9 @@ struct AgentEditor: View {
                     try await chats.update(agent)
                 } else {
                     let bot = try await chats.create(draft)
-                    try? await chats.introduce(in: bot.conversationID)
+                    // The greeting can arrive after the chat opens.
+                    Task { try? await chats.introduce(in: bot.conversationID) }
+                    guard !cancelled else { return }
                     created(chats, bot)
                 }
                 dismiss()
@@ -5638,6 +5691,7 @@ struct GroupEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: LinkGroupDraft
     @State private var saving = false
+    @State private var cancelled = false
     @State private var confirmingDelete = false
     @State private var problem: String?
     /// The group's bots as the sheet opened, listed first; ticking one leaves every row where it is.
@@ -5748,7 +5802,7 @@ struct GroupEditor: View {
                 Text("The group and its messages are deleted from the Hub for all your devices. Its bots stay.")
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancelled = true; dismiss() }.keyboardShortcut(.cancelAction) }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -5848,14 +5902,16 @@ struct GroupEditor: View {
         if let lead = draft.leadID, !members.contains(lead) { draft.leadID = nil }
         saving = true
         problem = nil
-        Task {
+        Task { [chats, draft] in
             defer { saving = false }
             do {
                 if var group {
                     group.draft = draft
                     try await chats.updateGroup(group)
                 } else {
-                    created(chats, try await chats.createGroup(draft))
+                    let group = try await chats.createGroup(draft)
+                    guard !cancelled else { return }
+                    created(chats, group)
                 }
                 dismiss()
             } catch {
