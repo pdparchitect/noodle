@@ -136,6 +136,37 @@ extension WPEEngine {
         do { try await page.deliver(.paste(text)); XCTFail("No editor was focused") } catch {}
     }
 
+    func testPasteIntoEditorsWithTrustedTypes() async throws {
+        let page = try await page("""
+            <!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+            <textarea></textarea><div contenteditable></div>
+            """)
+        defer { page.stop() }
+        // At 2,000 lines insertText used to send 4,000 events and add another LF to the div.
+        let multiline = String(repeating: String(repeating: "0123456789", count: 7) + "abcd\n", count: 2_000)
+        for selector in ["textarea", "div"] {
+            for text in ["A short paste 🌊", multiline] {
+                _ = try await page.evaluate("""
+                    const editor = document.querySelector('\(selector)');
+                    editor.textContent = '';
+                    if (editor instanceof HTMLTextAreaElement) editor.value = '';
+                    editor.focus();
+                    window.edits = [];
+                    editor.oninput = event => window.edits.push(event.inputType);
+                    return true;
+                    """)
+                try await page.deliver(.paste(text))
+                let value = try await page.evaluate("return document.activeElement.value ?? document.activeElement.innerText")
+                let pasted = try JSONDecoder().decode(String.self, from: Data(value.utf8))
+                XCTAssertTrue(pasted.utf8.elementsEqual(text.utf8), "\(selector): expected \(text.utf8.count) bytes, got \(pasted.utf8.count)")
+                let edits = try await page.evaluate("return window.edits")
+                let types = try JSONDecoder().decode([String].self, from: Data(edits.utf8))
+                if text == multiline { XCTAssertEqual(types.count, 1, selector) }
+                else { XCTAssertEqual(types, ["insertText"], selector) }
+            }
+        }
+    }
+
     /// What a person watching does reaches the page as real events: a press where they pressed, and a scroll that
     /// moves the content as far as they moved it.
     func testPointersAndScrollingArriveAsRealEvents() async throws {
