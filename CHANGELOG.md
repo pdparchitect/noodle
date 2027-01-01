@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, computers and browsers show pictures of the bots that use them. Narrator reads their names.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added
