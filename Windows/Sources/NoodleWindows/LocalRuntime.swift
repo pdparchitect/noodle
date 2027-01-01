@@ -518,8 +518,8 @@ extension LocalRuntime: ConversationActions {
         try hub.stop(bot.id, for: owner)
     }
 
-    func react(_ emoji: String, present: Bool, on messageID: Foundation.UUID, in conversationID: Foundation.UUID) throws {
-        _ = try hub.react(LinkReactionChange(conversationID: conversationID, messageID: messageID, emoji: emoji, present: present),
+    func react(_ emoji: String, present: Bool, on messageID: Foundation.UUID, in conversationID: Foundation.UUID, part: ReactionPart?) throws {
+        _ = try hub.react(LinkReactionChange(conversationID: conversationID, messageID: messageID, emoji: emoji, present: present, part: part),
                           for: owner)
     }
 

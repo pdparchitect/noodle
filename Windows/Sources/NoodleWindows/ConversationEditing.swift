@@ -42,7 +42,7 @@ extension HubChats: ConversationEditing {
     /// Ends the turn the conversation's bot is working on, which says so in the conversation.
     func stop(_ conversationID: UUID) throws
     /// Adds or takes back the person's reaction to a message.
-    func react(_ emoji: String, present: Bool, on messageID: UUID, in conversationID: UUID) throws
+    func react(_ emoji: String, present: Bool, on messageID: UUID, in conversationID: UUID, part: ReactionPart?) throws
     /// How many of the bots' replies in the conversation the person has not read.
     func unread(in conversationID: UUID) -> Int
     /// Moves how far the person has read the conversation on, to the message, never back.

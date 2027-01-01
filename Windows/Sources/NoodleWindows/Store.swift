@@ -275,7 +275,7 @@ import ProductIdentity
                          },
                          reactions: message.reactionGroups.map { group in
                              ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,
-                                           names: group.reactions.map { store.authorName($0.author) }.joined(separator: ", "))
+                                           names: group.reactions.map { store.authorName($0.author) }.joined(separator: ", "), part: group.part)
                          },
                          delivery: message.author == .user ? message.delivery.title : nil,
                          canReact: runtime != nil && message.author != .system,
@@ -389,9 +389,9 @@ import ProductIdentity
         try? runtime.markRead(conversation.id, upTo: last.id)
     }
 
-    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart? = nil) async throws {
         guard let runtime, let conversation = UUID(uuidString: id) else { return }
-        try runtime.react(emoji, present: present, on: message, in: conversation)
+        try runtime.react(emoji, present: present, on: message, in: conversation, part: part)
         refresh()
     }
 

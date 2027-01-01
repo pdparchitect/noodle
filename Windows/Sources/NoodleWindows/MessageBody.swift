@@ -9,19 +9,25 @@ import WinUI
 /// A message's words as the pane shows them: its prose as markdown, its tables as tables, and a long message folded to
 /// its first lines with Show More, as LongTextPolicy folds one on the Mac.
 @MainActor enum MessageBody {
+    static let layout = MessageTextLayout.paragraphs
+
     /// The height a folded message keeps, about eight lines.
     static let foldedHeight = 170.0
 
     /// `save` saves a table as a CSV file wherever the person chooses.
     static func element(_ body: String, mentions: [ShownMention] = [], open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil,
+                        decorate: ((Int, FrameworkElement, StackPanel) -> Void)? = nil,
                         save: @escaping (MessageTable) -> Void) -> FrameworkElement {
         let panel = StackPanel()
         panel.spacing = 8
-        for segment in MessageSegment.split(body) {
+        for (index, segment) in MessageSegment.split(body, layout: layout).enumerated() {
+            let element: FrameworkElement
             switch segment {
-            case .text(let text): panel.children.append(MessageText.element(text, mentions: mentions, open: open))
-            case .table(let table): panel.children.append(TableView.element(table, save: save))
+            case .text(let text): element = MessageText.element(text, mentions: mentions, open: open)
+            case .table(let table): element = TableView.element(table, save: save)
             }
+            panel.children.append(element)
+            decorate?(index, element, panel)
         }
         guard LongTextPolicy.foldsMessage(body) else { return panel }
         let holder = Grid()

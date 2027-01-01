@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- React to separate parts of a message on Windows. Bots receive the words or attachment you reacted to, and can react to individual parts too. Existing reactions stay on the whole message.
+
 ### Changed
 
 - On Mac, creating a bot or group opens its chat with the message field ready. If the Hub can’t assign a tool, the new chat shows the error.
