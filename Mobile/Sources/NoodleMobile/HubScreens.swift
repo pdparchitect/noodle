@@ -739,6 +739,11 @@ struct ProfileView: View {
             if pairing.status?.isAdmin == true {
                 Section {
                     NavigationLink("Users") { UsersView(pairing: pairing, chats: chats) }
+                    if pairing.status?.acceptsNoodlets != nil {
+                        NavigationLink("Shared Noodlets") {
+                            SharedNoodletAdministration(hub: NoodletDestination(pairing) { try? await chats?.refreshNoodlets(force: true) })
+                        }
+                    }
                 }
             }
             Section {
@@ -1291,15 +1296,18 @@ struct SettingsView: View {
                 }
                 if !noodlets.isEmpty {
                     Section("Noodlet Permissions") {
-                        ForEach(noodlets) { grant in
+                        ForEach(noodlets, id: \.scope) { grant in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(grant.title)
+                                Text(grant.settingsTitle(on: chats.map { $0.pairing }))
                                 Text(grant.permissions.compactMap { NoodletManifest.permissionTitles[$0] }.joined(separator: ", "))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         .onDelete { rows in
-                            rows.forEach { NoodletGrants().revoke(noodlets[$0].id) }
+                            for index in rows {
+                                let grant = noodlets[index]
+                                NoodletGrants(person: grant.person).revoke(grant.id)
+                            }
                             noodlets = NoodletGrants().all
                         }
                     }

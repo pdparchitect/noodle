@@ -2305,9 +2305,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// Pins or unpins one of the user's conversations, or one of the noodlets, computers and browsers `library` says
     /// are theirs, and tells their devices. Pinning again keeps its place.
-    public func setPinned(_ pinned: Bool, _ id: UUID, library: Set<UUID> = [], for user: HubUser) throws {
+    public func setPinned(_ pinned: Bool, _ id: UUID, library: Set<UUID> = [], for user: HubUser, pinKey: UUID? = nil) throws {
         if !library.contains(id) { _ = try ownedConversation(id, by: user) }
-        guard (pins[id] != nil) != pinned else { return }
+        let key = pinsURL == nil ? id : (pinKey ?? id)
+        guard (pins[key] != nil) != pinned else { return }
         guard pinsURL != nil else {
             var ids = try repository.loadPinnedConversationIDs().filter { $0 != id }
             if pinned { ids.append(id) }
@@ -2316,14 +2317,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             onPinsEdited?()
             return
         }
-        pins[id] = pinned ? Date() : nil
+        pins[key] = pinned ? Date() : nil
         try savePins()
-        onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+        onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[key]))
     }
 
     /// Puts the user's pins in this order and tells their devices each one that moved.
-    public func arrangePins(_ order: [UUID], library: Set<UUID> = [], for user: HubUser) throws {
-        let owned = order.filter { pins[$0] != nil && (library.contains($0) || keeps(conversation: $0, for: user)) }
+    public func arrangePins(_ order: [UUID], library: Set<UUID> = [], for user: HubUser, pinKeys: [UUID: UUID] = [:]) throws {
+        let visible = order.filter { library.contains($0) || keeps(conversation: $0, for: user) }
+        let owned = visible.map { pinKeys[$0] ?? $0 }.filter { pins[$0] != nil }
         guard pinsURL != nil else {
             try repository.savePinnedConversationIDs(PinOrder.arranged(try repository.loadPinnedConversationIDs(), as: owned))
             pinsChanged(for: user)
@@ -2333,8 +2335,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let before = pins
         pins.merge(PinOrder.dates(pins.filter { owned.contains($0.key) }, as: owned)) { $1 }
         try savePins()
-        for id in owned where before[id] != pins[id] {
-            onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+        for id in visible {
+            let key = pinKeys[id] ?? id
+            if before[key] != pins[key] { onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[key])) }
         }
     }
 

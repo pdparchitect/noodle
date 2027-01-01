@@ -27,6 +27,7 @@ struct MessageContextMenu: NSViewRepresentable {
     /// For a Hub's noodlet: open it on this Mac, or watch it live on the Hub.
     var openOnThisMac: (() -> Void)? = nil
     var openOnHub: (() -> Void)? = nil
+    var shareNoodlet: Item? = nil
     /// For a table in the message, as it is shown.
     var copyTable: (() -> Void)? = nil
     var saveTable: (() -> Void)? = nil
@@ -77,6 +78,9 @@ struct MessageContextMenu: NSViewRepresentable {
             menu.addItem(.separator())
             if let open = configuration.openOnThisMac { addItem("Open on This Mac", symbol: "laptopcomputer", to: menu, action: open) }
             if let open = configuration.openOnHub { addItem("Open on Hub", symbol: "play.display", to: menu, action: open) }
+            if let share = configuration.shareNoodlet {
+                addItem(share.title, symbol: share.symbol, to: menu, action: share.action)
+            }
             addItem("Copy", symbol: "doc.on.doc", to: menu, action: configuration.copy)
             if let copyTable = configuration.copyTable {
                 addItem("Copy as CSV", symbol: "tablecells", to: menu, action: copyTable)

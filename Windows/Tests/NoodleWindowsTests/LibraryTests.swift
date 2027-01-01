@@ -193,6 +193,7 @@ import Testing
         let item = try #require(JoinedLibrary(allowed).listings(computers: []).first)
         #expect(item.title == "Dice")
         #expect(item.isPrivate)
+        #expect(JoinedLibrary(allowed).actions(for: item, kept: saved[0])?.sharing == nil)
         #expect(item.linkItem == .noodlet(id))
         #expect(allowed.offers(.browser(id)))
         for flags in [#""hasLibrary":false"#, #""hasLibrary":true,"offersNoodlets":false"#,
@@ -203,6 +204,50 @@ import Testing
         let noBrowser = try chats(#""hasLibrary":true,"offersBrowsers":false"#)
         #expect(!noBrowser.offers(.browser(id)))
         #expect(noBrowser.offers(.noodlet(id)))
+    }
+
+    @Test func sharedCopiesNeverOfferALiveViewAndWorkWithoutStreaming() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let key = "BEhnsDZStQfLMoSoKK4ZQvb0rOhU49qIX51h+o1GRTuRTSdeWLgusF4zPaU7KyvfPYKhUFhsFaMUDl8p2MoP7s8="
+        let hub = #"{"name":"Studio","key":"\#(key)","endpoints":[],"deviceEndpoints":[],"userName":"Ada"}"#
+        try Data(hub.utf8).write(to: folder.appendingPathComponent("hub.json"))
+        let manifest = Data(#"{"title":"Sketch","category":"creativity"}"#.utf8)
+        let original = LinkKeptNoodlet(id: UUID(), manifest: manifest)
+        let liveOnly = LinkKeptNoodlet(id: UUID(), manifest: manifest, streamOnly: true)
+        let user = UUID()
+        var mine = LinkKeptNoodlet(id: UUID(), manifest: manifest)
+        mine.share = .init(ownerID: user, ownerName: "Ada", sourceID: original.id, isOwner: true)
+        var theirs = LinkKeptNoodlet(id: UUID(), manifest: manifest)
+        theirs.share = .init(ownerID: UUID(), ownerName: "Eve", sourceID: UUID(), isOwner: false)
+        try JSONEncoder().encode([original, mine, theirs, liveOnly]).write(to: folder.appendingPathComponent("noodlets.json"))
+        for streams in [false, true] {
+            var status = LinkStatus(hubName: "Studio", userName: "Ada", planName: "", harnesses: [], endpoints: [],
+                                    userID: user, hasLibrary: true, streamsNoodlets: streams)
+            status.acceptsNoodlets = true
+            try JSONEncoder().encode(status).write(to: folder.appendingPathComponent("status.json"))
+            let library = JoinedLibrary(HubChats(pairing: HubPairing(directory: folder, deviceName: "Test")))
+            let items = library.listings(computers: [])
+            let source = try #require(items.first { $0.id == original.id })
+            let actions = try #require(library.actions(for: source, kept: original))
+            #expect(actions.canOpen == streams)
+            #expect(actions.sharing == .share)
+            #expect(actions.primary == (streams ? "Open" : "Share with People…"))
+            #expect(!library.isShared(source.linkItem))
+            #expect(items.contains { $0.id == liveOnly.id } == streams)
+            for copy in [mine, theirs] {
+                let listing = try #require(items.first { $0.id == copy.id })
+                let actions = try #require(library.actions(for: listing, kept: copy))
+                #expect(library.isShared(listing.linkItem))
+                #expect(!actions.canOpen)
+                #expect(actions.primary == (copy.id == mine.id ? "Manage sharing" : "Details"))
+                let credit = copy.id == mine.id ? "Shared by Ada" : "Shared by Eve"
+                #expect(listing.detail == credit)
+                #expect(listing.row(pinned: true).detail == credit)
+                #expect(PaletteItem.listing(listing, bots: [], open: { _ in }).detail == credit)
+            }
+        }
     }
 
     @Test func paletteAndWindowKeysDistinguishKindsAndHubs() {

@@ -31,6 +31,11 @@ public struct AppletDataStore: NoodletStore {
     try await answer(call).value
   }
 
+  /// For a Hub-hosted copy, keep quota checks and write receipts on the same queue as Applet.
+  public func perform(_ call: NoodletStoreCall, context: AppletStoreContext, usage: [URL]) async throws -> (value: NoodletValue, repeated: Bool) {
+    try await answer(call, context: context, usage: usage)
+  }
+
   @StoreIO func answer(_ call: NoodletStoreCall, context: AppletStoreContext? = nil,
                          now: Date = Date(), usage: [URL] = []) throws -> (value: NoodletValue, repeated: Bool) {
     if call.operation == "secret" {
@@ -172,7 +177,7 @@ public struct AppletDataStore: NoodletStore {
     }
   }
 
-  static func usage(in root: URL) throws -> (count: Int, bytes: Int) {
+  public static func usage(in root: URL) throws -> (count: Int, bytes: Int) {
     let files = FileManager.default
     guard files.fileExists(atPath: root.path) else { return (0, 0) }
     let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]

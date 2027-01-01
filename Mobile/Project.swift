@@ -113,7 +113,8 @@ let project = Project(
                 ]],
             ].merging(trial ? ["NSSpeechRecognitionUsageDescription": "Transcribe dictation on this device."] : [:]) { _, new in new }),
             // The widgets' bot entity too, for the Shortcuts actions that take a bot.
-            sources: ["Sources/NoodleMobile/**", "Sources/Shared/**", "Sources/NoodleMobileWidgets/BotEntity.swift"],
+            sources: ["Sources/NoodleMobile/**", "Sources/Shared/**", "Sources/NoodleMobileWidgets/BotEntity.swift",
+                      "../Sources/Noodle/NoodletSharing.swift"],
             // The Mac's samples of each harness voice, to hear before choosing one.
             resources: ["Support/Assets.xcassets", .folderReference(path: "../Support/VoicePreviews")],
             entitlements: .file(path: "Support/NoodleMobile.entitlements"),

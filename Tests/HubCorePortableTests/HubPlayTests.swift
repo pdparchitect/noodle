@@ -440,3 +440,308 @@ import XCTest
         }
     }
 }
+
+#if os(macOS) || os(Linux)
+extension HubPlayTests {
+    private func payload(_ source: UUID, people: [UUID]? = nil, version: String = "first",
+                         extra: [String: Data] = [:], hidden: Bool = false) throws -> Data {
+        var manifest = NoodletManifest(title: version)
+        manifest.isPrivate = hidden
+        var files = extra
+        files["noodlet.json"] = try JSONEncoder().encode(manifest)
+        files["index.html"] = Data(version.utf8)
+        return try JSONEncoder().encode(LinkNoodletShare(sourceID: source, people: people, files: files,
+                                                        sharedData: ["book": Data(version.utf8)]))
+    }
+
+    func testNoodletSharingOnTheWire() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner, separatePins: true)
+        try await hub.start()
+        let ada = try hub.access.addUser(named: "Ada")
+        let lee = try hub.access.addUser(named: "Lee")
+        let sam = try hub.access.addUser(named: "Sam")
+        hub.access.setAdmin(true, for: sam)
+        let owner = try await hub.device("Owner", of: ada)
+        let guest = try await hub.device("Guest", of: lee)
+        let admin = try await hub.device("Admin", of: sam)
+        func rejects(_ device: HubPairing, _ request: LinkRequest, line: UInt = #line) async {
+            do { _ = try await device.request(request); XCTFail("Expected refusal", line: line) } catch {}
+        }
+        func upload(_ payload: Data) -> LinkRequest {
+            .shareNoodlet(.init(id: UUID(), offset: 0, total: payload.count, data: payload))
+        }
+        let source = UUID()
+        let initial = try payload(source, people: [lee.id])
+        guard case .status(let beforeOptIn) = try await owner.request(.status) else { return XCTFail() }
+        XCTAssertEqual(beforeOptIn.acceptsNoodlets, false)
+        await rejects(owner, upload(initial))
+        hub.access.setAcceptsNoodlets(true)
+        guard case .status(let afterOptIn) = try await owner.request(.status) else { return XCTFail() }
+        XCTAssertEqual(afterOptIn.acceptsNoodlets, true)
+        let id = UUID()
+        _ = try await owner.request(.shareNoodlet(.init(id: id, offset: 0, total: initial.count, data: initial.prefix(8))))
+        guard case .noodlets(let pending, _, _) = try await guest.request(.noodlets) else { return XCTFail() }
+        XCTAssertTrue(pending.isEmpty)
+        _ = try await owner.request(.shareNoodlet(.init(id: id, offset: 8, total: initial.count, data: initial.dropFirst(8))))
+        guard case .noodlets(let listed, _, _) = try await guest.request(.noodlets),
+              let item = listed.first else { return XCTFail("Missing copy") }
+        XCTAssertNotEqual(item.id, source)
+        XCTAssertEqual(item.share?.sourceID, source)
+        XCTAssertEqual(item.share?.ownerID, ada.id)
+        XCTAssertEqual(item.share?.ownerName, "Ada")
+        XCTAssertNil(item.share?.people)
+        let open = LinkRequest.ownNoodlet(id: item.id)
+        await rejects(admin, open)
+        await rejects(guest, .adminNoodlets)
+        await rejects(guest, .withdrawNoodlet(id: item.id))
+        await rejects(guest, .setNoodletPeople(id: item.id, people: nil))
+        guard case .noodlet(let old) = try await guest.request(open),
+              case .noodlet(let mine) = try await owner.request(open) else { return XCTFail() }
+        func ask(_ device: HubPairing, _ page: LinkNoodlet, _ op: String, _ value: String? = nil) async throws -> NoodletValue {
+            let call = NoodletStoreCall(operation: op, path: "book", data: value.map { Data($0.utf8).base64EncodedString() },
+                                         action: value == nil ? "get" : "set", name: "key", value: value)
+            let bytes = try JSONEncoder().encode(call)
+            let piece = LinkNoodletCall(grant: page.grant, id: UUID(), offset: 0, total: bytes.count, data: bytes)
+            guard case .noodletAnswer(let raw) = try await device.request(.noodletCall(piece)) else { throw LinkError("No answer") }
+            return try JSONDecoder().decode(NoodletValue.self, from: raw)
+        }
+        let seed = try await ask(guest, old, "read")
+        XCTAssertEqual(seed, .text(Data("first".utf8).base64EncodedString()))
+        _ = try await ask(guest, old, "write", "edit")
+        _ = try await ask(guest, old, "personalWrite", "mine")
+        _ = try await ask(owner, mine, "secret", "entered here")
+        let otherSave = try await ask(owner, mine, "personalRead")
+        let secret = try await ask(guest, old, "secret")
+        XCTAssertEqual(otherSave, .null)
+        XCTAssertEqual(secret, .null)
+        let archive = LinkRequest.noodletArchive(grant: old.grant, offset: 0)
+        let before = try await guest.request(archive)
+        guard case .chunk(let bytes, _) = before else { return XCTFail() }
+        let packed = hub.root.appendingPathComponent("Archive")
+        let unpacked = hub.root.appendingPathComponent("Files")
+        try bytes.write(to: packed)
+        try NoodletArchive.extract(packed, to: unpacked)
+        let index = try NoodletIndex(files: ["index.html", "noodlet.json"].map { try NoodletIndex.file($0, in: unpacked) })
+        XCTAssertEqual(index.revision, old.revision)
+        await rejects(owner, upload(try payload(source, hidden: true)))
+        _ = try await owner.request(upload(payload(source, people: [], version: "second")))
+        let after = try await guest.request(archive)
+        XCTAssertEqual(after, before)
+        guard case .noodlet(let updated) = try await guest.request(open),
+              case .noodlets(let all, _, _) = try await owner.request(.noodlets) else { return XCTFail() }
+        XCTAssertEqual(all.count, 1)
+        XCTAssertEqual(all.first?.share?.people, [lee.id])
+        XCTAssertNotEqual(updated.revision, old.revision)
+        let shared = try await ask(guest, updated, "read")
+        let personal = try await ask(guest, updated, "personalRead")
+        XCTAssertEqual(shared, .text(Data("edit".utf8).base64EncodedString()))
+        XCTAssertEqual(personal, .text(Data("mine".utf8).base64EncodedString()))
+        _ = try await owner.request(.setNoodletPeople(id: item.id, people: [sam.id]))
+        await rejects(guest, archive)
+        await rejects(guest, open)
+        _ = try await owner.request(.setNoodletPeople(id: item.id, people: nil))
+        await rejects(guest, archive)
+        _ = try await owner.request(upload(payload(UUID())))
+        let library = HubLibrary(pairing: guest), ownersLibrary = HubLibrary(pairing: owner)
+        try await library.refresh()
+        let kept = try XCTUnwrap(library.noodlets.first { $0.id != item.id }?.id)
+        var notified: UUID?
+        let existing = hub.bots.onChange
+        hub.bots.onChange = { user, event in
+            if user == lee.id, case .pinChanged(let id, _) = event { notified = id }
+            existing?(user, event)
+        }
+        _ = try await guest.request(.pin(.init(conversationID: kept, pinned: true)))
+        XCTAssertEqual(notified, kept)
+        try await library.refresh()
+        let date = try XCTUnwrap(library.noodlets.first { $0.id == kept }?.pinnedAt)
+        try await ownersLibrary.refresh()
+        XCTAssertNil(ownersLibrary.noodlets.first { $0.id == kept }?.pinnedAt)
+        hub.access.setOffers(.noodlets, false)
+        try await library.refresh()
+        XCTAssertEqual(library.disabled, true)
+        runner.restarting = true
+        hub.access.setOffers(.noodlets, true)
+        // A withdrawal between pieces must win even when the uploader still has the old item.
+        let update = try payload(source, people: [], version: "third")
+        let transfer = UUID()
+        _ = try await owner.request(.shareNoodlet(.init(id: transfer, offset: 0, total: update.count, data: update.prefix(8))))
+        _ = try await admin.request(.withdrawNoodlet(id: item.id))
+        do {
+            _ = try await owner.request(.shareNoodlet(.init(id: transfer, offset: 8, total: update.count, data: update.dropFirst(8))))
+            XCTFail("Update recreated a withdrawn copy")
+        } catch {
+            XCTAssertEqual(error as? LinkError,
+                           LinkError("This shared copy no longer exists. Share the noodlet again to create a new copy."))
+        }
+        try await library.refresh()
+        XCTAssertEqual(library.disabled, false)
+        XCTAssertEqual(library.unavailable, true)
+        XCTAssertEqual(library.noodlets.map(\.id), [kept])
+        XCTAssertEqual(library.noodlets.first?.pinnedAt, date)
+        try await ownersLibrary.refresh()
+        XCTAssertEqual(ownersLibrary.noodlets.map(\.id), [kept])
+        XCTAssertNil(ownersLibrary.noodlets.first?.pinnedAt)
+        runner.restarting = false
+        try await library.refresh()
+        try await ownersLibrary.refresh()
+        XCTAssertEqual(library.noodlets.first?.pinnedAt, date)
+        XCTAssertNil(ownersLibrary.noodlets.first?.pinnedAt)
+        await rejects(guest, open)
+        hub.access.remove(ada)
+        guard case .noodlets(let remaining, _, _) = try await admin.request(.adminNoodlets) else { return XCTFail() }
+        XCTAssertEqual(remaining.first?.share?.ownerID, ada.id)
+        _ = try await guest.request(.ownNoodlet(id: kept))
+        _ = try await admin.request(.withdrawNoodlet(id: kept))
+        await rejects(guest, .ownNoodlet(id: kept))
+    }
+
+    func testNoodletSharingNeverRunsACopyOnTheHub() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        runner.video = true
+        hub.access.setAcceptsNoodlets(true)
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Ada")
+        let guest = try hub.access.addUser(named: "Lee")
+        let phone = try await hub.device("Phone", of: owner)
+        let laptop = try await hub.device("Laptop", of: guest)
+        let source = UUID()
+        let bytes = try payload(source)
+        _ = try await phone.request(.shareNoodlet(.init(id: UUID(), offset: 0, total: bytes.count, data: bytes)))
+        guard case .noodlets(let list, _, _) = try await laptop.request(.noodlets),
+              let copy = list.first?.id else { return XCTFail("Missing share") }
+        XCTAssertNotEqual(copy, source)
+        XCTAssertTrue(hub.access.streamsNoodlets(for: owner))
+        XCTAssertTrue(hub.access.streamsNoodlets(for: guest))
+
+        func refused(_ device: HubPairing, _ request: LinkRequest, line: UInt = #line) async {
+            do {
+                _ = try await device.request(request)
+                XCTFail("Opened a live stream for an imported copy", line: line)
+            } catch {
+                XCTAssertEqual(error as? LinkError,
+                               LinkError("Shared copies run on your device. This Hub can’t run or stream them."), line: line)
+            }
+        }
+        // Old clients send the ordinary live request even when the item came from a share.
+        await refused(phone, .openOwn(.noodlet(copy)))
+        await refused(laptop, .openOwn(.noodlet(copy)))
+
+        // Even a posted card that the companion says belongs to this bot cannot run a shared ID.
+        let bot = try hub.repository.createAgent(named: "Kai").agent
+        hub.access.setOwner(owner, ofBot: bot.id)
+        let chat = try XCTUnwrap(hub.repository.loadConversations().first).id
+        runner.item.noodletID = copy
+        runner.item.bot = bot.id.uuidString
+        runner.item.path = hub.repository.directory(for: bot).appendingPathComponent("Books.noodlet").path
+        let card = try hub.repository.importLinkAttachment(NoodletLink.url(for: copy), into: chat)
+        _ = try hub.repository.sendAgentMessage(agentID: bot.id, conversationID: chat, body: "Books", attachmentIDs: [card.id])
+        await refused(phone, .openSurface(conversationID: chat, attachmentID: card.id))
+        // Recheck at the point of launch, even if the caller already allowed a live session.
+        let restored = HubNoodlets(applets: runner, access: hub.access, directory: hub.root.appendingPathComponent("Link"),
+                                   shared: { _ in [:] }, now: Date.init)
+        do {
+            _ = try await restored.liveView(copy, of: bot.id, for: owner, supportsViewer: true, mayOpen: { true })
+            XCTFail("The final launch gate accepted a shared copy")
+        } catch {
+            XCTAssertEqual(error as? LinkError, LinkError("Shared copies run on your device. This Hub can’t run or stream them."))
+        }
+        XCTAssertTrue(runner.starts.isEmpty)
+        _ = try await restored.liveView(source, of: bot.id, for: owner, supportsViewer: true, mayOpen: { true })
+        XCTAssertEqual(runner.starts.map(\.noodletID), [source])
+        guard case .noodlet(let opened) = try await laptop.request(.ownNoodlet(id: copy)) else {
+            return XCTFail("The same copy should download for on-device use")
+        }
+        XCTAssertEqual(opened.noodletID, copy)
+    }
+
+    func testNoodletSharingStagingLimitsAndRestart() async throws {
+        let hub = try TestHub(self, applets: Runner())
+        let owner = try hub.access.addUser(named: "Ada")
+        hub.access.setAcceptsNoodlets(true)
+        var now = Date()
+        let shares = HubNoodletShares(directory: hub.root, access: hub.access, now: { now })
+        let key = LinkIdentity().publicKey
+        let source = UUID(), id = UUID()
+        let data = try payload(source)
+        func send(_ bytes: Data, _ offset: Int = 0, total: Int? = nil, upload: UUID? = nil) async throws -> Bool {
+            let piece = LinkNoodletUpload(id: upload ?? id, offset: offset, total: total ?? bytes.count, data: bytes)
+            return try await shares.receive(piece, user: owner.id, device: key)
+        }
+        func reject(_ bytes: Data, _ offset: Int = 0, total: Int? = nil, upload: UUID? = nil, line: UInt = #line) async {
+            do { _ = try await send(bytes, offset, total: total, upload: upload); XCTFail("Accepted invalid input", line: line) } catch {}
+        }
+        await reject(data, total: LinkNoodletUpload.maximumBytes + 1)
+        _ = try await send(data.prefix(8), total: data.count)
+        let other = LinkIdentity().publicKey, replacement = UUID()
+        do {
+            _ = try await shares.receive(.init(id: UUID(), offset: 0, total: data.count, data: data), user: owner.id, device: other)
+            XCTFail("The other device interrupted the upload")
+        } catch {}
+        _ = try await send(data.prefix(8), total: data.count, upload: replacement)
+        await reject(data.dropFirst(8), 8, total: data.count)
+        let complete = try await send(data.dropFirst(8), 8, total: data.count, upload: replacement)
+        XCTAssertTrue(complete)
+        try shares.withdraw(XCTUnwrap(shares.copies.first?.id), user: owner)
+        _ = try await send(data.prefix(8), total: data.count)
+        await reject(Data(), 8, total: data.count)
+        _ = try await send(data.prefix(8), total: data.count)
+        await reject(data.dropFirst(9), 9, total: data.count)
+        _ = try await send(data.prefix(8), total: data.count)
+        shares.disconnected(key)
+        await reject(data.dropFirst(8), 8, total: data.count)
+        _ = try await send(data.prefix(8), total: data.count)
+        now.addTimeInterval(301)
+        await reject(data.dropFirst(8), 8, total: data.count)
+        for path in ["../escape", "/outside", "C:/file", "INDEX.html", "hidden/../outside", "a\\b"] {
+            await reject(try payload(source, extra: [path: Data()]))
+        }
+        XCTAssertTrue(shares.copies.isEmpty)
+        let plan = try hub.access.addPlan(named: "Small")
+        hub.access.move(owner, to: plan)
+        hub.access.setNoodletByteLimit(1, in: plan)
+        await reject(data)
+        hub.access.setNoodletByteLimit(1 << 20, in: plan)
+        _ = try await send(data)
+        let copy = try XCTUnwrap(shares.copies.first)
+        let again = HubNoodletShares(directory: hub.root, access: hub.access, now: { now })
+        XCTAssertEqual(again.copies.first?.id, copy.id)
+        try again.withdraw(copy.id, user: owner)
+        XCTAssertTrue(again.copies.isEmpty)
+    }
+}
+#endif
+
+#if os(macOS) || os(Linux)
+extension HubPlayTests {
+    func testRealUploadHelperAcrossLoopback() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        hub.access.setAcceptsNoodlets(true)
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Owner")
+        let guest = try hub.access.addUser(named: "Guest")
+        let phone = try await hub.device("phone", of: owner)
+        let laptop = try await hub.device("laptop", of: guest)
+        let source = UUID()
+        let bytes = try payload(source, extra: ["more.txt": Data(repeating: 7, count: LinkProtocol.chunkSize)])
+        var progress = [Double]()
+        do {
+            try await LinkNoodletUpload.send(bytes, request: { request in
+                if !progress.isEmpty { throw CancellationError() }
+                return try await phone.request(request)
+            }, progress: { progress.append($0) })
+            XCTFail("Expected interruption")
+        } catch is CancellationError {}
+        XCTAssertEqual(progress.count, 1)
+        guard case .noodlets(let before, _, _) = try await laptop.request(.noodlets) else { return XCTFail() }
+        XCTAssertTrue(before.isEmpty)
+        try await LinkNoodletUpload.send(bytes, request: { try await phone.request($0) }, progress: { progress.append($0) })
+        XCTAssertEqual(progress.count, 3)
+        XCTAssertEqual(progress[0], progress[1])
+        XCTAssertEqual(progress.last, 1)
+        guard case .noodlets(let after, _, _) = try await laptop.request(.noodlets) else { return XCTFail() }
+        XCTAssertEqual(after.count, 1)
+        XCTAssertEqual(after.first?.share?.sourceID, source)
+    }
+}
+#endif

@@ -9,6 +9,14 @@ import TrustedFiles
 import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
+    #if os(Linux)
+    func testNoodletSharingRequiresOptIn() throws {
+        XCTAssertFalse(try ServerConfiguration(yaml: "applets: {}").applets?.allowSharing ?? true)
+        XCTAssertTrue(try ServerConfiguration(yaml: "applets:\n  allow-sharing: true").applets?.allowSharing == true)
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "applets:\n  allow-sharing: sometimes"))
+    }
+    #endif
+
     #if !os(Windows)
     func testHarnessVersionsShareOneTimeoutAndKeepProviderOrder() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("versions-\(UUID().uuidString)")

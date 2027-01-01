@@ -91,13 +91,13 @@ extension HubChats {
         screens = LibraryScreens(directory: chats.pairing.directory)
     }
 
-    func followChanges() {
+    func followChanges(force: Bool = false) {
         let status = chats.pairing.status
         screens.update(status: status, computers: chats.computerListUserID == status?.userID ? chats.computers : nil)
         let next = chats.noodletRevision
         guard chats.isConnected, chats.pairing.status?.hasLibrary == true, chats.pairing.status?.offersNoodlets == true
         else { revision = nil; requested = false; return }
-        guard revision != next else { return }
+        guard force || revision != next else { return }
         revision = next
         requested = true
         guard !loading else { return }
@@ -122,7 +122,62 @@ extension HubChats {
     }
 
     func listings(computers: [LinkComputer]) -> [LibraryListing] {
-        cache.listings(computers: computers, browsers: chats.browsers) { $0 }.filter { chats.offers($0.linkItem) }
+        let kept = Dictionary(cache.noodlets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return cache.listings(computers: computers, browsers: chats.browsers, bots: { $0 }).compactMap { item in
+            guard item.kind == .noodlet else { return chats.offers(item.linkItem) ? item : nil }
+            guard let noodlet = kept[item.id], actions(for: item, kept: noodlet) != nil else { return nil }
+            return item
+        }
+    }
+
+    /// Sharing a copy does not grant a live session on the source Hub.
+    struct Actions: Equatable {
+        enum Sharing: String {
+            case share = "Share with People…"
+            case manage = "Manage sharing"
+            case details = "Details"
+        }
+        let canOpen: Bool
+        let sharing: Sharing?
+        let credit: String?
+        var primary: String { canOpen ? "Open" : sharing?.rawValue ?? "Details" }
+        static let deviceHint = "Open on Mac, iPhone or iPad"
+    }
+
+    func actions(for listing: LibraryListing, kept: LinkKeptNoodlet) -> Actions? {
+        guard let status = chats.pairing.status, status.hasLibrary, status.offersNoodlets else { return nil }
+        if let share = kept.share {
+            return Actions(canOpen: false, sharing: share.isOwner ? .manage : .details,
+                           credit: listing.detail)
+        }
+        let shareable = !listing.isPrivate && kept.streamOnly != true
+        guard status.streamsNoodlets || shareable else { return nil }
+        return Actions(canOpen: status.streamsNoodlets, sharing: shareable ? .share : nil, credit: nil)
+    }
+
+    func isShared(_ item: LinkItem) -> Bool {
+        guard case .noodlet(let id) = item else { return false }
+        return cache.noodlets.contains { $0.id == id && $0.share != nil }
+    }
+}
+
+extension HubSource {
+    func refreshLibrary(on chats: HubChats) {
+        guard hubs.chats.contains(where: { $0 === chats }) else { return }
+        library(on: chats).followChanges(force: true)
+    }
+
+    func noodlet(for item: LibraryListing) -> (chats: HubChats, kept: LinkKeptNoodlet, actions: JoinedLibrary.Actions)? {
+        guard item.kind == .noodlet, let chats = hubs.chats.first(where: { $0.spaceKey == item.hub }) else { return nil }
+        let library = library(on: chats)
+        guard let kept = library.cache.noodlets.first(where: { $0.id == item.id }),
+              let actions = library.actions(for: item, kept: kept) else { return nil }
+        return (chats, kept, actions)
+    }
+
+    func showSharing(for item: LibraryListing, root: FrameworkElement) {
+        guard let (chats, kept, actions) = noodlet(for: item), actions.sharing != nil else { return }
+        NoodletSharing.show(kept, on: chats, hubs: self, root: root)
     }
 }
 
@@ -203,11 +258,12 @@ extension LibrarySection {
     private let desktop: DesktopSource
     private let hubs: HubSource
     private var columns = 1
-    private var buttons: [(id: String, open: Button, pin: Button)] = []
+    private var buttons: [(id: String, open: Button, pin: Button, share: Button)] = []
     private var items: [LibraryListing] = []
     private var pins: [String]?
     private var names: [String: String] = [:]
     private var metadata: [CustomSpace.Member: String] = [:]
+    private var actions: [CustomSpace.Member: JoinedLibrary.Actions] = [:]
     private var assignments: [CustomSpace.Member: AssignedBots] = [:]
     private var screenRevisions: [ObjectIdentifier: Int] = [:]
     private var found: [LibraryListing] = []
@@ -288,6 +344,8 @@ extension LibrarySection {
         var metadata: [CustomSpace.Member: String] = [:]
         var assignments: [CustomSpace.Member: AssignedBots] = [:]
         var revisions: [ObjectIdentifier: Int] = [:]
+        var actions: [CustomSpace.Member: JoinedLibrary.Actions] = [:]
+        let listed = Dictionary(shelf.items.map { ($0.pin, $0) }, uniquingKeysWith: { first, _ in first })
         for chats in hubs.hubs.chats {
             guard let key = chats.spaceKey else { continue }
             switch section {
@@ -299,13 +357,18 @@ extension LibrarySection {
                 for browser in chats.browsers where browser.paused { metadata[CustomSpace.Member(hub: key, id: browser.id)] = "Paused for bots" }
                 for (id, users) in chats.assignments(.browser) { assignments[.init(hub: key, id: id)] = users }
             default:
-                for item in hubs.library(on: chats).cache.noodlets {
-                    metadata[CustomSpace.Member(hub: key, id: item.id)] = item.pictureRevision
+                let library = hubs.library(on: chats)
+                for item in library.cache.noodlets {
+                    let pin = CustomSpace.Member(hub: key, id: item.id)
+                    guard let listing = listed[pin] else { continue }
+                    actions[pin] = library.actions(for: listing, kept: item)
+                    if item.share == nil { metadata[pin] = item.pictureRevision }
                 }
             }
         }
         guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata
-            || revisions != screenRevisions || assignments != self.assignments else { return }
+            || revisions != screenRevisions || assignments != self.assignments || actions != self.actions else { return }
+        self.actions = actions
         self.assignments = assignments
         screenRevisions = revisions
         self.metadata = metadata
@@ -328,7 +391,7 @@ extension LibrarySection {
     }
 
     var focusedColumn: Int? {
-        guard let index = buttons.firstIndex(where: { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }) else { return nil }
+        guard let index = buttons.firstIndex(where: { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused || $0.share.focusState != .unfocused }) else { return nil }
         return layout == .shelf ? index : index % columns
     }
 
@@ -371,9 +434,10 @@ extension LibrarySection {
 
     private func draw() {
         hide()
-        let focused = buttons.firstIndex { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }
+        let focused = buttons.firstIndex { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused || $0.share.focusState != .unfocused }
         let previous = focused.map { buttons[$0] }
         let onPin = previous.map { $0.pin.focusState != .unfocused } == true
+        let onShare = previous.map { $0.share.focusState != .unfocused } == true
         buttons.removeAll()
         rows.children.clear()
         let query = search?.text ?? ""
@@ -383,7 +447,7 @@ extension LibrarySection {
             let index = found.firstIndex { $0.sidebarID == previous.id } ?? min(focused, found.count - 1)
             appendRows(through: index)
             let next = buttons[index]
-            _ = try? (onPin && pins != nil ? next.pin : next.open).focus(.keyboard)
+            _ = try? (onPin && pins != nil ? next.pin : onShare && next.share.visibility == .visible ? next.share : next.open).focus(.keyboard)
         } else {
             appendRows()
         }
@@ -447,10 +511,12 @@ extension LibrarySection {
     private func tile(_ item: LibraryListing) -> Grid {
         let pinned = pins?.contains(item.sidebarID) == true
         let pinAction = pinned ? "Unpin" : "Pin"
+        let action = actions[item.pin]
+        let hint = action?.credit == nil ? nil : JoinedLibrary.Actions.deviceHint
         let tile = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <Button x:Name="Open" Padding="0" CornerRadius="8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+          <Button x:Name="Primary" Padding="0" CornerRadius="8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
             <StackPanel>
               <Grid x:Name="Preview" Height="112" CornerRadius="8,8,0,0" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                 <FontIcon Glyph="\(item.glyph)" FontSize="40" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
@@ -460,20 +526,29 @@ extension LibrarySection {
                 <TextBlock x:Name="Detail" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </StackPanel>
+              <TextBlock x:Name="Hint" Margin="12,0,48,10" TextWrapping="Wrap" Visibility="Collapsed"
+                         Style="{StaticResource CaptionTextBlockStyle}"/>
             </StackPanel>
           </Button>
+          <Button x:Name="Share" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="8,4" Visibility="Collapsed"
+                  Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"/>
           <Button x:Name="Pin" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,14" Width="32" Height="32" ToolTipService.ToolTip="\(pinAction)"
                   Visibility="Collapsed" Padding="0"><FontIcon x:Name="Icon" FontSize="15"/></Button>
         </Grid>
         """) as! Grid
         let status = item.kind == .noodlet ? nil : metadata[item.pin]
-        let detail = [names[item.hub ?? ""], item.isPrivate ? "Private" : status].compactMap { $0 }.joined(separator: " · ")
+        let detail = [action?.credit, names[item.hub ?? ""], item.isPrivate ? "Private" : status].compactMap { $0 }.joined(separator: " · ")
         (Xaml.find(tile, "Name") as TextBlock).text = item.title
         (Xaml.find(tile, "Detail") as TextBlock).text = detail
-        let button: Button = Xaml.find(tile, "Open")
+        let button: Button = Xaml.find(tile, "Primary")
+        if let hint {
+            let text: TextBlock = Xaml.find(tile, "Hint")
+            text.text = hint
+            text.visibility = .visible
+        }
         let assigned = assignments[item.pin]
-        let label = "Open \(item.title), \(item.kindName.lowercased()), \(detail)"
-        try? ToolTipService.setToolTip(button, [item.title, detail, assigned?.users.usage].compactMap { $0 }.joined(separator: "\n"))
+        let label = [action?.primary ?? "Open", item.title, item.kindName.lowercased(), detail, hint].compactMap { $0 }.joined(separator: ", ")
+        try? ToolTipService.setToolTip(button, [item.title, detail, hint, assigned?.users.usage].compactMap { $0 }.joined(separator: "\n"))
         try? AutomationProperties.setName(button, assigned?.label(label) ?? label)
         if let assigned {
             let badge = Xaml.load("""
@@ -485,9 +560,20 @@ extension LibrarySection {
             tile.children.append(badge)
         }
         let pin: Button = Xaml.find(tile, "Pin")
+        let share: Button = Xaml.find(tile, "Share")
+        if let sharing = action?.sharing, sharing != .details {
+            let title = sharing.rawValue
+            share.visibility = .visible
+            share.content = title
+            try? AutomationProperties.setName(share, title + " " + item.title)
+            share.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
+                guard let self else { return }
+                self.hubs.showSharing(for: item, root: self.root)
+            } }
+        }
         let index = buttons.count
-        buttons.append((item.sidebarID, button, pin))
-        for control in [button, pin] {
+        buttons.append((item.sidebarID, button, pin, share))
+        for control in [button, pin, share] {
             control.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
                     guard let self, let args else { return }
@@ -512,7 +598,11 @@ extension LibrarySection {
                 }
             }
         }
-        button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.open?(item.sidebarID) } }
+        button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
+            guard let self else { return }
+            if action?.canOpen == false { self.hubs.showSharing(for: item, root: self.root) }
+            else { self.open?(item.sidebarID) }
+        } }
         if pins != nil {
             pin.visibility = .visible
             (Xaml.find(tile, "Icon") as FontIcon).glyph = pinned ? "\u{E77A}" : "\u{E718}"

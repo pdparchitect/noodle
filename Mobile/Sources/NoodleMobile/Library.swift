@@ -145,6 +145,8 @@ enum HomePin<Row>: Identifiable {
 /// Actions available both in the Library and on its pins and search results.
 struct LibraryActions {
     let askForControllerSupport: (LibraryItem, UUID) -> Void
+    var destinations: [HubChats] = []
+    var share: (LibraryItem) -> Void = { _ in }
     var isPinned: (CustomSpace.Member) -> Bool = { _ in false }
     var setPinned: (Bool, CustomSpace.Member) -> Void = { _, _ in }
 }
@@ -213,6 +215,9 @@ struct LibraryMenu: View {
             Divider()
         }
         Button(action: open) { Label("Open", systemImage: "arrow.up.forward.app") }
+        if let title = item.sharingAction {
+            Button(title, systemImage: "person.2.badge.plus") { actions.share(item) }
+        }
         if actions.isPinned(item.id) {
             Button { actions.setPinned(false, item.id) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
         } else {
@@ -321,8 +326,14 @@ struct LibraryScreen: View {
     let title: String
     let items: [LibraryItem]
     let hubs: [HubChats]
+    @State private var sharing: LibraryItem?
     private var waiting: [HubChats] { hubs.filter(\.loadingLibrary) }
-    let actions: LibraryActions
+    private let originalActions: LibraryActions
+    private var actions: LibraryActions {
+        var result = originalActions
+        result.share = { sharing = $0 }
+        return result
+    }
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @Environment(\.floatingPlayer) private var player
@@ -335,7 +346,7 @@ struct LibraryScreen: View {
         self.title = title
         self.items = items
         self.hubs = hubs
-        self.actions = actions
+        self.originalActions = actions
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
 
@@ -368,6 +379,7 @@ struct LibraryScreen: View {
                     .navigationTitle(section.title)
             }
         }
+        .sheet(item: $sharing) { item in item.sharingSheet(hubs: originalActions.destinations) { sharing = nil } }
         .task { try? await LibrarySync.together(hubs.map { hub in { await hub.ensureLibrary() } }) }
         .onChange(of: opening?.id) {
             guard let item = opening else { return }
@@ -448,7 +460,12 @@ private struct LibraryCard: View {
                     .clipped()
                 HStack(spacing: 8) {
                     if image != nil { LibraryIcon(item: item, size: 22) }
-                    Text(item.listing.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.listing.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if item.listing.kind == .noodlet, let owner = item.listing.detail {
+                            Text(owner).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                        }
+                    }
                     Spacer(minLength: 0)
                     HStack(spacing: -6) { ForEach(bots.prefix(3)) { AgentAvatar(face: BotFace($0), size: 20) } }
                 }
@@ -464,6 +481,12 @@ private struct LibraryCard: View {
         .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", "),
                              item.controllerNote ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .topTrailing) {
+            if let title = item.sharingAction {
+                Button(title, systemImage: "person.2.badge.plus") { actions.share(item) }
+                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).padding(6)
+            }
+        }
         .contextMenu { LibraryMenu(item: item, actions: actions, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {
             switch item.listing.kind {
@@ -551,5 +574,28 @@ struct PinArranger: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
             }
         }
+    }
+}
+
+extension LibraryItem {
+    @MainActor var sharingAction: String? {
+        guard listing.kind == .noodlet else { return nil }
+        return chats.library.sharingAction(for: listing.id) { id in
+            guard let bot = chats.agent(id) else { return false }
+            return bot.owner == nil
+        }
+    }
+
+    @MainActor func sharingSheet(hubs: [HubChats], close: @escaping @MainActor () -> Void) -> some View {
+        let managing = chats.library.share(of: listing.id) != nil
+        let destinations = (managing || hubs.isEmpty ? [chats] : hubs).map { hub in
+            NoodletDestination(hub.pairing) { try? await hub.refreshNoodlets(force: true) }
+        }
+        return NoodletSharing(item: listing, hubs: destinations, managing: managing) {
+            guard sharingAction != nil, chats.library.share(of: listing.id) == nil else {
+                throw LinkError("This noodlet is no longer available.")
+            }
+            return try await NoodletTransfer.from(chats.pairing, id: listing.id)
+        } close: { close() }
     }
 }

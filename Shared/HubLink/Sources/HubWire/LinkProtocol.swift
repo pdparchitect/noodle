@@ -332,6 +332,12 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Readies one of this user's own noodlets to run on this device, as `noodlet` does the one a card shows. Answered
     /// with `noodlet`.
     case ownNoodlet(id: UUID)
+    /// An ordered upload, acknowledged with done. The final piece publishes the copy.
+    case shareNoodlet(LinkNoodletUpload)
+    case setNoodletPeople(id: UUID, people: [UUID]?)
+    case withdrawNoodlet(id: UUID)
+    /// Lists copies for removal, without granting access to open them.
+    case adminNoodlets
     /// A piece of the noodlet a `noodlet` answer readied, starting at `offset`. Answered with `chunk`,
     /// empty and with no total while the Hub is still packing it.
     case noodletArchive(grant: UUID, offset: Int)
@@ -767,6 +773,7 @@ public enum LinkSource: Hashable, Sendable {
 /// A noodlet one of a person's bots made, or a bot shared with them posted to them, as their Hub lists it.
 public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
+    public var share: LinkNoodletSharing?
     /// Controller support, distinct from a games category. Older Hubs omit it.
     public var hasControls: Bool?
     /// Runs only on the host. Open a live view without downloading the applet or its previews.
@@ -1616,6 +1623,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the Hub lists its user's noodlets and opens their own things with no card, so a device may show them in
     /// its Library.
     public var hasLibrary: Bool
+    /// Absent on older Hubs. False means an administrator has not enabled sharing.
+    public var acceptsNoodlets: Bool?
     /// Whether the user may run noodlets on the Hub and watch them live, so a device may offer Run on Hub. A Hub from
     /// before it could say lets everyone.
     public var streamsNoodlets: Bool
@@ -1675,7 +1684,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
-             opensComputerTerminals, hasLibrary, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
+             opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
     public init(from decoder: Decoder) throws {
@@ -1709,6 +1718,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
         opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
+        acceptsNoodlets = try c.decodeIfPresent(Bool.self, forKey: .acceptsNoodlets)
         hasLibrary = try c.decode(.hasLibrary, or: false)
         streamsNoodlets = try c.decode(.streamsNoodlets, or: true)
         offersComputers = try c.decode(.offersComputers, or: true)

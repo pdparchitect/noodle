@@ -1118,6 +1118,13 @@ import WinUI
     private func openListing(_ id: String) {
         guard let hubs, let item = hubs.spaceHubs.flatMap(\.library).first(where: { $0.sidebarID == id }),
               let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) else { return }
+        if item.kind == .noodlet {
+            guard let (_, kept, actions) = hubs.noodlet(for: item) else { return }
+            guard actions.canOpen else {
+                NoodletSharing.show(kept, on: chats, hubs: hubs, root: root)
+                return
+            }
+        }
         ComputerWindow.show(on: chats, item: item.linkItem, title: item.title)
     }
 
@@ -1443,8 +1450,17 @@ import WinUI
                 add(label) { try await desktop.movePin(id, onto: target, in: choice) }
             }
         }
-        if chat.listing != nil {
-            add("Open") { [weak self] in self?.openListing(id) }
+        if let listing = chat.listing {
+            let actions = hubs?.noodlet(for: listing)?.actions
+            if listing.kind != .noodlet || actions?.canOpen == true {
+                add("Open") { [weak self] in self?.openListing(id) }
+            }
+            if let sharing = actions?.sharing {
+                add(sharing.rawValue) { [weak self] in
+                    guard let self else { return }
+                    self.hubs?.showSharing(for: listing, root: self.root)
+                }
+            }
             if desktop?.shownSpace.pinSpace != nil { pins() }
             return
         }

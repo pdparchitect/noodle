@@ -95,6 +95,7 @@ private struct HubRow: View {
     let pairing: HubPairing
     @State private var confirmingLeave = false
     @State private var showingArchived = false
+    @State private var showingShares = false
     @State private var showingUsers = false
     @State private var showingCompanions = false
     @State private var editingPicture = false
@@ -130,6 +131,9 @@ private struct HubRow: View {
                             .buttonStyle(.accentLink)
                     }
                     if pairing.status?.isAdmin == true {
+                        if pairing.status?.acceptsNoodlets != nil {
+                            Button("Shared Noodlets…") { showingShares = true }.buttonStyle(.accentLink)
+                        }
                         Button("Users") { showingUsers = true }
                             .buttonStyle(.accentLink)
                     }
@@ -149,6 +153,12 @@ private struct HubRow: View {
         .padding(.vertical, 4)
         .sheet(isPresented: $showingArchived) {
             if let mirror { HubArchivedSheet(hubName: pairing.hub?.name ?? "Noodle Hub", mirror: mirror).environment(store) }
+        }
+        .sheet(isPresented: $showingShares) {
+            NavigationStack {
+                SharedNoodletAdministration(hub: NoodletDestination(pairing) { try? await mirror?.library.refresh() })
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingShares = false } } }
+            }.frame(width: 480, height: 420)
         }
         .sheet(isPresented: $showingUsers) {
             HubUsersSheet(hubName: pairing.hub?.name ?? "Noodle Hub", pairing: pairing, mirror: mirror)

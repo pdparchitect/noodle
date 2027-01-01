@@ -9,6 +9,8 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - React to separate parts of a message on Mac and Windows. Bots receive the words or attachment you reacted to, and can react to individual parts too. Existing reactions stay on the whole message.
+- On Mac and iPhone, share a noodlet from Library or its chat card with everyone or selected people on a Hub. Choose whether to include shared data, update the code later or stop sharing.
+- On Windows, share noodlet files from Library. New copies start with empty data. Share the original again to update it or manage access from the shared copy. Shared copies open on Mac, iPhone and iPad.
 
 ### Changed
 

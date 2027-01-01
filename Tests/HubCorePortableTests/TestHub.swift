@@ -39,7 +39,8 @@ import XCTest
     let link: HubLinkService
     let processes: () -> [StandInProcess]
 
-    init(_ test: XCTestCase, applets: (any HubNoodletRunning)? = nil, push: (any CallPushTransport)? = nil) throws {
+    init(_ test: XCTestCase, applets: (any HubNoodletRunning)? = nil, push: (any CallPushTransport)? = nil,
+         separatePins: Bool = false) throws {
         let root = root
         test.addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let suite = "TestHub.\(UUID())"
@@ -61,7 +62,7 @@ import XCTest
         bots = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,
                        computers: nil, browsers: nil, applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true),
-                       readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+                       readMarks: root.appendingPathComponent("read.json"), pins: separatePins ? root.appendingPathComponent("pins.json") : nil, notifications: nil)
         #if os(Linux) || os(Windows)
         let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
         #else

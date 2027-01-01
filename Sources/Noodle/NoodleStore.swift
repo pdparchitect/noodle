@@ -1362,6 +1362,10 @@ final class NoodleStore {
         let kept = pairings.map { pairing in
             hubMirrors.first { $0.pairing === pairing } ?? {
                 let mirror = HubMirror(pairing: pairing, repository: repository, directory: pairing.directory)
+                mirror.library.onShareRevoked = { [weak self, weak mirror] id in
+                    guard let mirror else { return }
+                    self?.surfacePanels.revokeShare(id, on: mirror)
+                }
                 mirror.onChange = { [weak self] in self?.hubBotsChanged() }
                 mirror.onBotChanged = { [weak self] in self?.hubBotChanged($0) }
                 mirror.onRead = { [weak self] in self?.readElsewhere($0, upTo: $1) }
@@ -1505,7 +1509,9 @@ final class NoodleStore {
 
     /// Forgets the Hub here. Bots kept on it stay there for this user's other devices.
     func leaveHub(_ pairing: HubPairing) {
-        hubMirrors.first { $0.pairing === pairing }?.forgetLocalCopies()
+        let mirror = hubMirrors.first { $0.pairing === pairing }
+        mirror?.library.forgetShares()
+        mirror?.forgetLocalCopies()
         hubs.leave(pairing)
         refreshHubMirrors()
         reload()

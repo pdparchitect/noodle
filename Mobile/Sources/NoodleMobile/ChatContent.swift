@@ -56,6 +56,8 @@ struct AttachmentView: View {
     @State private var confirmingBackground = false
     /// Why the shader chosen as the background couldn't be, in the compiler's words.
     @State private var shaderProblem: String?
+    @Environment(\.joinedHubs) private var joinedHubs
+    @State private var sharingNoodlet: LibraryItem?
     @Environment(\.watchLive) private var watchLive
     @Environment(\.reviewPatch) private var reviewPatch
     @Environment(\.annotating) private var annotating
@@ -185,6 +187,7 @@ struct AttachmentView: View {
                 button.contextMenu { liveActions }
             }
         }
+        .sheet(item: $sharingNoodlet) { item in item.sharingSheet(hubs: joinedHubs) { sharingNoodlet = nil } }
         .task(id: attachment.id) {
             // Cards come without their pictures, a noodlet's without its name; each is fetched as its card comes into view.
             guard attachment.card?.image == nil else { return }
@@ -202,6 +205,11 @@ struct AttachmentView: View {
             Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
             if chats.streamsNoodlets {
                 Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
+            }
+            if let id = attachment.cardNoodletID,
+               let item = HubChats.library(of: [chats]).first(where: { $0.listing.id == id && $0.listing.kind == .noodlet }),
+               let title = item.sharingAction {
+                Button(title, systemImage: "person.2.badge.plus") { sharingNoodlet = item }
             }
         }
     }

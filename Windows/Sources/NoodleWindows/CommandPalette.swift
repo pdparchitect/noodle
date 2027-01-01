@@ -54,7 +54,7 @@ struct PaletteItem {
         case .browser: .browser
         }
         return Self(id: item.sidebarID, kind: kind, title: item.title,
-                    detail: item.kind == .noodlet ? bots.joined(separator: ", ") : item.detail ?? "",
+                    detail: item.detail ?? (item.kind == .noodlet ? bots.joined(separator: ", ") : ""),
                     keywords: bots + [item.category, item.detail].compactMap { $0 }, glyph: item.glyph, run: { open(item.sidebarID) })
     }
 

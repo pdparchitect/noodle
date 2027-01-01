@@ -1,5 +1,10 @@
 # Noodle Server's configuration. After changing it, run `noodlectl check`, then restart the server.
 
+# On Linux, let people bring noodlets from their own devices into other people's Libraries.
+# Off by default. Each person can share 20 copies using up to 256 MiB, subject to their plan.
+# applets:
+#   allow-sharing: true
+
 # What devices call this server.
 name: Home Server
 

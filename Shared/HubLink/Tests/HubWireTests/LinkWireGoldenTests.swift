@@ -43,6 +43,22 @@ final class LinkWireGoldenTests: XCTestCase {
         }
     }
 
+    func testSharingIsOptionalForOlderAppsAndHubs() throws {
+        struct Old: Codable, Equatable { let id: UUID; let manifest: Data }
+        let encoder = LinkProtocol.encoder, decoder = LinkProtocol.decoder
+        let old = Old(id: UUID(), manifest: Data("{}".utf8))
+        var item = try decoder.decode(LinkKeptNoodlet.self, from: encoder.encode(old))
+        XCTAssertNil(item.share)
+        item.share = .init(ownerID: UUID(), ownerName: "Ada", sourceID: UUID(), isOwner: false)
+        XCTAssertEqual(try decoder.decode(Old.self, from: encoder.encode(item)), old)
+        var status = LinkStatus(hubName: "Home", userName: "Sam", planName: "", harnesses: [], endpoints: [])
+        XCTAssertNil(try decoder.decode(LinkStatus.self, from: encoder.encode(status)).acceptsNoodlets)
+        for value in [false, true] {
+            status.acceptsNoodlets = value
+            XCTAssertEqual(try decoder.decode(LinkStatus.self, from: encoder.encode(status)).acceptsNoodlets, value)
+        }
+    }
+
     func testControllerSupportIsOptionalInBothDirections() throws {
         struct OlderCard: Codable, Equatable {
             let title: String

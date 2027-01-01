@@ -168,6 +168,16 @@ extension NoodleStore {
         panel.makeKeyAndOrderFront(nil)
     }
 
+    func revokeShare(_ id: UUID, on mirror: HubMirror) {
+        for (target, panel) in Array(panels) {
+            guard case .own(.noodlet(let item), let key) = target.place, item == id,
+                  mirror.pairing.hub?.key.spaceKey == key else { continue }
+            panel.close()
+        }
+        if let person = mirror.pairing.status?.userID { NoodletGrants(person: person).revoke(id) }
+        try? FileManager.default.removeItem(at: mirror.noodletCache.appendingPathComponent(id.uuidString.lowercased()))
+    }
+
     private func makePanel(title: String) -> HubSurfacePanel {
         let panel = HubSurfacePanel(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -352,6 +362,7 @@ struct HubSurfaceWindow: View {
 @MainActor @Observable final class HubNoodletRun {
     let target: HubSurfaceTarget
     private(set) var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest)?
+    private(set) var sharedID: UUID?
     private(set) var place: NoodletManifest.Placement?
     private(set) var failure: String?
     /// Where the person asked for it from its card's menu, until it is readied.
@@ -369,8 +380,11 @@ struct HubSurfaceWindow: View {
     func ready(in store: NoodleStore) async {
         do {
             let hub = try store.hub(of: target)
-            try await use(hub.mirror.pairing.openNoodlet(hub.source), hubRuns: hub.mirror.pairing.status?.streamsNoodlets ?? true)
-        } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
+            if case .own(.noodlet(let id)) = hub.source, hub.mirror.library.share(of: id) != nil { sharedID = id }
+            let session = try await hub.mirror.pairing.openNoodlet(hub.source)
+            if let sharedID, hub.mirror.library.share(of: sharedID) == nil { throw LinkError("Access to this noodlet ended.") }
+            try await use(session, hubRuns: sharedID == nil && hub.mirror.pairing.status?.streamsNoodlets != false)
+        } catch let error as LinkError where error.message == LinkProtocol.unknownRequest && sharedID == nil {
             place = .hub
         } catch {
             failure = error.localizedDescription
@@ -437,7 +451,7 @@ struct HubNoodletView: View {
         case .device?:
             if let readied = run.readied {
                 HubNoodletPage(mirror: (try? store.hub(of: run.target))?.mirror,
-                               session: readied.session, noodlet: readied.noodlet).id(readied.noodlet.grant)
+                               session: readied.session, noodlet: readied.noodlet, sharedID: run.sharedID).id(readied.noodlet.grant)
             }
         case nil:
             Group {
@@ -461,6 +475,11 @@ struct HubNoodletPage: View {
     let mirror: HubMirror?
     let session: LinkNoodletSession
     let noodlet: LinkNoodlet
+    var sharedID: UUID?
+    private var revoked: Bool {
+        guard let sharedID else { return false }
+        return mirror?.library.share(of: sharedID) == nil
+    }
     @State private var page: NoodletPage?
     @State private var host: NoodletDeviceHost?
     @State private var failure: String?
@@ -499,23 +518,36 @@ struct HubNoodletPage: View {
         .background(ControllerInput(controls: controls, loading: !revealed, onKey: press))
         .onChange(of: failure) { if let failure { playGame?.finish(failure) } }
         .task { await start() }
+        .onChange(of: revoked, initial: true) { _, ended in
+            if ended { page?.stop(); page = nil; playGame?.finish("Access to this noodlet ended.") }
+        }
         .onDisappear { page?.stop() }
     }
 
     private func start() async {
         guard let mirror else { return failure = "Join that Noodle Hub again to open this." }
         do {
+            guard !revoked else { return }
             let session = session
             let root = try await NoodletCache(root: mirror.noodletCache).package(
                 noodlet.noodletID, revision: noodlet.revision,
                 progress: { next in Task { @MainActor in arrival = next } }
             ) { try await session.archive(from: $0) }
+            if revoked { try? FileManager.default.removeItem(at: root); return }
+            try Task.checkCancellation()
             let store = RemoteNoodletStore(supportsPersonalStore: await session.noodlet.personalStore == true,
                                            send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
+            let grants = NoodletGrants(person: sharedID == nil ? nil : mirror.pairing.status?.userID)
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store,
+                grants: grants,
                 log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") }, ask: NoodletDeviceHost.ask)
+            if revoked || Task.isCancelled {
+                page.stop()
+                if revoked { grants.revoke(noodlet.noodletID) }
+                return
+            }
             self.host = host
             page.failed = { failure = $0; self.page = nil }
             self.page = page
@@ -527,6 +559,7 @@ struct HubNoodletPage: View {
             page?.stop()
             page = nil
             failure = error.localizedDescription
+            if sharedID != nil, !Task.isCancelled { try? await mirror.library.refresh() }
         }
     }
 

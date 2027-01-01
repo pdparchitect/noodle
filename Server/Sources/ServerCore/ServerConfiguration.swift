@@ -114,6 +114,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         /// Whether people may choose Run on Hub for a noodlet, which runs it here and streams it to their device. A plan
         /// can only narrow it, and bots run their own noodlets either way.
         public var runsOnHub: Bool
+        public var allowSharing = false
 
         public init(enabled: Bool = true, socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd",
                     runsOnHub: Bool = true) {
@@ -236,12 +237,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             return computers
         }
         applets = try settings["applets"].map { node in
-            let settings = try Self.settings(node, at: "applets", known: ["enabled", "socket", "account", "run-on-hub"])
+            let settings = try Self.settings(node, at: "applets", known: ["enabled", "socket", "account", "run-on-hub", "allow-sharing"])
             var applets = Applets()
             if let enabled = settings["enabled"] { applets.enabled = try Self.flag(enabled, at: "applets.enabled") }
             if let socket = settings["socket"] { applets.socket = URL(fileURLWithPath: try Self.text(socket, at: "applets.socket")) }
             if let account = settings["account"] { applets.account = try Self.text(account, at: "applets.account") }
             if let allowed = settings["run-on-hub"] { applets.runsOnHub = try Self.flag(allowed, at: "applets.run-on-hub") }
+            if let value = settings["allow-sharing"] { applets.allowSharing = try Self.flag(value, at: "applets.allow-sharing") }
             return applets
         }
         browsers = try settings["browsers"].map { node in

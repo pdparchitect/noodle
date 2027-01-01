@@ -391,7 +391,13 @@ import ProductIdentity
                                            names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "), part: reaction.part))
         }
         let status = chats.pairing.status
-        let attachments = message.attachments.filter { $0.isShown(on: status) }.map {
+        let attachments = message.attachments.filter { file in
+            guard file.isShown(on: status) else { return false }
+            if case .noodlet(let id) = LiveCard.item(in: file.url) {
+                return !library(on: chats).isShared(.noodlet(id))
+            }
+            return true
+        }.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
                             annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID) },
@@ -513,7 +519,7 @@ import ProductIdentity
     func openLiveCard(_ attachment: ShownAttachment, in id: String) throws {
         guard let (row, message, file) = message(of: attachment, in: id),
               message.conversationID == row.thread.conversationID, file.url == attachment.url,
-              let item = LiveCard.item(in: file.url), row.chats.offers(item) else {
+              let item = LiveCard.item(in: file.url), row.chats.offers(item), !library(on: row.chats).isShared(item) else {
             throw LinkError("This live view is no longer available.")
         }
         let card = LinkSource.card(conversationID: message.conversationID, attachmentID: file.id)

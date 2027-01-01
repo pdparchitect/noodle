@@ -41,6 +41,29 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(tabs.map(PlayCategories.title), tabs.map { LibrarySection.category($0).title })
     }
 
+    @MainActor func testSharedCopiesHaveAnOwnerLabelAndLoseAccessOnLeave() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = HubPairing.Hub(name: "Studio", key: LinkIdentity().publicKey, endpoints: [], userName: "Ada")
+        try JSONEncoder().encode(hub).write(to: folder.appendingPathComponent("hub.json"))
+        let original = LinkKeptNoodlet(id: UUID(), manifest: Data(#"{"title":"Books"}"#.utf8))
+        var copy = LinkKeptNoodlet(id: UUID(), manifest: original.manifest)
+        copy.share = .init(ownerID: UUID(), ownerName: "Sam", sourceID: original.id, isOwner: false)
+        try JSONEncoder().encode([original, copy]).write(to: folder.appendingPathComponent("noodlets.json"))
+        let pairing = HubPairing(directory: folder, deviceName: "Phone")
+        let library = HubLibrary(pairing: pairing)
+        var ended = [UUID]()
+        library.onShareRevoked = { ended.append($0) }
+        XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.map(\.detail), [nil, "Shared by Sam"])
+        library.setPinnedAt(.now, of: copy.id)
+        XCTAssertTrue(ended.isEmpty)
+        library.forgetShares()
+        library.forgetShares()
+        XCTAssertEqual(ended, [copy.id])
+        XCTAssertEqual(HubLibrary(pairing: pairing).noodlets, [original])
+    }
+
     func testRowsHoldWhatThereIsInOrder() {
         let items = [
             LibraryListing(id: UUID(), kind: .browser, title: "Work"), LibraryListing(id: UUID(), kind: .computer, title: "Linux"),

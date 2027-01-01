@@ -43,6 +43,57 @@ final class GrantsTests: XCTestCase {
         XCTAssertTrue(grants.needsAsking(manifest(["camera"]), id: UUID()), "each noodlet is asked for itself")
     }
 
+    func testSharedCopyConsentBelongsToOnePerson() {
+        let suite = "NoodletGrants." + UUID().uuidString
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!, id = UUID()
+        let first = NoodletGrants(defaults: defaults, person: UUID())
+        let second = NoodletGrants(defaults: defaults, person: UUID())
+        first.allow(manifest(["camera"]), id: id)
+        XCTAssertFalse(first.needsAsking(manifest(["camera"]), id: id))
+        XCTAssertTrue(first.needsAsking(manifest(["camera", "local-network"]), id: id))
+        XCTAssertTrue(second.needsAsking(manifest(["camera"]), id: id))
+        XCTAssertTrue(NoodletGrants(defaults: defaults).needsAsking(manifest(["camera"]), id: id))
+    }
+
+    func testSettingsCanRemoveOneOfTwoCameraGrantsForTheSameCopy() {
+        let suite = "NoodletGrants." + UUID().uuidString
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!, id = UUID(), personB = UUID()
+        let first = NoodletGrants(defaults: defaults, person: UUID())
+        let second = NoodletGrants(defaults: defaults, person: personB)
+        let camera = manifest(["camera"])
+        first.allow(camera, id: id)
+        second.allow(camera, id: id)
+        second.allow(camera, id: id)
+        let rows = NoodletGrants(defaults: defaults).all
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.map(\.scope)).count, 2)
+        XCTAssertFalse(first.needsAsking(camera, id: id))
+        XCTAssertFalse(second.needsAsking(camera, id: id))
+        second.revoke(id)
+        XCTAssertTrue(second.needsAsking(camera, id: id))
+        XCTAssertFalse(first.needsAsking(camera, id: id))
+        XCTAssertEqual(first.all, rows.filter { $0.person != personB })
+    }
+
+    func testOnlyExplicitDeviceCleanupRevokesEveryAccountForOneID() {
+        let suite = "NoodletGrants." + UUID().uuidString
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!, id = UUID(), other = UUID()
+        let legacy = NoodletGrants(defaults: defaults)
+        let shared = NoodletGrants(defaults: defaults, person: UUID())
+        let camera = manifest(["camera"])
+        legacy.allow(camera, id: id)
+        shared.allow(camera, id: id)
+        shared.allow(camera, id: other)
+        legacy.revoke(id)
+        XCTAssertFalse(shared.needsAsking(camera, id: id))
+        legacy.allow(camera, id: id)
+        legacy.revokeForEveryone(id)
+        XCTAssertEqual(shared.all.map(\.id), [other])
+    }
+
     func testTheQuestionAndRefusalNameWhatItWants() {
         XCTAssertEqual(NoodletGrants.question(manifest(["local-network", "camera"])),
                        "“Remote” would like to use the camera and devices on your local network.")

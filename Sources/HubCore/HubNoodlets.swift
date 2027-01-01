@@ -32,12 +32,16 @@ struct HubSharedNoodlet {
         /// The archive's size, as Applets from before it was packed in the background tell it.
         let byteCount: Int
         var used: Date
+        var copy: FileHandle?
     }
 
     /// How long a grant lasts unused.
     static let lifetime: TimeInterval = 12 * 3600
     private let applets: any HubNoodletRunning
     private let access: HubAccess
+    #if os(macOS) || os(Linux)
+    let shares: HubNoodletShares
+    #endif
     /// What bots shared with a user posted in their conversations with them.
     private let shared: (HubUser) throws -> [UUID: HubSharedNoodlet]
     private let sharedBots: () -> Set<UUID>?
@@ -54,6 +58,7 @@ struct HubSharedNoodlet {
         let bot: UUID?
         let noodlet: UUID
         var expires: Date?
+        var copy: Bool?
     }
     private let index: URL
     private var stores: [Store]?
@@ -70,6 +75,9 @@ struct HubSharedNoodlet {
          sharedBots: @escaping () -> Set<UUID>? = { nil }, now: @escaping () -> Date) {
         self.applets = applets
         self.access = access
+        #if os(macOS) || os(Linux)
+        shares = HubNoodletShares(directory: directory, access: access, now: now)
+        #endif
         self.shared = shared
         self.sharedBots = sharedBots
         self.now = now
@@ -185,6 +193,9 @@ struct HubSharedNoodlet {
                 continue
             }
             let allowed = access.users.first { $0.id == entry.user }.map { user in
+                #if os(macOS) || os(Linux)
+                if entry.copy == true { return shares.visible(entry.noodlet, to: user.id) != nil }
+                #endif
                 if keeps(noodletOf: entry.bot, for: user) { return true }
                 if cards[user.id] == nil {
                     guard let listed = try? shared(user) else { return true }
@@ -202,6 +213,15 @@ struct HubSharedNoodlet {
         Task { [weak self] in
             guard let self else { return }
             defer { purging.remove(entry.id) }
+            #if os(macOS) || os(Linux)
+            if entry.copy == true {
+                do {
+                    try shares.purge(entry.noodlet, slot: entry.id)
+                    if let stores { try save(stores.filter { $0.id != entry.id }) }
+                } catch { /* Retry on the next maintenance pass. */ }
+                return
+            }
+            #endif
             var request = AppletRequest(.store)
             request.noodletID = entry.noodlet
             request.owner = entry.bot?.uuidString.lowercased()
@@ -213,16 +233,16 @@ struct HubSharedNoodlet {
         }
     }
 
-    private func storeID(for user: UUID, bot: UUID?, noodlet: UUID) throws -> UUID {
+    private func storeID(for user: UUID, bot: UUID?, noodlet: UUID, copy: Bool? = nil) throws -> UUID {
         guard var next = stores else { throw LinkError("The Hub could not read its personal store index.") }
         if let i = next.firstIndex(where: {
-            $0.user == user && $0.noodlet == noodlet && $0.bot == bot && ($0.expires ?? .distantFuture) > now()
+            $0.user == user && $0.copy == copy && $0.noodlet == noodlet && $0.bot == bot && ($0.expires ?? .distantFuture) > now()
         }) {
             if next[i].expires != nil { next[i].expires = nil; try save(next) }
             return next[i].id
         }
         let id = UUID()
-        next.append(Store(id: id, user: user, bot: bot, noodlet: noodlet))
+        next.append(Store(id: id, user: user, bot: bot, noodlet: noodlet, copy: copy))
         try save(next)
         return id
     }
@@ -263,7 +283,7 @@ struct HubSharedNoodlet {
     }
 
     func list(for user: HubUser) async throws -> [LinkKeptNoodlet] {
-        try await items(of: user).compactMap { item in
+        let local: [LinkKeptNoodlet] = try await items(of: user).compactMap { item in
             guard let id = item.noodletID, let manifest = item.manifest else { return nil }
             let bot = item.bot.flatMap(UUID.init(uuidString:))
             // When its owner opened it is not theirs to know.
@@ -273,11 +293,65 @@ struct HubSharedNoodlet {
                                    clipRevision: applets.streamOnly ? nil : item.clipRevision, hasControls: manifest.controls != nil,
                                    streamOnly: applets.streamOnly ? true : nil)
         }
+        #if os(macOS) || os(Linux)
+        return try local + shares.listing(for: user)
+        #else
+        return local
+        #endif
+    }
+
+    /// A direct copy has one public UUID for everyone. Use the person's private slot
+    /// as its pin key so other people's pins and ordering remain their own.
+    func pinKey(_ id: UUID, for user: HubUser, creating: Bool = false) throws -> UUID {
+        #if os(macOS) || os(Linux)
+        if !access.isPersonal, shares.visible(id, to: user.id) != nil {
+            if creating { return try storeID(for: user.id, bot: nil, noodlet: id, copy: true) }
+            if let slot = stores?.first(where: {
+                $0.copy == true && $0.user == user.id && $0.noodlet == id && ($0.expires ?? .distantFuture) > now()
+            }) { return slot.id }
+        }
+        #endif
+        return id
+    }
+
+    #if os(macOS) || os(Linux)
+    func sharesChanged() {
+        accessChanged()
+        for person in access.users where !person.isSuspended { changed?(person.id, .noodletsChanged) }
+    }
+
+    func openCopy(_ id: UUID, for user: HubUser) throws -> LinkNoodlet? {
+        guard let copy = shares.visible(id, to: user.id) else { return nil }
+        let person = user.id
+        let grant = UUID()
+        grants = grants.filter { now().timeIntervalSince($0.value.used) < Self.lifetime }
+        grants[grant] = Grant(user: person, noodlet: id, bot: nil, mayOpen: { [weak shares] in
+            shares?.visible(id, to: person) != nil
+        }, archive: grant, indexed: false, personal: true, replay: true, byteCount: copy.packed,
+           used: now(), copy: try shares.open(copy))
+        var opened = LinkNoodlet(grant: grant, noodletID: id, revision: copy.revision, byteCount: copy.bytes,
+                                 manifest: copy.manifest, archiveBytes: copy.packed)
+        opened.personalStore = true
+        opened.replaySafeWrites = true
+        return opened
+    }
+    #endif
+
+    /// Accepting somebody else's package permits storage, never execution in the Hub's network.
+    /// Check the destination ID, not the source ID, which can still name a local bot's own package.
+    private func requireHostPackage(_ id: UUID, for user: HubUser) throws {
+        #if os(macOS) || os(Linux)
+        if let copy = shares.copies.first(where: { $0.id == id }) {
+            guard copy.permits(user.id) else { throw LinkError(LinkProtocol.noodletForgotten) }
+            throw LinkError("Shared copies run on your device. This Hub can’t run or stream them.")
+        }
+        #endif
     }
 
     /// The bot that made one of the user's own noodlets; nil for one no bot did.
     func maker(of id: UUID, for user: HubUser) async throws -> UUID? {
-        try await item(id, of: user).bot.flatMap(UUID.init(uuidString:))
+        try requireHostPackage(id, for: user)
+        return try await item(id, of: user).bot.flatMap(UUID.init(uuidString:))
     }
 
     func picture(of id: UUID, for user: HubUser) async throws -> Data? {
@@ -314,6 +388,7 @@ struct HubSharedNoodlet {
     func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser, supportsViewer: Bool,
                   mayOpen: @escaping @MainActor () -> Bool) async throws -> (any HubLiveView, Gamepad?) {
         guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
+        try requireHostPackage(noodlet, for: user)
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
         let ownsPage = keeps(noodletOf: bot, for: user)
@@ -361,6 +436,7 @@ struct HubSharedNoodlet {
 
     /// Refuses a noodlet that needs what only the device in the person's hands has.
     func checkRunsHere(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> Bool {
+        try requireHostPackage(noodlet, for: user)
         let info = try await applets.companion(request(.info, noodlet, of: bot, by: user))
         guard info.permissions?.isEmpty != false else {
             throw LinkError("This noodlet uses the camera, microphone or screen, so it runs on your device. Update Noodle to open it.")
@@ -416,6 +492,11 @@ struct HubSharedNoodlet {
     /// while Applet is still writing it.
     func archive(_ id: UUID, from offset: Int, for user: UUID) async throws -> (Data, Int) {
         let grant = try granted(id, to: user)
+        if let file = grant.copy {
+            guard offset >= 0, offset < grant.byteCount else { throw LinkError("Invalid archive offset.") }
+            try file.seek(toOffset: UInt64(offset))
+            return (try file.read(upToCount: LinkProtocol.chunkSize) ?? Data(), grant.byteCount)
+        }
         var request = AppletRequest(.artifact)
         request.artifactID = grant.archive
         request.offset = offset
@@ -488,10 +569,23 @@ struct HubSharedNoodlet {
         let bot = grant.bot.flatMap(UUID.init(uuidString:))
         let owner = bot.flatMap(access.owner(ofBot:)) ?? (access.isPersonal ? access.users.first?.id : nil)
         guard NoodletStoreCall.operations.contains(call.operation) else { throw LinkError("This operation is unavailable.") }
-        if call.operation == "secret", owner != user { return try JSONEncoder().encode(call.withoutSecrets()) }
         guard !call.isPersonal || grant.personal else { throw LinkError("Update Applet for personal storage.") }
         if let age = call.writeAge, call.writeID == nil || !age.isFinite || age < 0 { throw LinkError("Invalid edit age.") }
         if call.writeID != nil, !call.isWrite || !grant.replay { throw LinkError("This edit cannot be replayed.") }
+        #if os(macOS) || os(Linux)
+        if grant.copy != nil {
+            guard let copy = shares.visible(grant.noodlet, to: user) else { throw LinkError(LinkProtocol.noodletForgotten) }
+            let slot = try storeID(for: user, bot: nil, noodlet: grant.noodlet, copy: true)
+            let reply = try await shares.answer(call, copy: copy, user: user, slot: slot)
+            _ = try granted(piece.grant, to: user)
+            if call.isWrite, !reply.repeated, reply.value != .text("overtaken"), let path = call.path {
+                announce(grant.noodlet, bot: nil, path: path, personalTo: call.isPersonal ? user : nil,
+                         writer: user, pageID: call.pageID ?? piece.pageID)
+            }
+            return try JSONEncoder().encode(reply.value)
+        }
+        #endif
+        if call.operation == "secret", owner != user { return try JSONEncoder().encode(call.withoutSecrets()) }
         let plan = access.users.first { $0.id == owner }?.plan
         let limit = call.isWrite ? access.plans.first { $0.id == plan }?.noodletByteLimit : nil
         if call.isPersonal || call.writeID != nil || limit != nil {

@@ -553,6 +553,7 @@ struct MessageBubble: View {
             openOnHub: attachment.flatMap { item in
                 store.runsOnHub(item) ? { Task { try? await store.openCompanion(item, at: .hub) } } : nil
             },
+            shareNoodlet: attachment.flatMap { store.sharingMenu(for: $0) },
             copyTable: table.map { table in { MessageTableActions.copy(table) } },
             saveTable: table.map { table in { store.saveTable(table) } },
             forward: attachment.flatMap { item -> (() -> Void)? in

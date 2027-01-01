@@ -809,6 +809,12 @@ import WinUI
             if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
                 commands.append(("Remove Picture", { [weak self] in await self?.perform { try await chats.pairing.setAvatar(nil) } }))
             }
+            if status?.isAdmin == true, status?.acceptsNoodlets != nil {
+                commands.append(("Shared Noodlets…", { [weak self] in
+                    guard let self else { return }
+                    await NoodletSharing.administer(chats, hubs: self.hubs, root: self.root)
+                }))
+            }
             commands.append(("Leave Hub…", { [weak self] in await self?.leave(chats) }))
             var controls: [FrameworkElement] = []
             if status?.canPairDevices == true {
@@ -878,6 +884,7 @@ import WinUI
     private func leave(_ chats: HubChats) async {
         guard await Dialog.ask("Leave \(chats.hubName)?", "This PC will forget the connection. You’ll need another invitation to reconnect.",
                                confirm: "Leave", over: over) == .primary else { return }
+        hubs.library(on: chats).cache.forgetShares()
         hubs.hubs.leave(chats)
         show()
     }
