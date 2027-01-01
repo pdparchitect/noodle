@@ -13,6 +13,12 @@ import WinUI
     private let meter: ProgressBar
     private let action: Button
     private let play: Button
+    private let speech: StackPanel
+    private let caption: TextBlock
+    private let download: Button
+    private let decline: Button
+    private var processing: Task<Void, Never>?
+    private var speechFailed = false
     private let send: (VoiceRecording) async throws -> Void
     private var capture: VoiceCapture?
     private var preview: VoiceRecording?
@@ -35,6 +41,15 @@ import WinUI
             <TextBlock x:Name="Detail" TextWrapping="Wrap"/>
             <TextBlock x:Name="Clock" Style="{StaticResource TitleTextBlockStyle}" Visibility="Collapsed"/>
             <ProgressBar x:Name="Level" Maximum="1" Visibility="Collapsed" AutomationProperties.Name="Microphone level"/>
+            <StackPanel x:Name="Speech" Spacing="8" Visibility="Collapsed">
+              <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="Caption" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+              </ScrollViewer>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="Download" Content="Download"/>
+                <Button x:Name="Decline" Content="Audio Only"/>
+              </StackPanel>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button x:Name="Play" Content="Play" Visibility="Collapsed"/>
               <Button x:Name="Action" Style="{StaticResource AccentButtonStyle}"/>
@@ -47,6 +62,12 @@ import WinUI
         meter = Xaml.find(dialog, "Level")
         action = Xaml.find(dialog, "Action")
         play = Xaml.find(dialog, "Play")
+        speech = Xaml.find(dialog, "Speech")
+        caption = Xaml.find(dialog, "Caption")
+        download = Xaml.find(dialog, "Download")
+        decline = Xaml.find(dialog, "Decline")
+        download.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choose(true) } }
+        decline.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choose(false) } }
         action.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.advance() } }
         play.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.listen() } }
         dialog.closing.addHandler { [weak self] _, args in
@@ -80,6 +101,8 @@ import WinUI
         guard let preview else { return }
         dialog.closeButtonText = confirming ? "" : "Cancel"
         play.visibility = .visible
+        speech.visibility = .collapsed
+        action.visibility = .visible
         if confirming {
             detail.text = "Delete this recording?"
             play.content = "Delete"
@@ -91,8 +114,66 @@ import WinUI
                 : "Listen before sending or cancel to delete this recording."
             play.content = "Play"
             action.content = "Send"
+            showSpeech(preview)
             _ = try? play.focus(.keyboard)
         }
+    }
+
+    private func choose(_ enabled: Bool) {
+        do { try VoiceText.setEnabled(enabled) }
+        catch { detail.text = error.localizedDescription; return }
+        speechFailed = false
+        showPreview()
+    }
+
+    private func showSpeech(_ recording: VoiceRecording) {
+        let allowed = VoiceText.choice
+        guard allowed != false else { return }
+        speech.visibility = .visible
+        download.visibility = .collapsed
+        decline.visibility = .collapsed
+        if let text = recording.voice.transcript {
+            caption.text = text
+        } else if allowed == nil {
+            caption.text = "Send your words as text too? Noodle needs a speech model for that, a one-time download of 148 MB from Hugging Face. Your recordings are turned into text on this PC."
+            download.visibility = .visible
+            decline.visibility = .visible
+            action.content = "Send"
+        } else if speechFailed {
+            caption.text = "Couldn’t transcribe this recording. You can still send the audio."
+            download.content = "Retry"
+            download.visibility = .visible
+            action.content = "Send audio only"
+        } else {
+            action.content = "Send audio only"
+            guard processing == nil else { return }
+            let file = VoiceText.file
+            caption.text = FileManager.default.fileExists(atPath: file.path) ? "Preparing transcription…" : "Downloading speech model…"
+            processing = Task { [weak self] in
+                let result: VoiceRecording?
+                do {
+                    let model = try await VoiceText.model(at: file, allowed: true, progress: { [weak self] count in
+                        await self?.progress(count)
+                    })
+                    try Task.checkCancellation()
+                    self?.caption.text = "Transcribing on this PC…"
+                    result = await VoiceText.recognize(recording, model: model)
+                } catch { result = nil }
+                guard let self, !Task.isCancelled, !dismissed else { return }
+                processing = nil
+                speechFailed = result == nil
+                preview = result ?? recording
+                if !confirming {
+                    action.content = "Send"
+                    showSpeech(result ?? recording)
+                }
+            }
+        }
+    }
+
+    private func progress(_ bytes: Int) {
+        guard !Task.isCancelled, !dismissed else { return }
+        caption.text = bytes == VoiceText.size ? "Checking speech model…" : "Downloading speech model… \(bytes / 1_000_000) of 148 MB"
     }
 
     private func prepare() {
@@ -109,6 +190,7 @@ import WinUI
     func cancel() {
         guard !dismissed else { return }
         dismissed = true
+        processing?.cancel()
         capture?.cancel()
         stopPlaying()
         preview = nil
@@ -142,6 +224,9 @@ import WinUI
             }
             prepare()
         } else if let preview {
+            processing?.cancel()
+            processing = nil
+            speech.visibility = .collapsed
             stopPlaying()
             action.isEnabled = false
             play.isEnabled = false
@@ -155,6 +240,7 @@ import WinUI
                 } catch {
                     guard !dismissed else { return }
                     sending = false
+                    showPreview()
                     dialog.closeButtonText = "Cancel"
                     detail.text = error.localizedDescription
                     action.isEnabled = true

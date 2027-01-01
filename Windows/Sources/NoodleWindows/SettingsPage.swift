@@ -385,6 +385,14 @@ import WinUI
         line("An idle bot starts a fresh session once its current session reaches this age. Its workspace, memory and messages stay.",
              secondary: true)
         heading("All conversations")
+        toggle("Transcribe voice messages on this PC", value: VoiceText.choice == true) { [weak self] enabled in
+            do { try VoiceText.setEnabled(enabled) }
+            catch {
+                guard let self else { return }
+                Task { await Dialog.tell("Couldn’t remove the speech model", error.localizedDescription, over: self.over) }
+            }
+        }
+        line("On your next recording, Noodle downloads a 148 MB speech model from Hugging Face if needed. Turning this off removes the model.", secondary: true)
         // Heard as it is chosen, as on the Mac.
         picker("Message received sound", choices: Sound.choices, current: Sound.chosen, name: { $0 }) { sound in
             Sound.chosen = sound

@@ -132,6 +132,7 @@ foreach ($configuration in "debug", "release") {
     $bin = Invoke-Swift build --package-path $PSScriptRoot -c $configuration @SwiftWindowsFlags --show-bin-path | Select-Object -Last 1
     New-Item -ItemType Directory -Force $bin | Out-Null
     & (Join-Path $PSScriptRoot "..\scripts\fetch-msquic-windows.ps1") -Destination $bin -Architecture $Architecture
+    & (Join-Path $PSScriptRoot "..\scripts\build-speech-windows.ps1") -Destination $bin -Architecture $Architecture
 }
 & (Join-Path $PSScriptRoot "generate-resources.ps1")
 "Bindings generated in $Output"

@@ -34,6 +34,7 @@ let package = Package(
         .package(path: "../Shared/Product"),
         .package(path: "../Shared/ProgressText"),
         .package(path: "../Shared/Wallpaper"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
     ],
     targets: [
@@ -60,6 +61,7 @@ let package = Package(
                 "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas", "CXInput", "CVoiceCapture",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
                 .product(name: "NoodleCore", package: "Noodle"),
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "NoodleRuntime", package: "Noodle"),
                 .product(name: "NoodleHarnessExecution", package: "Noodle"),
                 .product(name: "HubCore", package: "Noodle"),
