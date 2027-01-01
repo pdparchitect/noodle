@@ -70,17 +70,27 @@ struct MovableView: UIViewRepresentable {
             setNeedsLayout()
         }
 
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            setNeedsLayout()
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             guard let held, held.superview === self else { return }
             held.frame = bounds
-            guard let web = held as? WKWebView, web.obscuredContentInsets.top != coveredTop else { return }
-            // WebKit lays fixed and sticky content out against the unobscured viewport. Give
-            // ordinary content matching scroll room, including the first line of a short page.
+            guard let web = held as? WKWebView, coveredTop > 0 || web.obscuredContentInsets.top > 0 else { return }
             let scroll = web.scrollView
+            // The page reaches the clock. Reserve the full covered region for fixed elements,
+            // but only add the part UIKit hasn't already included in the scroll inset.
+            let top = coveredTop > 0 ? safeAreaInsets.top + coveredTop : 0
+            let automatic = max(0, scroll.adjustedContentInset.top - scroll.contentInset.top)
+            let inset = max(0, top - automatic)
+            guard web.obscuredContentInsets.top != top || scroll.contentInset.top != inset else { return }
             let atTop = scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 0.5
-            web.obscuredContentInsets.top = coveredTop
-            scroll.contentInset.top = coveredTop
+            scroll.topEdgeEffect.style = coveredTop > 0 ? .soft : .automatic
+            web.obscuredContentInsets.top = top
+            scroll.contentInset.top = inset
             scroll.verticalScrollIndicatorInsets.top = coveredTop
             if atTop || !scroll.isScrollEnabled { scroll.contentOffset.y = -scroll.adjustedContentInset.top }
         }

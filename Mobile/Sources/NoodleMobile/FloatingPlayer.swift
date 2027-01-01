@@ -543,7 +543,7 @@ struct NoodletMoreButton: UIViewRepresentable {
             UIAction(title: option.title, image: UIImage(systemName: option.symbol)) { _ in option.action() }
         }
         let choices = NoodletButtons.allCases.map { choice in
-            UIAction(title: choice.rawValue, state: choice == mode ? .on : .off) { _ in mode = choice }
+            UIAction(title: choice.title, state: choice == mode ? .on : .off) { _ in mode = choice }
         }
         let placement = UIMenu(title: "Buttons", image: UIImage(systemName: "rectangle.topthird.inset.filled"),
                                options: .singleSelection, children: choices)
@@ -620,9 +620,15 @@ extension EnvironmentValues {
 }
 
 enum NoodletButtons: String, CaseIterable {
-    case above = "Above the Page"
-    case over = "Over the Page"
-    case hidden = "Hidden"
+    case above, over, hidden
+
+    var title: String {
+        switch self {
+        case .above: "Above the Page"
+        case .over: "Over the Page"
+        case .hidden: "Hidden"
+        }
+    }
 }
 
 /// Both the menu and Settings use these keys. The view that launched the player keeps its

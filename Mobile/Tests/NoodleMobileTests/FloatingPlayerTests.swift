@@ -261,6 +261,11 @@ extension FloatingPlayerTests {
         #expect(!labels(false, tv: true).contains("Hide Controls"))
     }
 
+    @Test func buttonSettingsUseStableValues() {
+        #expect(NoodletButtons.allCases.map(\.rawValue) == ["above", "over", "hidden"])
+        #expect(NoodletButtons.allCases.map(\.title) == ["Above the Page", "Over the Page", "Hidden"])
+    }
+
     @Test func noodletsAlwaysHaveAnExit() {
         var state = NoodletBarVisibility(mode: .hidden, playing: true, onTV: false,
                                       voiceOver: false, switchControl: false, keyboard: false,

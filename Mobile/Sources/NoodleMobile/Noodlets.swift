@@ -374,7 +374,7 @@ struct NoodletDeviceScreen: View {
                     if screenControls == nil && gameMenu.selected == nil { ConnectedControllersView() }
                 } else if let page, !separate {
                     MovableView(view: page.web, coveredTop: manifest.isGame || placement.above ? 0 : barHeight)
-                        .ignoresSafeArea(edges: manifest.isGame && !placement.above ? .all : .bottom)
+                        .ignoresSafeArea(edges: placement.above ? .bottom : .all)
                 }
                 if page != nil, !small {
                     PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics) { change in

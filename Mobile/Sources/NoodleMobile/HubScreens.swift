@@ -1268,10 +1268,10 @@ struct SettingsView: View {
                 }
                 Section {
                     Picker("Play", selection: buttons.$play) {
-                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     Picker("Other Noodlets", selection: buttons.$other) {
-                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                 } header: {
                     Text("Buttons")
