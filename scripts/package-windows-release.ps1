@@ -20,9 +20,23 @@ if ($LASTEXITCODE -ne 0) { throw "Git LFS could not fetch the bots' faces." }
 # The app's projections, icon and version first; then the app and Messenger.
 & "$root/Windows/generate-bindings.ps1" -Architecture $arch
 $app = @('build', '-c', 'release', '--package-path', "$root/Windows") + $SwiftWindowsFlags
-Invoke-Swift @app --product NoodleWindows
-Invoke-ReleaseBuild @app --product NoodleWindowsMessenger
-$appBin = (Invoke-Swift @app --show-bin-path | Select-Object -Last 1).Trim()
+# A stalled SwiftPM planning step must leave time to try again before the 90-minute job limit.
+function Invoke-PackageBuild {
+    param([int] $Seconds, [string[]] $Arguments)
+    $ErrorActionPreference = 'Continue'
+    & python "$PSScriptRoot/windows-swift-build.py" $Seconds @Arguments 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { throw "Swift package build failed with exit code $LASTEXITCODE." }
+}
+$limit = if ($arch -eq 'arm64') { 1200 } else { 2100 }
+Invoke-PackageBuild $limit ($app + @('--product', 'NoodleWindows'))
+Invoke-PackageBuild $limit (@('--stamp') + $app + @('--product', 'NoodleWindowsMessenger'))
+# Only the final line is a path. Keep timeout diagnostics visible even if the query throws.
+$binPath = $null
+Invoke-PackageBuild 120 ($app + '--show-bin-path') | ForEach-Object {
+    if ($null -ne $binPath) { Write-Host $binPath }
+    $binPath = $_
+}
+$appBin = $binPath.Trim()
 $stage = Join-Path ([IO.Path]::GetTempPath()) "noodle-windows-$([guid]::NewGuid())"
 $folder = New-Item -ItemType Directory (Join-Path $stage 'Noodle')
 try {
