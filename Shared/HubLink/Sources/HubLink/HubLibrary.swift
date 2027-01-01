@@ -53,11 +53,11 @@ import SurfaceWire
     }
 
     /// WinUI reads the cached preview directly from its file.
-    public func pictureFile(of id: UUID) async -> URL? {
+    public func pictureFile(of id: UUID, allowDownload: Bool = true) async -> URL? {
         guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.pictureRevision else { return nil }
         let pairing = pairing
         return try? await NoodletPreview.file(id, revision: revision, kind: "png", in: folder) { _ in
-            guard case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))) else { return nil }
+            guard allowDownload, case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))) else { return nil }
             return (data, true)
         }
     }

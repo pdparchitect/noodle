@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - A paired iPhone can refresh the Bots widget from its Hubs when a bot starts or stops waiting for you.
+- Phone search can use cached names and pictures of bots, groups and noodlets across Hubs. Archived chats and items from a Hub you leave drop out of search.
 
 ## [0.122.0] - 2027-01-01
 
