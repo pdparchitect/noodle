@@ -617,6 +617,7 @@ private struct HubCompanionEditor: View {
                     .lineLimit(2...6)
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
+            .editingForm()
             .navigationTitle(kind == .computer ? "Edit Computer" : "Edit Browser")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -802,6 +803,7 @@ private struct NewMachineSheet: View {
                 if working, kind == .computer { ProgressView("Creating…") }
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
+            .editingForm()
             .disabled(unavailable)
             .navigationTitle(kind == .computer ? "New Computer" : "New Browser")
             .navigationBarTitleDisplayMode(.inline)
@@ -984,6 +986,7 @@ private struct CustomToolForm: View {
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             if let problem { Text(problem).foregroundStyle(.red) }
         }
+        .editingForm()
         .navigationTitle("Custom MCP Server")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

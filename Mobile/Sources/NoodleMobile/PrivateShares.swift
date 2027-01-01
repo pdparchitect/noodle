@@ -60,6 +60,7 @@ struct PrivateShareSheet: View {
                 }
                 if let problem { Section { Text(problem).foregroundStyle(.red) } }
             }
+            .editingForm()
             .navigationTitle("Share Privately")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
