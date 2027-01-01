@@ -305,6 +305,36 @@ private extension Spaces {
     private(set) var isConnecting = false
     /// Why the live stream is down, from its last failure until it opens again.
     private(set) var connectionProblem: String?
+    private(set) var outage = HubOutage()
+    @ObservationIgnored private var bannerTimer: Task<Void, Never>?
+
+    func dismissBanner() {
+        outage.dismiss()
+        scheduleBanner()
+    }
+
+    private func streamChanged(connected: Bool) {
+        var updated = outage
+        updated.observe(connected: connected, at: Date())
+        guard updated != outage else { return }
+        outage = updated
+        scheduleBanner()
+    }
+
+    /// An outage can start or expire in the middle of a long reconnect attempt.
+    private func scheduleBanner() {
+        bannerTimer?.cancel()
+        bannerTimer = nil
+        guard let next = outage.nextChange else { return }
+        bannerTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
+            catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.outage.advance(to: Date())
+            self.scheduleBanner()
+        }
+    }
+
     @ObservationIgnored private let networkChanges: @Sendable () -> AsyncStream<Void>
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let backoff: HubBackoff
@@ -487,7 +517,9 @@ private extension Spaces {
     }
 
     /// The bot's phase as its dot shows it: offline while its Hub does not answer.
-    func phase(of agent: LinkBot) -> LinkBotPhase? { HubConnection(pairing).phase(of: agent.phase) }
+    func phase(of agent: LinkBot) -> LinkBotPhase? {
+        outage.offlineSince != nil ? .offline : HubConnection(pairing).phase(of: agent.phase)
+    }
 
     /// Whether a call can start now. A call needs the bot running, unlike a message, which it picks up later: not
     /// stopped, starting or failed, not paused, and its Hub in reach. A Hub that does not say lets it be tried.
@@ -1260,6 +1292,7 @@ private extension Spaces {
             isConnected = true
             isConnecting = false
             connectionProblem = nil
+            streamChanged(connected: true)
             // The check-in says so at once, so the bots no longer show offline, and brings the Hub's addresses up to date.
             Task { await pairing.refresh(quietly: true) }
             var loading = Task { await catchUp() }
@@ -1276,6 +1309,7 @@ private extension Spaces {
             }
             if !Task.isCancelled { throw LinkError("The Hub ended the stream.") }
         } catch let error where !Task.isCancelled {
+            streamChanged(connected: false)
             self.error = error.localizedDescription
             connectionProblem = error.localizedDescription
         } catch {}
@@ -2148,6 +2182,7 @@ struct AgentsView: View {
     /// What was picked in the … sheet; it opens once that sheet has gone.
     @State private var chosen: MoreChoice?
     @State private var showingProfile = false
+    @Environment(\.accessibilityReduceMotion) private var reduceBannerMotion
     @State private var showingSettings = false
     @AppStorage(TaskListFilter.key) private var taskFilter = TaskListFilter.standard
     /// The task being written about, from the Tasks section.
@@ -2421,6 +2456,7 @@ struct AgentsView: View {
     }
 
     private func list(_ rows: [Row]) -> some View {
+        let banners = rows.isEmpty ? [] : chats.filter { $0.outage.showsBanner }
         let listing = listing(rows)
         let (searching, pinned, unread, rest) = (listing.searching, listing.pinned, listing.unread, listing.rest)
         let mentions = shownMentions(listing, rows: rows)
@@ -2575,14 +2611,10 @@ struct AgentsView: View {
                 try? await hub.reload()
             }
         } banners: {
-            if !rows.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { hub in
-                        ConnectionBanner(hubName: hub.pairing.hubName, isConnecting: hub.isConnecting, retry: hub.reconnect)
-                    }
-                }
-            }
+            ConnectionBanners(visible: banners) { showingProfile = true }
         }
+        // Animate both siblings together so that adding a row never snaps the list to its new position.
+        .animation(reduceBannerMotion ? nil : .easeInOut(duration: 0.22), value: banners.map(\.pairing.directory))
         .searchField(text: $search, focus: $searchFocused)
         .task(id: search) { await findMentions(rows) }
         .overlay {
@@ -3167,6 +3199,85 @@ struct AgentsView: View {
         case nil: break
         }
         chosen = nil
+    }
+}
+
+private struct ConnectionBanners: View {
+    let visible: [HubChats]
+    let openHubs: () -> Void
+
+    var body: some View {
+        let ids = visible.map(\.pairing.directory)
+        VStack(spacing: 0) {
+            if HubOutage.summarize(visible.count) {
+                HubSummary(count: visible.count, openHubs: openHubs)
+                    .dismissibleBanner { for hub in visible { hub.dismissBanner() } }
+            } else {
+                ForEach(visible, id: \.pairing.directory) { hub in
+                    ConnectionBanner(hubName: hub.pairing.hubName, isConnecting: hub.isConnecting, retry: hub.tryAgain)
+                        .dismissibleBanner(hub.dismissBanner)
+                }
+            }
+        }
+        .onChange(of: ids) { previous, _ in
+            let lost = visible.filter { !previous.contains($0.pairing.directory) }
+            guard UIAccessibility.isVoiceOverRunning, !lost.isEmpty else { return }
+            let names = lost.map(\.pairing.hubName).formatted(.list(type: .and))
+            let notice = HubOutage.summarize(visible.count) ? HubSummary.title(visible.count) : "Can’t reach \(names)"
+            UIAccessibility.post(notification: .announcement, argument: notice)
+        }
+    }
+}
+
+private extension View {
+    func dismissibleBanner(_ dismiss: @escaping () -> Void) -> some View {
+        contentShape(.rect)
+            .highPriorityGesture(DragGesture(minimumDistance: 16).onEnded { value in
+                let delta = value.translation
+                if abs(delta.width) > max(48, abs(delta.height)) { dismiss() }
+            })
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: "Dismiss") { dismiss() }
+    }
+}
+
+struct HubSummary: View {
+    let count: Int
+    let openHubs: () -> Void
+
+    static func title(_ count: Int) -> String { "\(count) Hubs can’t be reached" }
+
+    var body: some View {
+        Button(action: openHubs) {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(Self.title(count)).font(.subheadline)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(.bar)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Show Hubs")
+    }
+}
+
+struct OfflineChatNotice: View {
+    let hubName: String
+    var body: some View {
+        Label {
+            Text("\(hubName) is offline. Messages wait here until it reconnects.")
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -3978,6 +4089,7 @@ struct ChatView: View {
     @State private var recorder: VoiceRecorder
     /// The home bar's room under the composer.
     @State private var homeBar: CGFloat = 0
+    @State private var noticeHeight: CGFloat = 0
     /// Whether the keyboard is up, when the composer sits just above it rather than as low as search.
     @State private var keyboardUp = false
     /// How wide the conversation is, which in a wide one holds messages to a readable width.
@@ -4126,7 +4238,7 @@ struct ChatView: View {
         }
         // The conversation keeps room for a one-line composer at its end. A longer message grows the
         // composer over the conversation, as in Messages, instead of moving it.
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: Self.controlHeight + 8 + composerLift) }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: Self.controlHeight + 8 + composerLift + noticeHeight) }
         .overlay(alignment: .bottom) {
             // Moved down past the safe area's edge rather than ignoring it, which iOS 26 does not let an
             // overlay do.
@@ -4313,6 +4425,11 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            if chats.outage.offlineSince != nil {
+                OfflineChatNotice(hubName: chats.pairing.hubName)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 + 6 }
+                    .onDisappear { noticeHeight = 0 }
+            }
             if recorder.phase != .idle, let thread = chats.thread(threadID) {
                 VoiceRecordingBar(recorder: recorder) { audio, voice in
                     try await chats.sendVoice(audio, voice: voice, to: thread)

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Offline chats show a reminder above the message field, and Hubs shows when each went offline and lets you retry.
+
 ### Fixed
 
 - On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
