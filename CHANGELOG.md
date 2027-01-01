@@ -6,17 +6,6 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
-### Added
-
-
-### Changed
-
-- Noodle tries the Hub address that worked best lately first, and looks for another way when the current one stops answering.
-
-### Fixed
-
-- After sleep or a change of network, Noodle reconnects to each Hub by itself, so one that’s off no longer holds up the others. What you were just sending still goes out, once.
-
 ## [0.122.0] - 2027-01-01
 
 ### Added
@@ -33,11 +22,13 @@ All notable changes to Noodle are documented here, following
 
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
 - New games use the buttons of a standard controller by default: A, B, X and Y, then the shoulder buttons and triggers.
+- Noodle tries the Hub address that worked best lately first, and looks for another way when the current one stops answering.
 
 ### Fixed
 
 - Bots can keep working while a noodlet waits for permission. They hear the answer later, and Stop withdraws the question.
 - Moving back up to the first row or the tabs in Play brings the whole top row into view.
+- After sleep or a change of network, Noodle reconnects to each Hub by itself, so one that’s off no longer holds up the others. What you were just sending still goes out, once.
 
 ## [0.121.0] - 2027-01-01
 

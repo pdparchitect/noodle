@@ -2,15 +2,12 @@
 
 ## [Unreleased]
 
-### Changed
-
-- The terminal looks for another way to the Hub when the current one stops answering.
-
 ## [0.9.1] - 2027-01-01
 
 ### Changed
 
 - Updated the Hub connection code shared with the other apps.
+- The terminal looks for another way to the Hub when the current one stops answering.
 
 ## [0.9.0] - 2027-01-01
 

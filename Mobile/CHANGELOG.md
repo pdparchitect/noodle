@@ -2,14 +2,6 @@
 
 ## [Unreleased]
 
-### What to Test
-
-- Switch away for two seconds and return. A healthy Hub should stay connected. While a long operation runs, check that a quick answer from the same Hub keeps the original route (#912).
-
-- Slow the current Hub route with another address available. Check that chats catch up, sends arrive once and no alternate checks start while the app is in the background (#912).
-
-- With two Hubs joined, take one offline. Switch between Wi-Fi and mobile data, then lock and unlock the phone. Check that the reachable Hub catches up without waiting for the other (#912).
-
 ## [0.75.0] - 2027-01-01
 
 ### Added
@@ -30,6 +22,7 @@
 - Noodlets you already have open faster.
 - If a first download stops, open the noodlet again to continue where it left off.
 - Updating a large noodlet downloads only what changed, and carries on where it stopped if you close it. You can play the previous version meanwhile.
+- After sleep, or when you move between Wi-Fi and mobile data, Noodle reconnects to each Hub by itself, and one that’s off no longer holds up the others. A quick look at another app keeps the connection.
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
 - On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Brief drops leave the message field and bot dots alone. Hubs shows when a connection was lost if known, and lets you retry.
 
@@ -56,6 +49,9 @@
 - Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
 - Try a game with four buttons upright and sideways. Look for the diamond on the right, shoulder buttons above and rows when a second stick leaves too little room.
 - Search from the Home Screen and Lock Screen with Noodle closed. Try two Hubs with the same bot name, a group and a private noodlet. Rename and archive a chat, disconnect or leave a Hub, then turn off Show in Spotlight and check the results disappear.
+- Switch away for two seconds and return. A healthy Hub should stay connected. While a long operation runs, check that a quick answer from the same Hub keeps the original route (#912).
+- Slow the current Hub route with another address available. Check that chats catch up, sends arrive once and no alternate checks start while the app is in the background (#912).
+- With two Hubs joined, take one offline. Switch between Wi-Fi and mobile data, then lock and unlock the phone. Check that the reachable Hub catches up without waiting for the other (#912).
 
 ## [0.74.0] - 2027-01-01
 
