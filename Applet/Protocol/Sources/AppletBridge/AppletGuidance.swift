@@ -285,12 +285,11 @@ public enum AppletGuidance {
         data, secrets, network, local-network and bluetooth (once allowed), files and window. Check it before
         relying on files, window or bluetooth.
 
-        A game with controls gets a standard game controller, so people find the buttons
-        without learning them. In the manifest controls object, name the buttons A, B, X, Y,
-        then L1, R1, L2, R2, never after what they do (no "Jump" or "Fire"). List them in
-        that order, from bottom, right, left and top to shoulders and triggers. Use as few
-        as the game needs. A confirms and does the main thing, such as jump, B goes back
-        or does the second, and the menu button pauses.
+        In manifest controls, use only the buttons the game needs. List A, B, X, Y,
+        then L1, R1, L2, R2. Two buttons sit diagonally, A higher on the right and B
+        lower on the left. Four form a diamond (bottom, right, left, top).
+        A confirms or performs the main action, B goes back or performs the second,
+        and menu pauses. Use button names on the pad and explain actions in the game.
 
         {"pads":[{"left":"left","right":"right","up":"up","down":"down"}],"buttons":[{"key":"space","label":"A"},{"key":"z","label":"B"}],"menu":"escape"}
 
