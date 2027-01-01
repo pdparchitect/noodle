@@ -251,4 +251,30 @@ import Testing
         #expect(update.bytes == 0)
         try NoodletUpdate.verify(output, revision: f.index.revision)
     }
+
+    @Test func staleIndexCannotMakeAChangedLocalFileAuthoritative() async throws {
+        let f = try Fixture(movedOnly: true)
+        defer { f.close() }
+        let paths = ["deleted", "index.html", "mountain", "noodlet.json"]
+        let old = try NoodletIndex(files: paths.map { try NoodletIndex.file($0, in: f.previous) })
+        let installed = f.folder.appendingPathComponent(old.revision)
+        try FileManager.default.moveItem(at: f.previous, to: installed)
+        try NoodletUpdate.saveIndex(old, for: installed)
+        let file = try FileHandle(forWritingTo: installed.appendingPathComponent("mountain"))
+        try file.write(contentsOf: Data([8]))
+        try file.close()
+        let output = try await f.download().package(previous: installed, planned: { _ in }, progress: { _ in })
+        try NoodletUpdate.verify(output, revision: f.index.revision)
+        #expect(NoodletUpdate.savedIndex(for: installed) == nil)
+        let archives = await f.hub.archives
+        #expect(archives == 0)
+        #expect(FileManager.default.fileExists(atPath: installed.path))
+        let web = f.folder.appendingPathComponent(".web")
+        try Data([7]).write(to: web)
+        try NoodletUpdate.saveIndex(old, for: installed)
+        _ = try await NoodletCache(root: f.root).package(f.id, revision: f.index.revision) { _ in throw AppletError("Cache miss") }
+        #expect(!FileManager.default.fileExists(atPath: NoodletUpdate.indexURL(for: installed).path))
+        #expect(FileManager.default.fileExists(atPath: web.path))
+        #expect(NoodletUpdate.savedIndex(for: output) != nil)
+    }
 }

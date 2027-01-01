@@ -459,7 +459,7 @@ struct NoodletDeviceScreen: View {
                 do {
                     let transfer = NoodletDownload(cache: cache, session: session, opening: noodlet)
                     let package = try await transfer.package(previous: previous, planned: { bytes in
-                        guard let previous, !Task.isCancelled else { return }
+                        guard let previous, !playingPrevious, !Task.isCancelled else { return }
                         if NoodletCache.worthWaiting(for: bytes) {
                             playPrevious = { playingPrevious = true; ready.yield(previous) }
                         } else {

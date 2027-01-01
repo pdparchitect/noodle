@@ -224,9 +224,15 @@ public struct NoodletCache: Sendable {
         }
         if keepingOthers { return package }
         for old in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where old != revision && !old.hasPrefix(".") {
-            try? fm.removeItem(at: folder.appendingPathComponent(old))
+            Self.removeRevision(folder.appendingPathComponent(old))
         }
         return package
+    }
+
+    public static func removeRevision(_ url: URL) {
+        guard !url.lastPathComponent.hasPrefix(".") else { return }
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: NoodletUpdate.indexURL(for: url))
     }
 
     /// A whole revision of the noodlet this device has other than `revision`, to play while that

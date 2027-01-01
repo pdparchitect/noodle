@@ -77,17 +77,29 @@ struct NoodletDownload: Sendable {
             let parts = try NoodletPath.child(".parts-" + digest, in: folder)
             checkpoint = parts
             if let (index, size) = try await index(digest: digest, in: parts) {
-                let update = try NoodletUpdate(index: index, previous: previous, parts: parts)
-                let bytes = update.bytes
-                // Leave room for the extra round trips when the archive would be almost as small.
-                let archive = opening.archiveBytes ?? opening.byteCount
-                if bytes == 0 || (archive > 0 && bytes < archive - archive / 10 - size) {
+                for attempt in 0...1 {
+                    let update = try NoodletUpdate(index: index, previous: previous, parts: parts)
+                    let bytes = update.bytes
+                    // Leave room for the extra round trips when the archive would be almost as small.
+                    let archive = opening.archiveBytes ?? opening.byteCount
+                    guard bytes == 0 || (archive > 0 && bytes < archive - archive / 10 - size) else { break }
                     try await check()
                     await planned(bytes)
                     try await receive(update, total: bytes, progress: progress)
                     progress(.unpacking)
                     let output = work.appendingPathComponent(revision)
-                    staged = (output, try update.assemble(in: output))
+                    do {
+                        staged = (output, try update.assemble(in: output))
+                        break
+                    } catch {
+                        if error is CancellationError { throw error }
+                        try await check()
+                        try? fm.removeItem(at: output)
+                        // A local file may have changed since publication. Rebuild the plan
+                        // from disk once before falling back to the complete archive.
+                        guard attempt == 0, update.usedSavedIndex else { break }
+                        try? fm.removeItem(at: NoodletUpdate.indexURL(for: previous))
+                    }
                 }
             }
         }

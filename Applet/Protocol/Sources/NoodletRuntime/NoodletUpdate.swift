@@ -13,6 +13,7 @@ public struct NoodletUpdate: Sendable {
     }
 
     public let index: NoodletIndex
+    public let usedSavedIndex: Bool
     private let previous: URL
     private let parts: URL
     private var files: [String: String] = [:]
@@ -28,8 +29,10 @@ public struct NoodletUpdate: Sendable {
         try fm.createDirectory(at: parts, withIntermediateDirectories: true)
         let old: [NoodletIndex.File]
         if let saved = Self.savedIndex(for: previous) {
+            usedSavedIndex = true
             old = saved.files
         } else {
+            usedSavedIndex = false
             old = try Self.names(in: previous).compactMap { path in
                 try Task.checkCancellation()
                 return try? NoodletIndex.file(path, in: previous)
