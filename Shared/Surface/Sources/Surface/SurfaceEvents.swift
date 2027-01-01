@@ -9,14 +9,8 @@ import WebKit
 @MainActor public enum SurfaceEditor {
     public static func paste(_ text: String, in web: WKWebView) async throws {
         guard SurfacePaste.rejection(for: text) == nil else { throw CocoaError(.featureUnsupported) }
-        let inserted = try await web.callAsyncJavaScript("""
-            let field = document.activeElement;
-            while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-            if (!field || field.disabled || field.readOnly) return false;
-            if (!(field.isContentEditable || field.matches("textarea") ||
-                  (field.matches("input") && ["text","email","tel","url","search","password"].includes(field.type)))) return false;
-            return document.execCommand("insertText", false, text);
-            """, arguments: ["text": text], in: nil, contentWorld: .defaultClient)
+        let inserted = try await web.callAsyncJavaScript(SurfacePaste.editorScript(for: text),
+                                                        arguments: ["text": text], in: nil, contentWorld: .defaultClient)
         guard inserted as? Bool == true else { throw CocoaError(.featureUnsupported) }
     }
 }
