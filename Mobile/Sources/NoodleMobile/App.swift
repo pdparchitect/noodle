@@ -76,7 +76,7 @@ struct NoodleMobileApp: App {
             .task { await hubs.stayConnected() }
             .onChange(of: phase, initial: true) { old, next in
                 hubs.setForeground(next == .active)
-                if old == .background { hubs.networkChanged() }
+                if old == .background { for hub in hubs.hubs { hub.resume() } }
             }
             .task { await CallPushes.shared.keepGrants(hubs) }
             // Again each time the app comes back, since notifications may have been turned off or on in Settings.

@@ -458,6 +458,7 @@ final class LinkSilence: @unchecked Sendable {
     private let timer = DispatchSource.makeTimerSource(queue: LinkQUIC.queue)
 
     init(limit: Duration, connection: NWConnection) {
+        let abandonOnSilence = !HubOpening.existingOnly
         let check = min(limit / 4, .seconds(1))
         let interval = Double(check.components.seconds) + Double(check.components.attoseconds) / 1e18
         timer.schedule(deadline: .now() + interval, repeating: interval)
@@ -468,7 +469,7 @@ final class LinkSilence: @unchecked Sendable {
                 return true
             }) else { return }
             timer.cancel()
-            LinkSessions.abandon(connection)
+            if abandonOnSilence { LinkSessions.abandon(connection) }
             connection.cancel()
         }
         timer.resume()
@@ -591,6 +592,7 @@ public enum LinkClient {
         do {
             // Cancelling ends the stream, which is what ends a wait on the network.
             return try await withTaskCancellationHandler {
+                try HubOpening.beginWrite {}
                 try await LinkQUIC.send(request, on: connection)
                 let history = HubRouteTrial.current == nil ? HubRouteHistory.current : nil
                 let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: {
@@ -940,8 +942,13 @@ enum LinkSessions {
                        timeout: Duration) async throws -> (NWConnection, LinkEndpoint) {
         let key = Key(device: identity.publicKey, hub: hubKey)
         for _ in 0..<2 {
+            let revision = lock.withLock { revisions[key] }
             let session = try await session(for: key, identity: identity, endpoints: endpoints, timeout: timeout)
             if let stream = await session.stream() {
+                guard lock.withLock({ revisions[key] == revision }) else {
+                    stream.cancel()
+                    throw HubOpening.Moved()
+                }
                 try LinkQUIC.checkStream(stream, peer: hubKey, trust: identity.peerTrust)
                 return (stream, session.endpoint)
             }
@@ -955,11 +962,11 @@ enum LinkSessions {
         lock.withLock { streams[ObjectIdentifier(stream)] }?.heard()
     }
 
-    /// Forgets the connection to `hub`; it closes after the last stream open on it.
     static func current(device: LinkPublicKey, hub: LinkPublicKey) -> LinkEndpoint? {
         lock.withLock { sessions[Key(device: device, hub: hub)]?.endpoint }
     }
 
+    /// Forgets the connection to `hub`. It closes after the last stream open on it.
     static func drop(device: LinkPublicKey, hub: LinkPublicKey, invalidatePending: Bool = true) {
         let key = Key(device: device, hub: hub)
         let old = lock.withLock {
@@ -993,7 +1000,10 @@ enum LinkSessions {
         try Task.checkCancellation()
         let (cached, revision) = lock.withLock { (sessions[key], revisions[key]) }
         if HubRouteTrial.current == nil, let kept = cached, kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
-        let (group, endpoint) = try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
+        guard !HubOpening.existingOnly else { throw CancellationError() }
+        let (group, endpoint) = try await HubOpening.handshake {
+            try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
+        }
         let session = LinkSession(group: group, endpoint: endpoint)
         group.stateUpdateHandler = { state in
             switch state {
@@ -1018,7 +1028,8 @@ enum LinkSessions {
         }
         do {
             let old = try lock.withLock { () throws -> LinkSession? in
-                guard revisions[key] == revision, !Task.isCancelled else { throw CancellationError() }
+                try Task.checkCancellation()
+                guard revisions[key] == revision else { throw HubOpening.Moved() }
                 connected[key.hub, default: 0] += 1
                 return sessions.updateValue(session, forKey: key)
             }

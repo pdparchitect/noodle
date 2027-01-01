@@ -34,12 +34,24 @@ public struct HubBackoff: Sendable {
 /// A name alone misses a new lease on the same interface. Compare stable facts, not the
 /// enumeration order or changing traffic counters. Addresses stay on this device.
 public struct HubNetworkChanges: Equatable, Sendable {
-    let addresses: Set<String>
-    let routes: Set<String>
+    private let ipv4: Set<String>
+    private let ipv6: [String: Set<String>]
+    private let routes: Set<String>
 
-    public init(interfaces: [LinkInterfaceAddress] = LinkInterfaceAddress.system(), routes: [String]) {
-        addresses = Set(interfaces.filter { !$0.isLoopback }.map { "\($0.interface)/\($0.address)" })
+    public init(interfaces: [LinkInterfaceAddress] = LinkInterfaceAddress.system(), routes: [String],
+                activeInterfaces: Set<String>? = nil) {
+        let active = interfaces.filter { !$0.isLoopback && (activeInterfaces?.contains($0.interface) ?? true) }
+        ipv4 = Set(active.filter { !$0.address.contains(":") }.map { "\($0.interface)/\($0.address)" })
+        let global = active.filter { $0.address.contains(":") && !$0.address.hasPrefix("fe80:") }
+        ipv6 = Dictionary(grouping: global, by: \.interface).mapValues { Set($0.map(\.address)) }
         self.routes = Set(routes)
+    }
+
+    /// A privacy address can appear or disappear beside the IPv6 address still carrying traffic.
+    /// Compare successive snapshots explicitly. Overlap is not transitive equality.
+    public func changed(since previous: Self) -> Bool {
+        if routes != previous.routes || ipv4 != previous.ipv4 || ipv6.keys != previous.ipv6.keys { return true }
+        return ipv6.contains { name, values in values.isDisjoint(with: previous.ipv6[name] ?? []) }
     }
 
     static func live() -> AsyncStream<(kind: HubRouteHistory.Network, changed: Bool)> {
@@ -48,12 +60,13 @@ public struct HubNetworkChanges: Equatable, Sendable {
             let monitor = NWPathMonitor()
             let previous = Mutex<HubNetworkChanges?>(nil)
             monitor.pathUpdateHandler = { path in
-                let routes = path.gateways.map { String(describing: $0) }
-                    + [path.availableInterfaces.first?.name ?? "", "\(path.status)", "\(path.supportsIPv4)/\(path.supportsIPv6)/\(path.supportsDNS)"]
-                let next = HubNetworkChanges(routes: routes)
+                let active = Set(path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.name))
+                let gateways = path.gateways.map { String(describing: $0) }
+                let routes = gateways + Array(active) + ["\(path.status)", "\(path.supportsIPv4)/\(path.supportsIPv6)/\(path.supportsDNS)"]
+                let next = HubNetworkChanges(routes: routes, activeInterfaces: active)
                 let changed = previous.withLock { last in
                     defer { last = next }
-                    return last != nil && last != next
+                    return last.map { next.changed(since: $0) } ?? false
                 }
                 let kind: HubRouteHistory.Network = path.usesInterfaceType(.wifi) ? .wifi
                     : path.usesInterfaceType(.cellular) ? .cellular
@@ -72,7 +85,7 @@ public struct HubNetworkChanges: Equatable, Sendable {
                     let start = ContinuousClock.now
                     do { try await Task.sleep(for: .seconds(1)) } catch { break }
                     let next = linuxPath()
-                    if next != previous || ContinuousClock.now - start > .seconds(3) { continuation.yield((next.linuxKind, true)) }
+                    if next.changed(since: previous) || ContinuousClock.now - start > .seconds(3) { continuation.yield((next.linuxKind, true)) }
                     previous = next
                 }
             }
@@ -99,15 +112,23 @@ public struct HubNetworkChanges: Equatable, Sendable {
 
     private static func linuxPath() -> Self {
         var routes: [String] = []
+        var active: Set<String> = []
         for (file, fields) in [("route", [0, 1, 2, 3, 6, 7]), ("ipv6_route", [0, 1, 2, 3, 4, 5, 8, 9])] {
             guard let table = try? String(contentsOfFile: "/proc/net/" + file, encoding: .utf8) else { continue }
             for row in table.split(separator: "\n") {
                 let columns = row.split(whereSeparator: { $0.isWhitespace })
                 guard columns.count > fields.last! else { continue }
+                if file == "route" {
+                    guard columns[1] == "00000000", columns[7] == "00000000" else { continue }
+                    active.insert(String(columns[0]))
+                } else {
+                    guard columns[0].allSatisfy({ $0 == "0" }), columns[1] == "00", columns[9] != "lo" else { continue }
+                    active.insert(String(columns[9]))
+                }
                 routes.append(fields.map { columns[$0] }.joined(separator: "/"))
             }
         }
-        return Self(routes: routes)
+        return Self(routes: routes, activeInterfaces: active)
     }
     #endif
 }

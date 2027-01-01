@@ -1212,7 +1212,7 @@ private extension Spaces {
     /// A try under way, such as the one started as the app came back, is left to finish rather than started over.
     func resume() {
         guard !isConnected, !isConnecting else { return }
-        reconnect()
+        pairing.resume()
     }
 
     /// Connects again if the live stream is down, or else loads everything again.

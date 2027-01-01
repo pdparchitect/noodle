@@ -220,6 +220,8 @@ final class LinkQUICStream: @unchecked Sendable {
             return unread.isEmpty ? nil : unread
         }
         if let held { return held }
+        // Timing out an advisory status check must not evict the route under active streams.
+        let expireOnSilence = !HubOpening.existingOnly
         return try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 let deadline = ContinuousClock.now + silence
@@ -237,7 +239,7 @@ final class LinkQUICStream: @unchecked Sendable {
                             : LinkError("The connection to the Hub was lost.", isUnreachable: true))
                     }
                     if ContinuousClock.now >= deadline {
-                        connection.expire()
+                        if expireOnSilence { connection.expire() }
                         return continuation.resume(throwing: LinkStreamError.silent)
                     }
                 }
@@ -346,13 +348,16 @@ enum LinkSessions {
         if HubRouteTrial.current == nil, !ownConnection, let kept = cached, endpoints.contains(kept.endpoint), kept.isOpen,
            kept.localAuthenticationKey == identity.postQuantumPrivateKey?.publicKey.rawRepresentation,
            (try? identity.peerTrust.commit(kept.peer.key, postQuantumKey: kept.peer.postQuantumKey)) != nil,
-           let stream = kept.open(bytes, finish: finish) {
+           let stream = try HubOpening.beginWrite({ kept.open(bytes, finish: finish) }) {
             return (stream, kept.endpoint)
         }
-        let connection = try await connect(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
+        guard !HubOpening.existingOnly else { throw CancellationError() }
+        let connection = try await HubOpening.handshake {
+            try await connect(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
+        }
         try Task.checkCancellation()
         try lock.withLock {
-            guard revisions[key] == revision else { throw CancellationError() }
+            guard revisions[key] == revision else { throw HubOpening.Moved() }
             if let trial = HubRouteTrial.current {
                 trial.stage { accept in
                     lock.withLock {
@@ -363,7 +368,7 @@ enum LinkSessions {
                 }
             } else if !ownConnection { connections[key] = connection }
         }
-        guard let stream = connection.open(bytes, finish: finish) else {
+        guard let stream = try HubOpening.beginWrite({ connection.open(bytes, finish: finish) }) else {
             throw LinkError("The Hub could not be reached.", isUnreachable: true)
         }
         return (stream, connection.endpoint)

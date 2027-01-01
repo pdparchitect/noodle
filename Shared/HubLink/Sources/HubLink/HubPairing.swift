@@ -11,6 +11,9 @@ import Observation
 
     @ObservationIgnored private var pathRevision = 0
     @ObservationIgnored private var foreground = false
+    @ObservationIgnored private var openings: [UUID: HubOpening] = [:]
+    @ObservationIgnored private var waiting: Set<UUID> = []
+    @ObservationIgnored private var returning: Task<Void, Never>?
     @ObservationIgnored private var trial: Task<Void, Never>?
     @ObservationIgnored private var retryAfter = ContinuousClock.now
     @ObservationIgnored var slowAnswer: Duration = .seconds(3)
@@ -199,12 +202,25 @@ import Observation
         return allowed
     }
 
+    /// A change to an external interface leaves a local connection alone.
+    func pathChanged() {
+        if let hub, let identity = try? identity(),
+           let current = LinkSessions.current(device: identity.publicKey, hub: hub.key),
+           current.host.lowercased() == "localhost" || LinkInterfaceAddress(interface: "", address: current.host).isLoopback {
+            resume()
+            return
+        }
+        networkChanged()
+    }
+
     /// Stop using the old route immediately, including attempts still racing and waits between tries.
     /// Do not interrupt live calls or repeat a request on the person's behalf.
     public func networkChanged() {
         guard hub != nil else { return }
+        returning?.cancel()
         trial?.cancel()
         retryAfter = .now
+        for opening in openings.values { opening.invalidate() }
         pathRevision &+= 1
         reconnect()
         for task in followers.values { task.cancel() }
@@ -243,8 +259,10 @@ import Observation
                 try? await pause(delay)
                 return false
             }
+            waiting.insert(id)
             followers[id] = wait
             await withTaskCancellationHandler { _ = await wait.value } onCancel: { wait.cancel() }
+            waiting.remove(id)
             if revision != pathRevision { backoff.reset() }
         }
     }
@@ -259,6 +277,8 @@ import Observation
 
     /// Forgets the Hub at once, keeping only what telling it takes until `sendLeave` has.
     public func leave() {
+        returning?.cancel()
+        for opening in openings.values { opening.invalidate() }
         trial?.cancel()
         routeHistory.clear()
         pathRevision &+= 1
@@ -565,7 +585,39 @@ import Observation
 
     func setForeground(_ active: Bool) {
         foreground = active
-        if !active { trial?.cancel() }
+        if !active {
+            trial?.cancel()
+            returning?.cancel()
+        }
+    }
+
+    /// Coming back from a brief absence should not tear down an established route.
+    public func resume() {
+        for id in waiting { followers[id]?.cancel() }
+        guard returning == nil, let hub, let identity = try? identity(),
+              let old = LinkSessions.current(device: identity.publicKey, hub: hub.key) else { return }
+        let revision = pathRevision
+        returning = Task {
+            defer { returning = nil }
+            let alive = await statusOnCurrentConnection(identity, key: hub.key, endpoint: old)
+            guard !alive, !Task.isCancelled, pathRevision == revision,
+                  LinkSessions.current(device: identity.publicKey, hub: hub.key) == old else { return }
+            networkChanged()
+        }
+    }
+
+    /// A status check on the existing connection only. It must never open a replacement.
+    private func statusOnCurrentConnection(_ identity: LinkIdentity, key: LinkPublicKey, endpoint: LinkEndpoint) async -> Bool {
+        do {
+            _ = try await HubRouteHistory.$current.withValue(routeHistory) {
+                try await HubOpening.$existingOnly.withValue(true) {
+                    try await LinkClient.exchange(LinkProtocol.encode(LinkRequest.status), identity: identity,
+                                                  hubKey: key, endpoints: Self.allowed([endpoint]),
+                                                  timeout: .seconds(1), answerWait: .seconds(1))
+                }
+            }
+            return true
+        } catch { return false }
     }
 
     /// A pending answer or overdue keep-alive can trigger one read-only check, never a replay.
@@ -590,7 +642,7 @@ import Observation
     }
 
     private func tryAlternative(to hub: Hub, revision: Int) {
-        guard foreground, trial == nil, ContinuousClock.now >= retryAfter,
+        guard foreground, trial == nil, ContinuousClock.now >= retryAfter, self.hub == hub,
               let identity = try? identity(),
               let old = LinkSessions.current(device: identity.publicKey, hub: hub.key),
               let candidates = try? Self.allowed(hub.reachableEndpoints.filter { $0 != old }),
@@ -603,13 +655,15 @@ import Observation
             defer { route.finish(false) }
             do {
                 try Task.checkCancellation()
+                async let stillAlive = statusOnCurrentConnection(identity, key: hub.key, endpoint: old)
                 let (data, endpoint) = try await HubRouteHistory.$current.withValue(routeHistory) {
                     try await HubRouteTrial.$current.withValue(route) {
                         try await LinkClient.exchange(LinkProtocol.encode(LinkRequest.status), identity: identity,
                                                       hubKey: hub.key, endpoints: candidates, timeout: .seconds(4), answerWait: .seconds(4))
                     }
                 }
-                guard case .status = try LinkProtocol.decodeResponse(data), foreground, !Task.isCancelled,
+                guard case .status = try LinkProtocol.decodeResponse(data), await !stillAlive,
+                      foreground, !Task.isCancelled,
                       revision == pathRevision, self.hub?.key == hub.key, routeHistory.heardAt == last,
                       let allowed = try? Self.allowed(self.hub?.reachableEndpoints ?? []), allowed.contains(endpoint),
                       LinkSessions.current(device: identity.publicKey, hub: hub.key) == old,
@@ -642,7 +696,7 @@ import Observation
         }
         let channel = try await HubRouteHistory.$current.withValue(routeHistory) {
             try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
-                                                       hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
+                                         hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
         }
         return channel
     }
@@ -654,7 +708,7 @@ import Observation
         let revision = pathRevision
         let subscription = try await HubRouteHistory.$current.withValue(routeHistory) {
             try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
-                                                              hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
+                                           hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
         }
         do {
             let pending = watchReply()
@@ -697,18 +751,34 @@ import Observation
 
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
-        let revision = pathRevision
-        let pending = watchReply()
-        defer { pending?.cancel() }
-        let (data, endpoint) = try await HubRouteHistory.$current.withValue(routeHistory) {
-            try await LinkClient.exchange(try LinkProtocol.encode(request), identity: identity,
-                                          hubKey: key, endpoints: try Self.allowed(endpoints))
+        var addresses = endpoints
+        let bytes = try LinkProtocol.encode(request)
+        while true {
+            try Task.checkCancellation()
+            let revision = pathRevision
+            let pending = watchReply()
+            let id = UUID()
+            let opening = HubOpening()
+            openings[id] = opening
+            defer {
+                pending?.cancel()
+                openings[id] = nil
+            }
+            do {
+                let (data, endpoint) = try await HubRouteHistory.$current.withValue(routeHistory) {
+                    try await HubOpening.$current.withValue(opening) {
+                        try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: Self.allowed(addresses))
+                    }
+                }
+                if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
+                let response = try LinkProtocol.decodeResponse(data)
+                if case .failure(let message) = response { throw LinkError(message) }
+                return response
+            } catch is HubOpening.Moved {
+                guard revision != pathRevision, let hub, hub.key == key else { throw CancellationError() }
+                addresses = hub.reachableEndpoints
+            }
         }
-        // Set only when it changed: every bot's dot and every open conversation reads it.
-        if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
-        let response = try LinkProtocol.decodeResponse(data)
-        if case .failure(let message) = response { throw LinkError(message) }
-        return response
     }
 
     func identity() throws -> LinkIdentity {

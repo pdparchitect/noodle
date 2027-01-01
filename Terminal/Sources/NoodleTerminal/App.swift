@@ -205,7 +205,9 @@ struct Command {
 
     func run() async {
         console.start()
-        hubs.memberships.setForeground(true)
+        #if os(Linux) || os(macOS)
+        hubs.memberships.setForeground(tcgetpgrp(STDIN_FILENO) == getpgrp())
+        #endif
         defer { hubs.memberships.setForeground(false) }
         let following = Task { await hubs.run() }
         watchWindow()

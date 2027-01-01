@@ -17,6 +17,7 @@ import Observation
         }
     }
     @ObservationIgnored private var watching = 0
+    @ObservationIgnored private var changes: Task<Void, Never>?
     @ObservationIgnored private var foreground = false
     @ObservationIgnored private var network: HubRouteHistory.Network = .unknown
     @ObservationIgnored private var checkIns: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -163,7 +164,7 @@ import Observation
 
     /// Hosts can also signal a resume from sleep, even when the interface has the same name.
     public func networkChanged() {
-        for hub in hubs { hub.networkChanged() }
+        for hub in hubs { hub.pathChanged() }
     }
 
     /// A slow or absent Hub never holds up another Hub's next check-in.
@@ -180,17 +181,20 @@ import Observation
     public func stayConnected() async {
         watching += 1
         updateCheckIns()
-        let changes = Task {
-            for await path in HubNetworkChanges.live() {
-                guard !Task.isCancelled else { break }
-                setNetwork(path.kind)
-                if path.changed { networkChanged() }
+        if changes == nil {
+            changes = Task {
+                for await path in HubNetworkChanges.live() {
+                    guard !Task.isCancelled else { break }
+                    setNetwork(path.kind)
+                    if path.changed { networkChanged() }
+                }
             }
         }
         defer {
-            changes.cancel()
             watching -= 1
             if watching == 0 {
+                changes?.cancel()
+                changes = nil
                 for task in checkIns.values { task.cancel() }
                 checkIns.removeAll()
             }

@@ -113,3 +113,51 @@ final class HubRouteTrial: @unchecked Sendable {
         return decide?(accept) ?? false
     }
 }
+
+/// Only the handshake may be interrupted and retried. The transport never raises Moved
+/// after handing a request to QUIC, even if the caller loses the answer.
+final class HubOpening: @unchecked Sendable {
+    struct Moved: Error {}
+    @TaskLocal static var current: HubOpening?
+    @TaskLocal static var existingOnly = false
+    private let lock = NSLock()
+    private var moved = false
+    private var cancel: (@Sendable () -> Void)?
+
+    func invalidate() {
+        let stop = lock.withLock {
+            moved = true
+            return cancel
+        }
+        stop?()
+    }
+
+    /// This is the last point at which the sender knows that no bytes have gone out.
+    static func beginWrite<T>(_ start: () throws -> T) throws -> T {
+        try Task.checkCancellation()
+        guard let opening = current else { return try start() }
+        return try opening.lock.withLock {
+            guard !opening.moved else { throw Moved() }
+            return try start()
+        }
+    }
+
+    static func handshake<T: Sendable>(_ make: @escaping @Sendable () async throws -> T) async throws -> T {
+        guard let opening = current else { return try await make() }
+        try Task.checkCancellation()
+        let task = try opening.lock.withLock {
+            guard !opening.moved else { throw Moved() }
+            let task = Task { try await make() }
+            opening.cancel = { task.cancel() }
+            return task
+        }
+        defer { opening.lock.withLock { opening.cancel = nil } }
+        do {
+            return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        } catch {
+            try Task.checkCancellation()
+            if opening.lock.withLock({ opening.moved }) { throw Moved() }
+            throw error
+        }
+    }
+}
