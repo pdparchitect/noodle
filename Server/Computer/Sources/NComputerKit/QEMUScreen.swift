@@ -69,15 +69,21 @@ import SurfaceWire
     func apply(_ input: SurfaceInput) async throws {
         guard size.width > 0 else { return }
         for events in Self.events(for: input, width: Double(size.width), height: Double(size.height)) {
-            try await QEMUMonitor.execute(monitor, try JSONSerialization.data(withJSONObject: [
-                "execute": "input-send-event",
-                "arguments": ["events": try JSONSerialization.jsonObject(with: JSONEncoder().encode(events))],
-            ]))
+            try await send(events)
             // The USB keyboard takes one key a poll, about every 10 ms, and keeps no more than 16 waiting.
             if events.contains(where: { if case .key = $0 { true } else { false } }) {
                 try await Task.sleep(for: .milliseconds(10 * events.count))
             }
         }
+    }
+
+    func pasteShortcut(command: Bool) async throws {
+        try await send(Self.pasteEvents(command: command))
+    }
+
+    nonisolated static func pasteEvents(command: Bool) -> [Event] {
+        let modifier = command ? "meta_l" : "ctrl"
+        return [.key(modifier, down: true), .key("v", down: true), .key("v", down: false), .key(modifier, down: false)]
     }
 
     private static func command(_ name: String, _ arguments: [String: String]) -> Data {

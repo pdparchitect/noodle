@@ -132,13 +132,14 @@ import NoodletWeb
     }
 
     func deliver(_ input: SurfaceInput) async throws {
-        guard let page else { return }
+        guard let page else { throw AppletError("The page has stopped.") }
         switch input {
         case .pointer(let phase, let x, let y, let count): point(page, phase, button: 1, x: x, y: y, count: count)
         case .secondary(let phase, let x, let y): point(page, phase, button: 3, x: x, y: y, count: 1)
         // Content moves by `dx`, `dy` as the live view sends them; WPE's deltas point the other way.
         case .scroll(let x, let y, let dx, let dy): nw_page_scroll(page, x, y, -dx, -dy)
-        case .key, .text, .hold, .paste: break
+        case .paste(let text): try await WPEWebKit.paste(text, into: page)
+        case .key, .text, .hold: break
         }
     }
 

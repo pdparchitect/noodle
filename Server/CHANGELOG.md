@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Paste text into live Desktop, macOS, Ubuntu and Windows views, focused browser and noodlet fields, and the browser address bar. Existing Mac computers use their built-in clipboard tool. Windows requires a guest agent with Paste support.
+- New Ubuntu computers include wl-copy and xclip. Existing ones need wl-copy on Wayland or xclip on X11. In graphical terminals that require Ctrl-Shift-V, use the terminal’s own Paste menu after sending the text.
+
 ## [0.26.0] - 2027-01-01
 
 ### Added

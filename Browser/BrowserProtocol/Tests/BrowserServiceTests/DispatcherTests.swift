@@ -539,6 +539,14 @@ import XCTest
 
     /// Typing in a live view's address bar replaces the address, as selecting it first would;
     /// Return goes there and Escape leaves it as it was.
+    func testAddressPasteReplacesSelectionAndNeverNavigates() {
+        var draft = BrowserAddressDraft(address: "https://old.example")
+        XCTAssertNil(draft.take(.paste("é🙂")))
+        XCTAssertNil(draft.take(.paste("\nnext")))
+        XCTAssertEqual(draft.text, "é🙂\nnext")
+        XCTAssertEqual(draft.take(.key(.enter)), .go("é🙂\nnext"))
+    }
+
     func testTheAddressBarTakesTypingAndGoesOnReturn() {
         var draft = BrowserAddressDraft(address: "https://example.com")
         XCTAssertNil(draft.take(.text("news")))

@@ -15,6 +15,8 @@ import SurfaceWire
 @MainActor final class StandInAgentHost: AgentHost {
     let home: String
     init(home: String = "C:\\Users\\agent") { self.home = home }
+    var supportsPaste = false
+    var pasted: [Data] { storage.pasted }
     var problem: String?
     private var installing: CheckedContinuation<Void, Error>?
     var progress: ((String) -> Void)?
@@ -83,11 +85,25 @@ import SurfaceWire
         let storage = storage
         let guest = StandInGuest(agent.guest!) { frame, guest in
             switch frame.type {
+            case 25:
+                storage.paste(frame.payload)
+                guest.send(110, channel: frame.channel, payload: Data("true".utf8))
             case 1:
                 let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: Any]
-                storage.ran(request?["cmd"] as? String ?? "")
+                let command = request?["cmd"] as? String ?? ""
+                storage.ran(command)
+                if command == GuestClipboard.mac || command == GuestClipboard.ubuntu {
+                    guard request?["pty"] as? Bool == false else { return }
+                    storage.openPipe(frame.channel)
+                    guest.send(101, channel: frame.channel, payload: Data("+".utf8))
+                    return
+                }
                 guest.send(102, channel: frame.channel, payload: withUnsafeBytes(of: Int32(0)) { Data($0) })
-            case 2: guest.send(101, channel: frame.channel, payload: frame.payload)
+            case 2:
+                if storage.isPipe(frame.channel) { storage.paste(frame.payload) }
+                else { guest.send(101, channel: frame.channel, payload: frame.payload) }
+            case 4 where storage.isPipe(frame.channel):
+                guest.send(102, channel: frame.channel, payload: Data(repeating: 0, count: 4))
             case 12: storage.begin(frame.channel, String(decoding: frame.payload, as: UTF8.self))
             case 14: storage.append(frame.channel, frame.payload)
             case 15: storage.end(frame.channel); guest.send(110, channel: frame.channel, payload: Data("true".utf8))
@@ -112,7 +128,10 @@ import SurfaceWire
             default: break
             }
         }
-        guest.hello(home: home)
+        if supportsPaste {
+            let info: [String: Any] = ["agent": "test", "computer": "NOODLE", "user": "agent", "home": home, "canPaste": true]
+            guest.send(100, channel: 0, payload: try JSONSerialization.data(withJSONObject: info))
+        } else { guest.hello(home: home) }
         _ = try await agent.waitForHello()
         running[folder] = (agent, guest)
         return agent
@@ -133,6 +152,12 @@ import SurfaceWire
         func announce(_ path: String, size: Int) { lock.withLock { sizes[path] = size } }
         func announced(_ path: String) -> Int? { lock.withLock { sizes[path] } }
         func move(_ path: String, to destination: String) { lock.withLock { kept[destination] = kept.removeValue(forKey: path) } }
+        private var pipes = Set<UInt32>()
+        func openPipe(_ id: UInt32) { lock.withLock { _ = pipes.insert(id) } }
+        func isPipe(_ id: UInt32) -> Bool { lock.withLock { pipes.contains(id) } }
+        private var writes = [Data]()
+        var pasted: [Data] { lock.withLock { writes } }
+        func paste(_ text: Data) { lock.withLock { writes.append(text) } }
         private var run: [String] = []
         var commands: [String] { lock.withLock { run } }
         func ran(_ command: String) { lock.withLock { run.append(command) } }
@@ -141,6 +166,8 @@ import SurfaceWire
 
 /// A machine's screen in a test: a still picture of stripes, and what a person did to it.
 @MainActor final class StandInScreen: MachineScreen {
+    private(set) var shortcuts: [Bool] = []
+    func pasteShortcut(command: Bool) async throws { shortcuts.append(command) }
     private(set) var applied: [SurfaceInput] = []
     func capture() async throws -> DesktopSurfaceConnection.Frame? {
         let stripes = (0..<(160 * 120)).flatMap { $0 % 8 < 4 ? [UInt8](repeating: 230, count: 4) : [0, 0, 0, 0] }

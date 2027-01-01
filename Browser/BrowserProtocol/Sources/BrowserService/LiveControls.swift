@@ -22,7 +22,7 @@ public struct BrowserAddressDraft: Equatable {
 
     public mutating func take(_ input: SurfaceInput) -> Outcome? {
         switch input {
-        case .text(let typed):
+        case .text(let typed), .paste(let typed):
             text = untouched ? typed : text + typed
         case .key(.space):
             text = untouched ? " " : text + " "
@@ -79,12 +79,13 @@ public struct BrowserAddressDraft: Equatable {
             }
             try selectedTab(profile()).apply(.pointer(phase, x: x, y: y - top, clickCount: count))
         // A web page's context menu would open over the Browser's own windows, which nobody watching sees.
-        case .secondary, .paste:
+        case .secondary:
             return
         case .scroll(let x, let y, let dx, let dy):
             guard y >= top else { return }
             try selectedTab(profile()).apply(.scroll(x: x, y: y - top, dx: dx, dy: dy))
-        case .key, .text, .hold:
+        case .key, .text, .hold, .paste:
+            if case .paste(let text) = input, let reason = SurfacePaste.rejection(for: text) { throw BrowserError(reason) }
             guard var typing = draft else { return try selectedTab(profile()).apply(input) }
             switch typing.take(input) {
             case .go(let value)?:

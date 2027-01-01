@@ -54,6 +54,12 @@ public enum LinkSurface {
                 // The companion builds recovery frames on what the device has shown.
                 delivery.shown(sequence)
                 companion.send(data)
+            case .input(.paste(let text))?:
+                if let reason = SurfacePaste.rejection(for: text) {
+                    stream.send(SurfacePaste.failed(reason).encoded)
+                } else {
+                    companion.send(data)
+                }
             case .rate?, nil: break
             case _?: companion.send(data)
             }

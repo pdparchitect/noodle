@@ -279,6 +279,24 @@ import XCTest
         }
     }
 
+    func testLivePasteUsesSelectedPageAndAddressDraft() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, _) = try await page(host, "<textarea>abc</textarea>")
+        let view = BrowserLiveView(browserID: browser, dispatcher: host.dispatcher)
+        let tab = try view.controls.selectedTab(view.controls.profile())
+        _ = try await tab.evaluate("const t=document.querySelector('textarea');t.focus();t.setSelectionRange(1,2);return true")
+        let text = String(repeating: "é🙂\n", count: 1500)
+        try await view.deliver(.paste(text))
+        _ = try await view.picture()
+        try view.apply(.pointer(.down, x: 400, y: 62, clickCount: 1))
+        try view.apply(.pointer(.up, x: 400, y: 62, clickCount: 1))
+        try await view.deliver(.paste("example.com"))
+        XCTAssertEqual(view.controls.draft?.text, "example.com")
+        let value = try await tab.evaluate("return document.querySelector('textarea').value")
+        XCTAssertEqual(value as? String, "a" + text + "c")
+    }
+
     func testLiveToolbarRoutesInputAndLeavesThePageAtItsOwnCoordinates() async throws {
         let host = try host()
         defer { host.shutdown() }

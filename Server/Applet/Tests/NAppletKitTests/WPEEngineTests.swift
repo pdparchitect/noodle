@@ -124,6 +124,18 @@ extension WPEEngine {
         XCTAssertEqual([half.width, half.height], [160, 100])
     }
 
+    func testLivePasteTargetsTheFocusedNoodletEditorOnly() async throws {
+        let page = try await page("<textarea>abc</textarea>")
+        defer { page.stop() }
+        _ = try await page.evaluate("const t=document.querySelector('textarea');t.focus();t.setSelectionRange(1,2);return true")
+        let text = String(repeating: "é🙂\n", count: 1500)
+        try await page.deliver(.paste(text))
+        let value = try await page.evaluate("return document.querySelector('textarea').value")
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: Data(value.utf8)), "a" + text + "c")
+        _ = try await page.evaluate("document.activeElement.blur();return true")
+        do { try await page.deliver(.paste(text)); XCTFail("No editor was focused") } catch {}
+    }
+
     /// What a person watching does reaches the page as real events: a press where they pressed, and a scroll that
     /// moves the content as far as they moved it.
     func testPointersAndScrollingArriveAsRealEvents() async throws {

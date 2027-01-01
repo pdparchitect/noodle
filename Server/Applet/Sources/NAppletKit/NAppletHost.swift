@@ -92,8 +92,8 @@ import SurfaceWire
             }
             defer { last = pixels }
             return SurfaceFrame(width: picture.width, height: picture.height, pixels: pixels, changed: pixels != last)
-        }, apply: { [weak session, weak dispatcher] input in
-            guard let session, let dispatcher else { return }
+        }, canPaste: { [weak session] in session?.state == "running" }, apply: { [weak session, weak dispatcher] input in
+            guard let session, let dispatcher else { throw AppletError("The page has stopped.") }
             try await dispatcher.deliver(input, to: session)
         })
         streamer.watchingChanged = { [weak session] _ in session?.watchingChanged() }

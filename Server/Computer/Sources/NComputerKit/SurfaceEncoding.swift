@@ -71,6 +71,6 @@ enum PreviewPicture {
 extension SurfaceStreamer {
     /// A Desktop's, from its surface.
     convenience init(surface: DesktopSurfaceConnection) {
-        self.init(capture: { try await surface.frame() }, apply: { try await surface.send($0) })
+        self.init(capture: { try await surface.frame() }, canPaste: { true }, apply: { try await surface.send($0) })
     }
 }

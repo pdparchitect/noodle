@@ -19,6 +19,15 @@ import SurfaceEncoding
                                        searchEngine: { "duckduckgo" })
     }
 
+    func deliver(_ input: SurfaceInput) async throws {
+        if case .paste(let text) = input, controls.draft == nil {
+            guard let tab = try controls.selectedTab(controls.profile()) as? WPETab else { throw BrowserError("No tab selected.") }
+            try await tab.paste(text)
+        } else {
+            try apply(input)
+        }
+    }
+
     func apply(_ input: SurfaceInput) throws {
         try controls.apply(input) { toolbar?.target(at: $0) }
     }

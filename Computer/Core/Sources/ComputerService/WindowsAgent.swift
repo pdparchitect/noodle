@@ -205,6 +205,9 @@ public final class WindowsAgent: @unchecked Sendable {
         }
     }
 
+    /// A fresh hello or disconnect invalidates every channel from the previous agent.
+    public func isOpen(_ channel: UInt32) -> Bool { lock.withLock { handlers[channel] != nil } }
+
     public func close(_ channel: UInt32) { _ = lock.withLock { handlers.removeValue(forKey: channel) } }
 
     /// One request and its JSON result.
