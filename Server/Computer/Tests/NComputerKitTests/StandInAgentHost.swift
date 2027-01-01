@@ -80,6 +80,17 @@ import SurfaceWire
     let screen = StandInScreen()
     func screen(in folder: URL) -> (any MachineScreen)? { running[folder] == nil ? nil : screen }
 
+    func disconnectAgent() { running.values.first?.0.disconnected("Restarting") }
+
+    func connectPasteAgent() throws {
+        if let (_, guest) = running.values.first { try announcePaste(guest) }
+    }
+
+    private func announcePaste(_ guest: StandInGuest) throws {
+        let info: [String: Any] = ["agent": "test", "computer": "NOODLE", "user": "agent", "home": home, "canPaste": true]
+        guest.send(100, channel: 0, payload: try JSONSerialization.data(withJSONObject: info))
+    }
+
     private func boot(_ folder: URL) async throws -> WindowsAgent {
         let agent = WindowsAgent()
         let storage = storage
@@ -128,10 +139,7 @@ import SurfaceWire
             default: break
             }
         }
-        if supportsPaste {
-            let info: [String: Any] = ["agent": "test", "computer": "NOODLE", "user": "agent", "home": home, "canPaste": true]
-            guest.send(100, channel: 0, payload: try JSONSerialization.data(withJSONObject: info))
-        } else { guest.hello(home: home) }
+        if supportsPaste { try announcePaste(guest) } else { guest.hello(home: home) }
         _ = try await agent.waitForHello()
         running[folder] = (agent, guest)
         return agent
