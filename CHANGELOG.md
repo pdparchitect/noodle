@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- Live computer views can report whether Paste is available and tell you when a paste fails.
+- Live computer views can report whether Paste is available and tell you when a paste fails. Each paste accepts up to 160 KiB of UTF-8 text.
 
 ## [0.121.0] - 2027-01-01
 

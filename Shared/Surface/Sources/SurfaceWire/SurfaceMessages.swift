@@ -44,10 +44,11 @@ public enum SurfacePaste: Codable, Equatable, Sendable {
     case accepted
     case failed(String)
 
-    public static let maximumBytes = 1 << 20
+    // A control byte can expand to six bytes in JSON. Leave room for the envelope in a 1 MiB Hub request.
+    public static let maximumBytes = 160 * 1024
     public static func rejection(for text: String) -> String? {
         if text.isEmpty { return "There’s no text to paste." }
-        if text.utf8.count > maximumBytes { return "Paste up to 1 MiB of text at a time." }
+        if text.utf8.count > maximumBytes { return "Paste up to 160 KiB of text at a time." }
         if text.utf8.contains(0) { return "The text contains a null character." }
         return nil
     }
