@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, a bot can ask to use a tool in chat. Choose an existing connection, sign in to another account or select Not Now. Only the bot’s owner sees the choices.
+
 ## [0.123.0] - 2027-01-01
 
 ### Added

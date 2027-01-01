@@ -277,9 +277,12 @@ import WinUI
     /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. The
     /// dialog stays until the sign-in itself has ended, its token exchanged and the service checked, which for one that
     /// needs no browser happens without the browser coming back. Cancel stops waiting for it.
-    func signIn(_ connection: LinkConnection, on chats: any ToolActions) async {
+    @discardableResult func signIn(_ connection: LinkConnection, on chats: any ToolActions) async -> Bool {
         let redirect: LoopbackRedirect
-        do { redirect = try LoopbackRedirect() } catch { return await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+        do { redirect = try LoopbackRedirect() } catch {
+            await Dialog.tell("Not signed in", error.localizedDescription, over: root)
+            return false
+        }
         let waiting = dialog("Signing In to \(connection.draft.name)", close: "Cancel", content: """
 
               <TextBlock Text="Finish signing in in your browser." TextWrapping="Wrap"/>
@@ -317,14 +320,16 @@ import WinUI
             // Cancelled: stop listening for the browser. The sign-in may still end by itself, and the Tools list shows how.
             redirect.cancel()
             outcome.end(nil)
-            return
+            return false
         }
         if let error = await finishing.value {
             redirect.cancel()
             await Dialog.tell("Not signed in", error.localizedDescription, over: root)
+            return false
         }
         // Otherwise the browser's return address is left to finish, or to close itself when it times out: a Hub can end
         // the wait before the browser is back.
+        return chats.connections.contains { $0.id == connection.id && $0.signedIn }
     }
 
     // MARK: A bot's tools and sharing

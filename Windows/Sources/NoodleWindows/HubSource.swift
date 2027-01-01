@@ -408,8 +408,10 @@ import ProductIdentity
                                 Self.chat(of: bot, on: chats) } else { nil } }(),
                             share: message.share.map { id in
                                 ShownShare(share: chats.bots.first { $0.conversationID == message.conversationID }?.shares.first { $0.id == id })
-                            })
+                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) })
     }
+
+    func toolHost(in id: String) -> (any ToolRequestHost)? { row(id)?.chats }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
         switch author {

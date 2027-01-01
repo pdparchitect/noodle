@@ -37,6 +37,7 @@ import NoodleRuntime
     /// Shares files and secrets with the conversation's bot privately, or answers its request.
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws
+    func toolHost(in id: String) -> (any ToolRequestHost)?
     /// Declines the bot's request, or removes what was shared with it.
     func endShare(_ share: UUID, in id: String) async throws
     /// Tries a message that was not delivered again, or takes it back.
@@ -78,6 +79,8 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    func toolHost(in id: String) -> (any ToolRequestHost)? { nil }
+
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         try await send(text, files: files, recording: nil, to: id, interrupt: interrupt)
     }
@@ -367,6 +370,7 @@ struct ShownMessage: Equatable {
     var authorChat: String? = nil
     /// The private share its card shows.
     var share: ShownShare? = nil
+    var toolRequest: ShownToolRequest? = nil
 }
 
 /// A message's private share, as its bot lists it; nil inside once it is no longer listed.
@@ -605,6 +609,7 @@ struct ShownReaction: Equatable {
                for expiry: LinkShare.Expiry) async throws {
         try await owner(id).share(items, in: id, answering: request, note: note, for: expiry)
     }
+    func toolHost(in id: String) -> (any ToolRequestHost)? { owner(id).toolHost(in: id) }
     func endShare(_ share: UUID, in id: String) async throws { try await owner(id).endShare(share, in: id) }
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }

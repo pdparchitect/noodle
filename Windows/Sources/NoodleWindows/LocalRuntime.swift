@@ -61,7 +61,7 @@ import WinSDK
     init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load,
          defaults: UserDefaults = .standard, discovery supplied: HarnessDiscovery? = nil,
          makeProcess: (@MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess)? = nil) throws {
-        let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
+        let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger, handlesToolRequests: true)
         try repository.prepare()
         let profiles = repository.harnessProfiles
         let managedHarnesses = repository.managedHarnesses
