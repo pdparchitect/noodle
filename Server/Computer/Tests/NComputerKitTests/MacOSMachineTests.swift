@@ -137,12 +137,23 @@ final class MacOSMachineTests: XCTestCase {
         try FileManager.default.createDirectory(at: machine, withIntermediateDirectories: true)
         let left = Process()
         left.executableURL = URL(fileURLWithPath: "/bin/bash")
-        left.arguments = ["-c", #"exec -a qemu-system-aarch64 python3 -c 'import time; time.sleep(10)' -pidfile "$1""#,
-                          "fixture", machine.appendingPathComponent("qemu.pid").path]
+        // Block in bash itself so stopping the stand-in never leaves a child process behind.
+        let pidFile = machine.appendingPathComponent("qemu.pid")
+        left.standardInput = Pipe()
+        left.arguments = ["-c", #"exec -a qemu-system-aarch64 /bin/bash -c 'read -r -t 10 line' -pidfile "$1""#,
+                          "fixture", pidFile.path]
         try left.run()
-        defer { if left.isRunning { left.terminate() } }
-        try "\(left.processIdentifier)".write(to: machine.appendingPathComponent("qemu.pid"), atomically: true, encoding: .utf8)
-        try await Task.sleep(for: .milliseconds(200))
+        defer {
+            if left.isRunning { left.terminate() }
+            left.waitUntilExit()
+        }
+        try "\(left.processIdentifier)".write(to: pidFile, atomically: true, encoding: .utf8)
+        // Wait for exec to install the exact command line the service looks for.
+        for _ in 0..<500 {
+            if !left.isRunning || QEMUWindows.running(pidFile) == left.processIdentifier { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(QEMUWindows.running(pidFile), left.processIdentifier)
 
         let host = QEMUMacOS(data: data, guest: nil, runtime: data)
         do {
@@ -151,6 +162,7 @@ final class MacOSMachineTests: XCTestCase {
         } catch {}
         left.waitUntilExit()
         XCTAssertEqual(left.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(left.terminationStatus, SIGKILL)
     }
 
     /// Apple's licence lets a Mac run two macOS virtual machines besides its own: the running ones are counted.
