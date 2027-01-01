@@ -43,6 +43,9 @@ struct DictationSetup: View {
                 TextField("Tap here, then switch keyboards", text: $sample, axis: .vertical)
                 Text("Try Speak, then Stop and Insert. Next, try the system microphone if it appears. Tap Use This Text to check what the panel can see.")
             }
+            Section("Return to the normal app") {
+                Text("In TestFlight, open Noodle → Previous Builds and install your previous normal build. Don’t delete Noodle. Your chats and paired Hubs should stay in place.")
+            }
         }
         .navigationTitle("Dictation Trial")
     }

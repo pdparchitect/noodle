@@ -1,0 +1,51 @@
+name: Upload the internal iPhone keyboard trial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyboard-trial
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    environment: ios-release
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Check the keyboard with synthetic audio
+        run: |
+          xcrun swiftc -swift-version 6 -parse-as-library Mobile/Tests/KeyboardTrial/Check.swift \
+            Mobile/Sources/NoodleMobileKeyboard/KeyboardAudio.swift -o "$RUNNER_TEMP/check-keyboard"
+          "$RUNNER_TEMP/check-keyboard"
+
+      - name: Package and upload to internal TestFlight
+        shell: bash
+        env:
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          # Ordinary builds have two components. A nonzero third keeps trials distinct even after normalization.
+          MOBILE_BUILD: ${{ github.run_number }}.${{ github.run_attempt }}.1
+        run: |
+          set -euo pipefail
+          umask 077
+          APPLE_API_KEY_PATH="$RUNNER_TEMP/keyboard-trial.p8"
+          export APPLE_API_KEY_PATH
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          printf '%s' "${APP_STORE_CONNECT_API_KEY_P8:?Missing App Store Connect key}" > "$APPLE_API_KEY_PATH"
+          unset APP_STORE_CONNECT_API_KEY_P8
+          zsh scripts/mobile.sh package-keyboard "$MOBILE_BUILD" dist/keyboard-trial
+          zsh scripts/mobile.sh upload dist/keyboard-trial/Noodle-Mobile.ipa
+          cat Mobile/Tests/KeyboardTrial/WhatToTest.md >> "$GITHUB_STEP_SUMMARY"
