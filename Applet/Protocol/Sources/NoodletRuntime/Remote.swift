@@ -173,6 +173,8 @@ public struct NoodletCache: Sendable {
     public func package(_ id: UUID, revision: String, keepingOthers: Bool = false,
                         pauses: [Duration] = [.seconds(1), .seconds(3), .seconds(10)],
                         packingPause: Duration = .seconds(1),
+                        partial: URL? = nil,
+                        planned: @Sendable (Int) async -> Void = { _ in },
                         progress: @Sendable (NoodletArrival) -> Void = { _ in },
                         fetch: @Sendable (_ offset: Int) async throws -> (data: Data, total: Int)) async throws -> URL {
         guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
@@ -183,13 +185,27 @@ public struct NoodletCache: Sendable {
         let package = folder.appendingPathComponent(revision)
         if !fm.fileExists(atPath: package.appendingPathComponent("noodlet.json").path) {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let download = folder.appendingPathComponent(".\(UUID().uuidString)")
-            defer { try? fm.removeItem(at: download) }
-            fm.createFile(atPath: download.path, contents: nil)
+            // The partial belongs to this revision alone. Only resume a regular file
+            // shorter than the recorded total, then confirm that total with the Hub.
+            let download = partial ?? folder.appendingPathComponent(".\(UUID().uuidString)")
+            defer { if partial == nil { try? fm.removeItem(at: download) } }
+            let stamp = download.appendingPathExtension("size")
+            var start = 0, expected: Int?
+            if partial != nil, let input = try? NoodletPath.open(stamp.lastPathComponent, in: download.deletingLastPathComponent()) {
+                defer { try? input.close() }
+                if let bytes = try input.read(upToCount: 24), let total = Int(String(decoding: bytes, as: UTF8.self)),
+                   let info = try? download.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                   info.isRegularFile == true, let count = info.fileSize, count > 0, count < total {
+                    start = count
+                    expected = total
+                }
+            }
+            if start == 0 { try Data().write(to: download, options: .atomic) }
             let output = try FileHandle(forWritingTo: download)
-            var received = 0
+            var received = start
             var size: Int?
             do {
+                try output.seek(toOffset: UInt64(start))
                 progress(.preparing)
                 var tries = pauses[...]
                 while size.map({ received < $0 }) ?? true {
@@ -206,13 +222,18 @@ public struct NoodletCache: Sendable {
                         try await Task.sleep(for: packingPause)
                         continue
                     }
-                    guard !piece.data.isEmpty, size.map({ $0 == piece.total }) ?? true else {
+                    guard !piece.data.isEmpty, piece.total > received, piece.data.count <= piece.total - received,
+                          (size ?? expected ?? piece.total) == piece.total else {
                         throw AppletError("The noodlet arrived incomplete.")
+                    }
+                    if size == nil {
+                        if partial != nil { try Data(String(piece.total).utf8).write(to: stamp, options: .atomic) }
+                        await planned(piece.total - start)
                     }
                     size = piece.total
                     try output.write(contentsOf: piece.data)
                     received += piece.data.count
-                    progress(.downloading(received: received, total: piece.total))
+                    progress(.downloading(received: received - start, total: piece.total - start))
                 }
                 try output.close()
             } catch {

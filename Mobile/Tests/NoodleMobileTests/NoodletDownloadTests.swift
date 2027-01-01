@@ -17,6 +17,17 @@ import Testing
         var opening: LinkNoodlet
         var requests: [LinkNoodletPart] = []
         var pages = 0, archives = 0
+        var archiveOffsets: [Int] = []
+        var initialSize: Int?
+        var damageArchive = false
+
+        func interruptArchive(reported: Int, damaged: Bool) {
+            initialSize = reported
+            damageArchive = damaged
+        }
+
+        func continueArchive() { initialSize = nil; opening.grant = UUID() }
+        func changeRevision() { opening.revision = "different" }
         var corrupt = 0
         var stopAfter: Int?
         var rollOver = false
@@ -62,6 +73,14 @@ import Testing
                 }
                 return .noodletSlices(slices)
             case .noodletArchive(_, let offset):
+                if let initialSize {
+                    guard offset == 0 else { throw CancellationError() }
+                    archiveOffsets.append(offset)
+                    var first = archive.prefix(64)
+                    if damageArchive { first[0] = 255 }
+                    return .chunk(data: first, total: initialSize)
+                }
+                archiveOffsets.append(offset)
                 archives += 1
                 return .chunk(data: archive.subdata(in: offset..<min(archive.count, offset + LinkProtocol.chunkSize)), total: archive.count)
             default: throw AppletError("Unexpected request")
@@ -276,5 +295,38 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: NoodletUpdate.indexURL(for: installed).path))
         #expect(FileManager.default.fileExists(atPath: web.path))
         #expect(NoodletUpdate.savedIndex(for: output) != nil)
+    }
+
+    @Test func interruptedArchiveContinuesOnlyWhenItStillMatches() async throws {
+        for mode in 0..<3 {
+            let f = try Fixture(small: true)
+            defer { f.close() }
+            let size = f.hub.archive.count
+            await f.hub.interruptArchive(reported: mode == 1 ? size + 5 : size, damaged: mode == 2)
+            var stopped = false
+            do { _ = try await f.download().package(previous: nil, planned: { _ in }, progress: { _ in }) }
+            catch is CancellationError { stopped = true }
+            #expect(stopped)
+            await f.hub.continueArchive()
+            var planned = -1
+            let output = try await f.download().package(previous: nil, planned: { planned = $0 }, progress: { _ in })
+            let offsets = await f.hub.archiveOffsets
+            #expect(offsets.prefix(2).elementsEqual([0, 64]))
+            #expect(offsets.last == (mode == 0 ? 64 : 0))
+            #expect(planned == (mode == 0 ? size - 64 : size))
+            try NoodletUpdate.verify(output, revision: f.index.revision)
+        }
+    }
+
+    @Test func completeArchiveOfAnotherRevisionCannotReplaceTheInstalledCopy() async throws {
+        let f = try Fixture(small: true)
+        defer { f.close() }
+        await f.hub.changeRevision()
+        var refused = false
+        do { _ = try await f.download().package(previous: f.previous, planned: { _ in }, progress: { _ in }) }
+        catch { refused = true }
+        #expect(refused)
+        #expect(!FileManager.default.fileExists(atPath: f.folder.appendingPathComponent("different").path))
+        #expect(FileManager.default.fileExists(atPath: f.previous.appendingPathComponent("mountain").path))
     }
 }

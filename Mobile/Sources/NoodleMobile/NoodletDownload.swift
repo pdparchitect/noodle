@@ -70,6 +70,12 @@ struct NoodletDownload: Sendable {
             }
         }
 
+        let partial = try NoodletPath.child(".archive-" + revision, in: folder)
+        let stamp = partial.appendingPathExtension("size")
+        for name in try fm.contentsOfDirectory(atPath: folder.path)
+            where name.hasPrefix(".archive-") && name != partial.lastPathComponent && name != stamp.lastPathComponent {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
         var staged: (folder: URL, index: NoodletIndex)?
         var checkpoint: URL?
         if let previous, let digest, opening.byteCount > NoodletIndex.maximumPart,
@@ -104,21 +110,39 @@ struct NoodletDownload: Sendable {
             }
         }
         if staged == nil {
-            try await check()
-            if let bytes = opening.archiveBytes { await planned(bytes) }
-            let output = try await NoodletCache(root: work).package(id, revision: revision, progress: progress) { offset in
+            let resuming = fm.fileExists(atPath: partial.path)
+            for attempt in 0...1 {
                 try await check()
-                let piece = try await session.archive(from: offset)
-                try await check()
-                if opening.archiveBytes == nil, offset == 0, piece.total > 0 { await planned(piece.total) }
-                return piece
+                do {
+                    let output = try await NoodletCache(root: work).package(
+                        id, revision: revision, partial: partial, planned: { await planned($0) }, progress: progress
+                    ) { offset in
+                        try await check()
+                        let piece = try await session.archive(from: offset)
+                        try await check()
+                        return piece
+                    }
+                    staged = (output, try NoodletUpdate.verify(output, revision: revision))
+                    break
+                } catch {
+                    if error is CancellationError { throw error }
+                    try await check()
+                    // The same revision can be compressed differently on another Hub.
+                    // Preserve interrupted transfers, restart a rejected prefix only once.
+                    guard error is AppletError || error is DecodingError else { throw error }
+                    try? fm.removeItem(at: partial)
+                    try? fm.removeItem(at: stamp)
+                    guard resuming && attempt == 0 else { throw error }
+                    try fm.removeItem(at: work)
+                }
             }
-            staged = (output, try NoodletUpdate.verify(output, revision: revision))
         }
         try await check()
         guard let staged else { throw Self.damaged }
         try fm.moveItem(at: staged.folder, to: target)
         try? NoodletUpdate.saveIndex(staged.index, for: target)
+        try? fm.removeItem(at: partial)
+        try? fm.removeItem(at: stamp)
         if let checkpoint { try? fm.removeItem(at: checkpoint) }
         return target
     }
