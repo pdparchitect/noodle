@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- Minimize a noodlet or live view to a floating picture while you chat. Drag it into a corner or tuck it against an edge. On iPad you can also open a local noodlet in a separate window.
+- Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
+- Launch noodlets from a single icon, an icon grid or a full-width preview. Choose a category, a space, pins, recent items or your own selection.
+- Bot widgets show who’s working. Bots can put requests first, show status and count who’s waiting on the Lock Screen.
+
+### What to Test
+
+- Open a noodlet from a chat or Library. Minimize it during a download, switch chats, send a message and tap the picture. Check that the same page returns.
+- Type a long message, rotate the phone, take a call and try larger text and VoiceOver. Drag the picture from its center and its ×. Neither drag should open or close it. Push it past an edge and pull it back.
+- Try a game and a music player, open another noodlet and cancel the switch. Then confirm a switch and check sound and rotation. On iPad, open a second window and check that chat links reach the main one.
+- Minimize a live browser, computer or streamed noodlet. Try Picture in Picture across apps, then disconnect the Hub.
+- Edit a Bots widget. Try Latest First and Show Status, answer a request, then leave one Hub offline for 15 minutes. Its working rings should disappear. Check that times show one unit without seconds.
+- Add Noodlets widgets in all three sizes. Try games, a private pick, changing pins and opening a card with another player running. Check light, dark and tinted appearances. Tap a deleted noodlet before the widget updates and check that the notice appears only once.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

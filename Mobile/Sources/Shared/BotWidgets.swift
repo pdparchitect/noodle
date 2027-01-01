@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 
 /// A bot as the Home Screen widgets show it. The widget extension sees this and nothing else.
 struct WidgetBot: Identifiable, Codable, Hashable, Sendable {
@@ -58,6 +59,10 @@ struct WidgetSpace: Identifiable, Codable, Hashable, Sendable {
 struct WidgetShelf: Codable, Equatable, Sendable {
     var bots: [WidgetBot] = []
     var spaces: [WidgetSpace] = []
+    /// Hub space key to pairing folder name. A space key can contain slashes.
+    var folders: [String: String]?
+    var pins: [String: [String]]?
+    var games: [WidgetNoodlet]?
 
     func bot(_ id: String) -> WidgetBot? { bots.first { $0.id == id } }
 
@@ -85,6 +90,7 @@ struct WidgetLink: Equatable, Sendable {
     let conversationID: UUID
     /// Whether it calls the bot as well.
     let call: Bool
+    var request: UUID?
 
     init(hub: String, conversationID: UUID, call: Bool = false) {
         self.hub = hub
@@ -104,11 +110,14 @@ struct WidgetLink: Equatable, Sendable {
               let hub = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "hub" })?.value,
               !hub.isEmpty else { return nil }
         self.init(hub: hub, conversationID: conversationID, call: host == Self.callHost)
+        if !call, let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "request" })?.value {
+            request = UUID(uuidString: value)
+        }
     }
 
     var url: URL {
         let hub = hub.addingPercentEncoding(withAllowedCharacters: Self.plain) ?? hub
-        return URL(string: "noodle://\(call ? Self.callHost : Self.host)/\(conversationID.uuidString.lowercased())?hub=\(hub)")!
+        return URL(string: "noodle://\(call ? Self.callHost : Self.host)/\(conversationID.uuidString.lowercased())?hub=\(hub)" + (request.map { "&request=\($0.uuidString)" } ?? ""))!
     }
 }
 
@@ -139,4 +148,156 @@ struct BotWidgetShelf: Sendable {
         try data.write(to: fileURL, options: .atomic)
         return true
     }
+}
+
+/// One complete answer. A failed fetch cannot advance this Hub's clock or remove its bots.
+struct WidgetSnapshot: Codable, Sendable, Equatable {
+    let heardAt: Date
+    let rows: [LinkWidgetBot]
+}
+
+struct WidgetActivity: Sendable {
+    var bot: WidgetBot
+    var row: LinkWidgetBot?
+    var heardAt: Date?
+
+    var link: WidgetLink {
+        var link = WidgetLink(bot)
+        link.request = row?.waiting?.id
+        return link
+    }
+}
+
+extension WidgetShelf {
+    /// A successful Hub response is authoritative, including deletions. Only All and the Hub's own space
+    /// can include newly arrived bots before the app has published their pictures and custom spaces.
+    func activity(in space: String, snapshots: [String: WidgetSnapshot], now: Date, latest: Bool,
+                  privateDetails: Bool = true) -> [WidgetActivity]? {
+        guard let bots = bots(in: space) else { return nil }
+        var known = Dictionary(bots.map { ($0.id, $0) }) { first, _ in first }
+        var result = bots.filter { snapshots[$0.hub] == nil }.map { WidgetActivity(bot: $0) }
+        for hub in spaces where hub.id == space || space == WidgetSpace.allID || bots.contains(where: { $0.hub == hub.id }) {
+            guard let snapshot = snapshots[hub.id] else { continue }
+            for value in snapshot.rows {
+                let row = value.shown(heardAt: snapshot.heardAt, now: now, privateDetails: privateDetails)
+                let id = WidgetBot.id(hub: hub.id, conversationID: row.conversationID)
+                guard known[id] != nil || space == WidgetSpace.allID || space == hub.id else { continue }
+                var bot = known.removeValue(forKey: id) ?? WidgetBot(hub: hub.id, conversationID: row.conversationID,
+                                                                     name: row.name, hubName: hub.name)
+                bot.name = row.name
+                result.append(WidgetActivity(bot: bot, row: row, heardAt: snapshot.heardAt))
+            }
+        }
+        let positions = Dictionary(bots.enumerated().map { ($1.id, $0) }) { a, _ in a }
+        result.sort { positions[$0.bot.id, default: .max] < positions[$1.bot.id, default: .max] }
+        if latest {
+            result.sort { a, b in
+                guard let left = a.row else { return false }
+                guard let right = b.row else { return true }
+                return LinkWidgetBot.latestFirst(left, right)
+            }
+        }
+        return result
+    }
+}
+
+extension BotWidgetShelf {
+    /// The existing App Group is shared, not a sandbox between extensions. Never open the app's Hubs
+    /// folder or fall back to its credentials here. The Hub authorizes this key for widgetBots alone.
+    var keys: URL { fileURL.deletingLastPathComponent().appendingPathComponent("WidgetKeys", isDirectory: true) }
+
+    func folder(_ name: String) -> URL? {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+        return keys.appendingPathComponent(name, isDirectory: true)
+    }
+
+    func prune(keeping names: Set<String>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: keys.path)) ?? [] where !names.contains(name) {
+            if let url = folder(name) { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    /// Each process writes its own file atomically. A slow widget response cannot overwrite a newer app update.
+    func snapshot(_ folder: URL) -> WidgetSnapshot? {
+        ["app.json", "remote.json"].compactMap { file -> WidgetSnapshot? in
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(file)) else { return nil }
+            return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+        }.max { $0.heardAt < $1.heardAt }
+    }
+
+    func publish(_ rows: [LinkWidgetBot], in folder: URL, now: Date) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(WidgetSnapshot(heardAt: now, rows: rows))
+            .write(to: folder.appendingPathComponent("app.json"), options: .atomic)
+    }
+
+    func snapshots(for shelf: WidgetShelf, space: String, refresh: Bool,
+                   read: @Sendable @escaping (URL) async throws -> [LinkWidgetBot] = { try await HubPairing.widgetBots(in: $0) })
+                   async -> [String: WidgetSnapshot] {
+        let members = Set((shelf.bots(in: space) ?? []).map(\.hub))
+        return await withTaskGroup(of: (String, WidgetSnapshot?).self) { group in
+            for (hub, name) in shelf.folders ?? [:] where space == WidgetSpace.allID || hub == space || members.contains(hub) {
+                guard let folder = folder(name) else { continue }
+                group.addTask {
+                    if refresh, let rows = try? await read(folder), !Task.isCancelled {
+                        let value = WidgetSnapshot(heardAt: Date(), rows: rows)
+                        try? JSONEncoder().encode(value).write(to: folder.appendingPathComponent("remote.json"), options: .atomic)
+                    }
+                    return (hub, snapshot(folder))
+                }
+            }
+            var result: [String: WidgetSnapshot] = [:]
+            for await (hub, value) in group { result[hub] = value }
+            return result
+        }
+    }
+}
+
+/// Keep the same selection and ordering rules in both widget providers. The caller supplies the
+/// space's entries in their usual or latest order. Explicit selections and pins keep their order.
+enum WidgetChoice: String, Sendable, CaseIterable {
+    case space, pinned, latest, picked
+
+    func items<T>(_ entries: [T], id: KeyPath<T, String>, pins: [String], picks: [String],
+                  isPrivate: (T) -> Bool = { _ in false }) -> [T] {
+        let available = entries.filter { self == .picked || !isPrivate($0) }
+        guard self == .pinned || self == .picked else { return available }
+        let keyed = Dictionary(available.map { ($0[keyPath: id], $0) }) { first, _ in first }
+        var seen = Set<String>()
+        return (self == .picked ? picks : pins).compactMap { seen.insert($0).inserted ? keyed[$0] : nil }
+    }
+}
+
+struct WidgetNoodlet: Identifiable, Codable, Equatable, Sendable {
+    var hub: String
+    var uuid: UUID
+    var title: String
+    var detail: String?
+    var category: String?
+    var isPrivate: Bool
+    var spaces: [String]
+    var artwork: String
+    var tint: [Double]?
+
+    var id: String { WidgetBot.id(hub: hub, conversationID: uuid) }
+    var url: URL {
+        var parts = URLComponents()
+        parts.scheme = "noodle"
+        parts.host = "noodlet"
+        parts.path = "/\(uuid.uuidString)"
+        parts.queryItems = [URLQueryItem(name: "hub", value: hub)]
+        return parts.url!
+    }
+
+    static func target(_ url: URL) -> (hub: String, id: UUID)? {
+        guard url.scheme == "noodle", url.host == "noodlet", url.pathComponents.count == 2,
+              let id = UUID(uuidString: url.lastPathComponent),
+              let hub = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "hub" })?.value
+        else { return nil }
+        return (hub, id)
+    }
+}
+
+extension BotWidgetShelf {
+    var art: URL { fileURL.deletingLastPathComponent().appendingPathComponent("Artwork", isDirectory: true) }
 }

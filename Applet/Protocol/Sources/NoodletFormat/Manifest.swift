@@ -61,6 +61,10 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var controls: Gamepad?
   public var playCategory: String? { Gamepad.playCategory(category: category, hasControls: controls != nil) }
   public var isGame: Bool { Gamepad.isGame(category: category, hasControls: controls != nil) }
+  /// Whether the page keeps running as a floating picture. Games pause by default.
+  public enum Minimized: String, Codable, Sendable { case pause, play }
+  public var minimized: Minimized?
+  public var pausesWhenSmall: Bool { minimized.map { $0 == .pause } ?? isGame }
   /// What the page is laid out for; none means a desktop window.
   public var layout: Layout?
   /// Where it works best when opened from another device; none means either.
@@ -190,7 +194,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, web, touch, assets, menus, ignore, source
+    case display, orientation, minimized, backgroundColor, embeds, web, touch, assets, menus, ignore, source
     case isPrivate = "private"
   }
   public init(from decoder: Decoder) throws {
@@ -215,6 +219,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     runs = try Self.hint(.runs, in: c, known: "device or hub")
     theme = try Self.hint(.theme, in: c, known: "system, light or dark")
     display = try Self.hint(.display, in: c, known: "browser, standalone or fullscreen")
+    minimized = try Self.hint(.minimized, in: c, known: "pause or play")
     orientation = try Self.hint(.orientation, in: c, known: "any, portrait or landscape")
     backgroundColor = try c.decodeIfPresent(String.self, forKey: .backgroundColor)
     // Only a hex colour: it goes into the page's style as it is.

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A paired iPhone can now refresh the Bots widget from a compact, read-only list. Removing the phone also removes its widget access.
+
 ## [0.83.0] - 2027-01-01
 
 ### Added

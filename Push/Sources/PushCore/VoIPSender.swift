@@ -32,6 +32,7 @@ public enum VoIPDelivery: Sendable, Equatable {
 
 public protocol VoIPSending: Sendable {
     func send(_ push: VoIPPush) async -> VoIPDelivery
+    func refreshWidgets(token: Data, environment: PushAPNsEnvironment) async -> VoIPDelivery
 }
 
 /// Sends through APNSwift over HTTP/2 with the team's .p8 key: one client per APNs host, since the phone's
@@ -74,8 +75,20 @@ public struct APNsVoIPSender: VoIPSending {
     }
 
     public func send(_ push: VoIPPush) async -> VoIPDelivery {
-        guard let client = clients[push.environment] else { return .unreachable }
-        let request = request(for: push)
+        await deliver(request(for: push), environment: push.environment)
+    }
+
+    public func refreshWidgets(token: Data, environment: PushAPNsEnvironment) async -> VoIPDelivery {
+        guard topic.hasSuffix(".voip") else { return .unreachable }
+        let notice = APNSWidgetsNotification(appID: String(topic.dropLast(".voip".count)))
+        let request = APNSRequest(message: notice, deviceToken: token.map { hex($0) }.joined(), pushType: .widgets,
+                                  expiration: .immediately, priority: .consideringDevicePower, apnsID: nil,
+                                  topic: notice.topic, collapseID: "bots")
+        return await deliver(request, environment: environment)
+    }
+
+    private func deliver(_ request: APNSRequest<some APNSMessage>, environment: PushAPNsEnvironment) async -> VoIPDelivery {
+        guard let client = clients[environment] else { return .unreachable }
         let timeout = timeout
         do {
             return try await withThrowingTaskGroup(of: VoIPDelivery?.self) { group in

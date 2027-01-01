@@ -79,9 +79,10 @@ public actor PushService {
         guard registration.hasValidSignature else {
             return PushHTTPResponse(status: 401, json: Failure(error: "badSignature"))
         }
-        let destination = SealedDestination(token: registration.token, environment: registration.environment,
+        var destination = SealedDestination(token: registration.token, environment: registration.environment,
                                             deviceKeyHash: Data(SHA256.hash(data: registration.deviceKey)),
                                             issuedAt: Int64(now.timeIntervalSince1970))
+        destination.widgets = registration.widgets
         guard let sealed = try? sealer.seal(destination) else {
             return PushHTTPResponse(status: 500, json: Failure(error: "sealFailed"))
         }
@@ -111,7 +112,7 @@ public actor PushService {
         guard let destination = sealer.open(request.grant.sealed) else {
             return answer(.rejected, "badSealedToken", status: 401, hub: hub, started: started)
         }
-        guard request.grant.hasValidSignature,
+        guard destination.widgets == request.grant.widgets, request.grant.hasValidSignature,
               Data(SHA256.hash(data: request.grant.deviceKey)) == destination.deviceKeyHash else {
             return answer(.rejected, "badGrant", status: 401, hub: hub, started: started)
         }
@@ -139,7 +140,8 @@ public actor PushService {
         guard calls.remember(call, now: now) else {
             return answer(.duplicate, nil, status: 200, hub: hub, started: started)
         }
-        let hubKey = request.grant.hubKey.base64EncodedString()
+        // A Home Screen refresh must not spend the Hub's call allowance.
+        let hubKey = (destination.widgets == true ? "widget/" : "") + request.grant.hubKey.base64EncodedString()
         let hubDevice = hubKey + "/" + device
         guard hubRings.allow(hubKey, now: now) else {
             calls.forget(call)
@@ -157,10 +159,15 @@ public actor PushService {
             return answer(.rateLimited, "deviceLimit", status: 429, hub: hub, started: started)
         }
 
-        let payload = PushCallPayload(callID: request.callID, expiresAt: seconds + Int64(request.secondsLeft),
-                                      hub: PushCallPayload.hubHash(for: request.grant.hubKey), blob: request.blob)
-        let delivery = await sender.send(VoIPPush(token: destination.token, environment: destination.environment,
-                                                  payload: payload))
+        let delivery: VoIPDelivery
+        if destination.widgets == true {
+            delivery = await sender.refreshWidgets(token: destination.token, environment: destination.environment)
+        } else {
+            let payload = PushCallPayload(callID: request.callID, expiresAt: seconds + Int64(request.secondsLeft),
+                                          hub: PushCallPayload.hubHash(for: request.grant.hubKey), blob: request.blob)
+            delivery = await sender.send(VoIPPush(token: destination.token, environment: destination.environment,
+                                                   payload: payload))
+        }
         switch delivery {
         case .sent:
             return answer(.sent, nil, status: 200, hub: hub, started: started, apns: 200)

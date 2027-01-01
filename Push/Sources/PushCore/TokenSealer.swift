@@ -7,6 +7,7 @@ import PushWire
 
 /// A VoIP token as only Push sees it, after opening `PushRegistered.sealed`.
 public struct SealedDestination: Codable, Sendable, Equatable {
+    public var widgets: Bool?
     public var token: Data
     public var environment: PushAPNsEnvironment
     /// SHA-256 of the phone key that registered the token; a grant must be signed by that key.
@@ -15,7 +16,7 @@ public struct SealedDestination: Codable, Sendable, Equatable {
     public var issuedAt: Int64
 
     enum CodingKeys: String, CodingKey {
-        case token, environment = "env", deviceKeyHash = "dkh", issuedAt = "iat"
+        case widgets, token, environment = "env", deviceKeyHash = "dkh", issuedAt = "iat"
     }
 
     public init(token: Data, environment: PushAPNsEnvironment, deviceKeyHash: Data, issuedAt: Int64) {

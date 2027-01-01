@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A paired iPhone can refresh the Bots widget from its Hubs when a bot starts or stops waiting for you.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

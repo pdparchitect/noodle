@@ -9,6 +9,7 @@ import PushKit
 import Security
 import UIKit
 import UserNotifications
+import WidgetKit
 
 // Calls from bots ring the phone through Noodle Push while Noodle is closed or away from its Hub: the
 // phone registers its VoIP token with Push, gives each Hub a grant to ring it and a key to say who is
@@ -288,8 +289,8 @@ struct PushedCall: Equatable {
 
     /// Registers the token with Push, signed with the key this phone paired with the Hub, for a token sealed
     /// to that key alone.
-    private func register(_ token: Data, for pairing: HubPairing, now: Date) async throws -> CallPushRecord {
-        let registration = try pairing.pushRegistration(token: token, environment: environment, now: now)
+    private func register(_ token: Data, for pairing: HubPairing, now: Date, widgets: Bool = false) async throws -> CallPushRecord {
+        let registration = try pairing.pushRegistration(token: token, environment: environment, widgets: widgets, now: now)
         let (status, body) = try await post(LinkCallPush.service.appendingPathComponent("v1/register"), try JSONEncoder().encode(registration))
         guard status == 200, let registered = try? JSONDecoder().decode(PushRegistered.self, from: body) else {
             throw LinkError("Noodle Push did not register this phone (HTTP \(status)).")
@@ -522,5 +523,77 @@ private final class PushCompletion: @unchecked Sendable {
         self.continuation = nil
         continuation.resume(with: result)
         return true
+    }
+}
+
+extension CallPushes {
+    /// Separate from the call registration. The app alone signs requests and keeps retry state,
+    /// including when an older Push service rejects widget registrations.
+    struct WidgetRegistration: Codable {
+        var digest: Data?
+        var retryAfter: Date
+        var endpoints: [LinkEndpoint]
+
+        func current(token: Data?, expiry: Date?, endpoints: [LinkEndpoint], now: Date) -> Bool {
+            guard self.endpoints == endpoints, digest == token.map({ Data(SHA256.hash(data: $0)) }) else { return false }
+            if now < retryAfter { return true }
+            guard token != nil else { return expiry == nil }
+            return (expiry?.timeIntervalSince(now) ?? 0) > LinkCallPush.renewal
+        }
+    }
+
+    nonisolated private static func widgetToken() async -> Data? { await WidgetCenter.shared.currentPushInfo?.token }
+
+    func keepWidgetAccess(_ memberships: HubMemberships, shelf: BotWidgetShelf) async {
+        shelf.prune(keeping: Set(memberships.hubs.map(CurrentHub.name)))
+        while !Task.isCancelled {
+            if let widgets = try? await WidgetCenter.shared.currentConfigurations() {
+                let enabled = widgets.contains { $0.kind == "Bots" || $0.kind == "Bot" }
+                let token = enabled && Bundle.main.bundleIdentifier == CallPushEnvironment.servedBundleID
+                    ? await Self.widgetToken() : nil
+                for pairing in memberships.hubs {
+                    guard !Task.isCancelled else { return }
+                    await renewWidget(pairing, enabled: enabled, token: token, shelf: shelf)
+                }
+            }
+            try? await Task.sleep(for: .seconds(60))
+        }
+    }
+
+    private func renewWidget(_ pairing: HubPairing, enabled: Bool, token: Data?, shelf: BotWidgetShelf) async {
+        guard let status = pairing.status, status.supportsWidgets, let hub = pairing.hub,
+              let folder = shelf.folder(CurrentHub.name(of: pairing)) else { return }
+        let record = pairing.directory.appendingPathComponent("widget-access.json")
+        let now = Date()
+        let push = status.supportsWidgetPush ? token : nil
+        let previous = try? JSONDecoder().decode(WidgetRegistration.self, from: Data(contentsOf: record))
+        if !enabled {
+            guard previous != nil || status.widgetPushExpiresAt != nil else { return }
+            do {
+                try await pairing.setWidgetAccess(enabled: false, grant: nil, directory: folder)
+                try? FileManager.default.removeItem(at: record)
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("widget.key"))
+            } catch { return }
+            return
+        }
+        if previous?.current(token: push, expiry: status.widgetPushExpiresAt, endpoints: hub.endpoints, now: now) == true,
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent("widget.json").path),
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent("widget.key").path) { return }
+        var grant: CallGrant?
+        if let push, let registered = try? await register(push, for: pairing, now: now, widgets: true) {
+            grant = try? pairing.callGrant(sealed: registered.sealed, expiresAt: now.addingTimeInterval(LinkCallPush.grantLifetime),
+                                           widgets: true)
+        }
+        guard !Task.isCancelled, pairing.hub?.key == hub.key else { return }
+        do {
+            // Even a Hub without Push gets the separate read-only key for ordinary timeline refreshes.
+            try await pairing.setWidgetAccess(enabled: true, grant: grant, directory: folder)
+            let saved = WidgetRegistration(digest: push.map { Data(SHA256.hash(data: $0)) },
+                                           retryAfter: now.addingTimeInterval(Self.retryDelay), endpoints: hub.endpoints)
+            try JSONEncoder().encode(saved).write(to: record, options: .atomic)
+            if previous == nil { WidgetCenter.shared.reloadAllTimelines() }
+        } catch {
+            Self.log.error("Could not update this Hub’s widget access: \(error.localizedDescription)")
+        }
     }
 }

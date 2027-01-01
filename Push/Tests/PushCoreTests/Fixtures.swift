@@ -11,6 +11,12 @@ import PushWire
 actor RecordingSender: VoIPSending {
     private(set) var pushes: [VoIPPush] = []
     var delivery: VoIPDelivery = .sent
+    private(set) var widgets: [Data] = []
+
+    func refreshWidgets(token: Data, environment: PushAPNsEnvironment) async -> VoIPDelivery {
+        widgets.append(token)
+        return delivery
+    }
 
     func answer(_ delivery: VoIPDelivery) { self.delivery = delivery }
 

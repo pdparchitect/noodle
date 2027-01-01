@@ -310,6 +310,7 @@ struct LibraryScreen: View {
     let refresh: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @Environment(\.floatingPlayer) private var player
     @State private var opening: LibraryItem?
     /// The row whose page is open.
     @State private var path: [LibrarySection]
@@ -354,7 +355,11 @@ struct LibraryScreen: View {
             }
         }
         .task { await refresh() }
-        .fullScreenCover(item: $opening) { LibraryItemScreen(item: $0, beside: items) }
+        .onChange(of: opening?.id) {
+            guard let item = opening else { return }
+            dismiss()
+            player?.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: items) }
+        }
     }
 
     private var rows: some View {

@@ -44,17 +44,21 @@ public struct LinkCallPush: Codable, Equatable, Sendable {
     /// asks to stop.
     public func checked(device: LinkPublicKey, hub: LinkPublicKey, now: Date) throws -> (grant: CallGrant, callKey: Data)? {
         guard let grant else { return nil }
-        guard let callKey, callKey.count == Self.callKeyLength, (1...Self.largestSealed).contains(grant.sealed.count) else {
+        guard let callKey, callKey.count == Self.callKeyLength, grant.widgets != true else {
             throw LinkError("The call grant could not be read.")
         }
-        guard grant.deviceKey == device.x963, grant.hubKey == hub.x963, grant.hasValidSignature else {
+        try Self.validate(grant, device: device, hub: hub, now: now)
+        return (grant, callKey)
+    }
+
+    public static func validate(_ grant: CallGrant, device: LinkPublicKey, hub: LinkPublicKey, now: Date) throws {
+        guard (1...largestSealed).contains(grant.sealed.count), grant.deviceKey == device.x963, grant.hubKey == hub.x963, grant.hasValidSignature else {
             throw LinkError("The call grant is not this device's for this Hub.")
         }
         let seconds = Int64(now.timeIntervalSince1970)
         guard grant.expiresAt > seconds, grant.expiresAt <= seconds + Int64(Self.longestGrant) else {
             throw LinkError("The call grant has expired or lasts too long.")
         }
-        return (grant, callKey)
     }
 }
 

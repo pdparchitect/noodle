@@ -210,6 +210,17 @@ private extension Spaces {
     }
 }
 
+enum WidgetLibraryState {
+    case loading, loaded, unreachable
+
+    /// Only the first Library response may still satisfy a tap on a missing item.
+    func discardMissingNoodlet(_ route: inout NotificationRoute?) -> String? {
+        guard route?.noodlet != nil, self != .loading else { return nil }
+        route = nil
+        return self == .unreachable ? "Couldn’t reach the Hub for this noodlet." : "This noodlet is no longer available."
+    }
+}
+
 /// The bots and groups this phone's user keeps on the Hub and their conversations, kept current from the Hub's events.
 @MainActor @Observable final class HubChats: HubPins {
     let pairing: HubPairing
@@ -229,6 +240,8 @@ private extension Spaces {
     var error: String?
     /// Whether the list is known: from the last sync saved on this phone, or from the Hub itself.
     private(set) var isLoaded = false
+    // Cached chats can be loaded before the first Library response, even when both lists are empty.
+    private(set) var libraryState = WidgetLibraryState.loading
     /// Keeps All's pins; those of the Hub's own space are its bots' and groups' `pinnedAt`.
     @ObservationIgnored private let spaceList: SpaceList
     /// When each conversation was last read on this phone. Nil until the first sync after installing, which
@@ -1278,6 +1291,7 @@ private extension Spaces {
         } catch let error where !Task.isCancelled {
             self.error = error.localizedDescription
             connectionProblem = error.localizedDescription
+            libraryState = .unreachable
         } catch {}
         isConnected = false
         return opened
@@ -1295,6 +1309,7 @@ private extension Spaces {
                 return
             } catch let error where !Task.isCancelled {
                 self.error = error.localizedDescription
+                libraryState = .unreachable
             } catch {
                 return
             }
@@ -1351,6 +1366,7 @@ private extension Spaces {
             return
         case .noodletsChanged:
             try await library.refresh()
+            libraryState = .loaded
             return
         case .usersChanged:
             usersChanges += 1
@@ -1418,7 +1434,12 @@ private extension Spaces {
         for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
         // Chats work even when the Hub cannot list tools.
         try? await loadTools()
-        try? await library.refresh()
+        do {
+            try await library.refresh()
+            libraryState = .loaded
+        } catch {
+            if !Task.isCancelled { libraryState = .unreachable }
+        }
         if !isLoaded { isLoaded = true }
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
@@ -2158,8 +2179,7 @@ struct AgentsView: View {
     @State private var decidingSeveral = false
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
-    @State private var showingConsole = false
-    @State private var libraryAfterPlay = false
+    @State private var player = FloatingPlayer()
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
@@ -2167,6 +2187,7 @@ struct AgentsView: View {
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
     @State private var openingItem: LibraryItem?
+    @State private var widgetNotice: String?
     @State private var creating = false
     @State private var creatingGroup = false
     @State private var search = ""
@@ -2214,9 +2235,9 @@ struct AgentsView: View {
         }
     }
 
-    var body: some View {
+    private var home: some View {
         let rows = rows
-        presentations(Group {
+        return presentations(Group {
             if layout == .split {
                 split(rows)
             } else {
@@ -2226,6 +2247,7 @@ struct AgentsView: View {
                 }
             }
         })
+        .modifier(PlayerLayer(player: player, hubs: chats))
         // Choose navigation from the window, not the keyboard-compressed SwiftUI proposal.
         .background { HomeViewportReader(size: $size) }
         // A hardware keyboard's commands, in the menus holding ⌘ lists.
@@ -2233,6 +2255,15 @@ struct AgentsView: View {
         // Unfolding the iPhone Duo or resizing an iPad window keeps the conversation that was open.
         .onChange(of: layout) { old, new in navigation.adapt(from: old, to: new) }
         .onChange(of: opening, initial: true, open)
+        .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
+        .onChange(of: chats.map(\.libraryState)) { if opening?.noodlet != nil { open() } }
+        .alert(widgetNotice ?? "", isPresented: Binding(get: { widgetNotice != nil }, set: { if !$0 { widgetNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    var body: some View {
+        home
         // Pushes bring changes while the app runs; coming to the front asks as well.
         .task(id: phase == .active) {
             if phase == .active { await spaceSync?.fetch() }
@@ -2689,13 +2720,13 @@ struct AgentsView: View {
                 }
             }
             .approvalProblem($approvalProblem)
-            .fullScreenCover(isPresented: $showingConsole, onDismiss: {
-                if libraryAfterPlay {
-                    libraryAfterPlay = false
-                    showingLibrary = true
-                }
-            }) { ConsoleView(hubs: chats) { libraryAfterPlay = true } }
-            .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
+            .onChange(of: openingItem?.id) {
+                guard let item = openingItem else { return }
+                openingItem = nil
+                player.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: libraryItems) }
+            }
+            .onChange(of: player.active?.id) { if player.active != nil { showingProfile = false } }
+            .onChange(of: player.pending?.id) { if player.pending != nil { showingProfile = false } }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
                               isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
@@ -3131,11 +3162,30 @@ struct AgentsView: View {
     /// A widget's call button calls the bot as well, as the chat's Call button does.
     private func open() {
         guard let route = opening,
-              let hub = chats.first(where: { PushTopic.topic(for: $0.pairing) == route.topic }),
-              let thread = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
+              let hub = chats.first(where: { PushTopic.topic(for: $0.pairing) == route.topic }) else { return }
+        if let id = route.noodlet {
+            if let item = HubChats.library(of: [hub]).first(where: { $0.listing.kind == .noodlet && $0.listing.id == id }) {
+                opening = nil
+                openingItem = item
+            } else if let notice = hub.libraryState.discardMissingNoodlet(&opening) {
+                widgetNotice = notice
+            }
+            return
+        }
+        guard let original = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
+        // Resolve the request against the current bot, so a stale link only opens its chat.
+        let request = original.bot?.waitingForYou.flatMap { $0.id == route.widgetRequest ? $0 : nil }
+        let thread = hub.listedThreads.first { $0.conversationID == request?.conversationID } ?? original
+        if let message = request?.messageID {
+            hub.land(on: message, in: thread)
+        } else if let request, request.kind == .share, let message = hub.messages(of: thread).last(where: { $0.share == request.id }) {
+            hub.land(on: message.id, in: thread)
+        } else if let request, request.kind == .permission {
+            hub.land(on: request.id, in: thread)
+        }
         navigation.open(ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread.id), in: layout)
         opening = nil
-        if let approval = route.approval {
+        if let approval = route.approval ?? (request?.kind == .approval ? request?.id : nil) {
             decidingApproval = ApprovalEntry.listed(in: [hub]).first { $0.id == approval }.map { ApprovalChoice(entry: $0, listed: [$0]) }
         }
         if Self.startsCall(route, to: thread, calling: hub.calls.call?.threadID,
@@ -3163,7 +3213,8 @@ struct AgentsView: View {
         case .profiles: showingProfile = true
         case .settings: showingSettings = true
         case .library: showingLibrary = true
-        case .console: showingConsole = true
+        case .console:
+            player.open(nil, nil) { ConsoleView(hubs: chats) { showingLibrary = true } }
         case nil: break
         }
         chosen = nil
@@ -3357,6 +3408,9 @@ private struct AgentRow: View, Equatable {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.name).font(.headline).lineLimit(1)
+                    if thread.bot?.waitingForYou != nil {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.purple).accessibilityLabel("Waiting for you")
+                    }
                     if let hub {
                         Text(hub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -3952,11 +4006,7 @@ struct ChatView: View {
     @State private var importing = false
     /// Files and secrets being shared with the bot privately, or its request being answered.
     @State private var sharing: PrivateShareRequest?
-    /// The live link open full screen. Held here, not by its card: the conversation unloads rows it
-    /// lays out again, as on rotating the phone, and a cover presented by a row would close with it.
-    @State private var watching: LinkAttachment?
-    /// Where the person asked to open the noodlet they are watching, from its card's menu.
-    @State private var watchingAt: NoodletManifest.Placement?
+    @Environment(\.floatingPlayer) private var player
     /// The patch open for review, held here for the same reason.
     @State private var reviewing: PatchReviewRequest?
     /// The file being forwarded, held here for the same reason.
@@ -3968,7 +4018,7 @@ struct ChatView: View {
     /// opens once the message has gone back.
     @State private var commenting: AnnotationRequest?
     @State private var commentingNext: AnnotationRequest?
-    /// The files open in the preview that comments on them, held here for the same reason as `watching`.
+    /// The files open in the preview that comments on them, held here while their rows may be unloaded.
     @State private var previewingFiles: AttachmentPreviewRequest?
     /// The note open over the conversation.
     @State private var readingNote: AttachmentPreviewRequest?
@@ -4090,7 +4140,9 @@ struct ChatView: View {
         // One no longer in the conversation leaves it at the end.
         .task(id: chats.landing(in: thread)) {
             guard let target = chats.landing(in: thread) else { return }
-            if await chats.loadUntil(target, in: thread) { landedOn = target }
+            if thread.bot?.permissionQuestions?.contains(where: { $0.id == target }) == true {
+                landedOn = target
+            } else if await chats.loadUntil(target, in: thread) { landedOn = target }
             chats.landed(in: thread)
         }
         .task(id: landedOn) {
@@ -4131,6 +4183,7 @@ struct ChatView: View {
             // Moved down past the safe area's edge rather than ignoring it, which iOS 26 does not let an
             // overlay do.
             composer
+                .anchorPreference(key: ChatBounds.self, value: .top) { .init(bottom: $0, typing: keyboardUp) }
                 .padding(.bottom, composerLift)
                 .background {
                     Color.clear
@@ -4150,6 +4203,7 @@ struct ChatView: View {
                     PauseBar(chats: chats, thread: thread, summary: pause) { problem = $0 }
                 }
             }
+            .anchorPreference(key: ChatBounds.self, value: .bottom) { .init(top: $0) }
         }
         .onChange(of: chats.calls.problem) { _, reason in
             guard let reason else { return }
@@ -4192,8 +4246,7 @@ struct ChatView: View {
         .sheet(isPresented: $showingShared, onDismiss: {
             if let attachment = openingShared {
                 openingShared = nil
-                watchingAt = nil
-                watching = attachment
+                watch(attachment, in: thread)
             }
         }) {
             SharedAttachments(chats: chats, thread: thread,
@@ -4233,7 +4286,7 @@ struct ChatView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             attach { try result.get().map { try PickedFiles.copy($0) } }
         }
-        .environment(\.watchLive) { watchingAt = $1; watching = $0 }
+        .environment(\.watchLive) { watch($0, in: thread, at: $1) }
         .environment(\.reviewPatch) { reviewing = $0 }
         .environment(\.forwardAttachment) { forwarding = $0 }
         .environment(\.sharePrivately) { sharing = $0 }
@@ -4275,22 +4328,24 @@ struct ChatView: View {
             }
             .presentationBackground(.clear)
         }
-        .fullScreenCover(item: $watching) { attachment in
-            if let item = attachment.live(in: thread) {
-                if item.kind == .noodlet {
-                    let shared = chats.shared(in: messages).filter { $0.liveKind == .noodlet }
-                    NoodletPlayer(chats: chats, choices: shared.compactMap { $0.live(in: thread) }, playing: item, requested: watchingAt) { choice in
-                        guard let card = shared.first(where: { $0.live(in: thread)?.id == choice.id }) else { return choice }
-                        return await chats.sharedAttachment(card, in: thread).live(in: thread) ?? choice
-                    }
-                } else if let computer = attachment.computerID {
-                    ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer", card: item, annotating: annotating(in: thread))
-                } else {
-                    LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
+        return withComments(presenting, in: thread)
+    }
+
+    private func watch(_ attachment: LinkAttachment, in thread: HubThread, at place: NoodletManifest.Placement? = nil) {
+        guard let item = attachment.live(in: thread) else { return }
+        player?.open(chats, item) {
+            if item.kind == .noodlet {
+                let shared = chats.shared(in: chats.messages(of: thread)).filter { $0.liveKind == .noodlet }
+                NoodletPlayer(chats: chats, choices: shared.compactMap { $0.live(in: thread) }, playing: item, requested: place) { [chats] choice in
+                    guard let card = shared.first(where: { $0.live(in: thread)?.id == choice.id }) else { return choice }
+                    return await chats.sharedAttachment(card, in: thread).live(in: thread) ?? choice
                 }
+            } else if let computer = attachment.computerID {
+                ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer", card: item, annotating: annotating(in: thread))
+            } else {
+                LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
             }
         }
-        return withComments(presenting, in: thread)
     }
 
     private func finishProfileChoice() {
