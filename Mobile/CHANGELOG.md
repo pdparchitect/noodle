@@ -2,12 +2,15 @@
 
 ## [Unreleased]
 
+## [0.76.0] - 2027-01-01
+
 ### Added
 
 - Open shared Pion applets live from Library, Play or chat. The applet and its saves stay on the Mac. Use Wide View to switch from the phone layout to the Mac layout.
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
 - Open noodlets can pick up changes you make in another window or on another device.
 - Shared noodlets can keep your own favourites and progress on the Hub.
+- The app can find your Hub after its internet address changes, when the Hub allows it. The address is encrypted for your device and goes through Noodle Push.
 - With an updated Hub, open a noodlet once online to prepare its offline saves. Each store keeps up to 1,024 files and 64 MiB offline. Additional files need a connection. Unsent changes expire after 30 days. Chats tells you if any expired.
 
 ### Changed

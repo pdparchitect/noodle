@@ -6,19 +6,23 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.123.0] - 2027-01-01
+
 ### Added
 
-- Live viewers on a shared Hub get separate pages and the same personal saves as on their phones. A dropped connection leaves the page ready to resume for two minutes.
-- Open copies can refresh when data changes on the Hub or another device, and catch up after reconnecting.
-- Library keeps its last list while Applet restarts and clears it after confirmed removal.
+- On Windows, Noodle can add the text of your voice messages, turned into words on your own PC. It asks first and downloads a 148 MB speech model once. Change it any time in Settings > Conversation.
 - A shared noodlet can keep your own settings and progress alongside data everyone can change.
+- Someone watching a noodlet live through a shared Hub gets their own page, with the same personal saves as on their phone. After a dropped connection the page stays ready for two minutes.
+- Open noodlets can refresh when their data changes on the Hub or another device, and catch up after reconnecting.
+- Paired devices can find a Hub after its internet address changes. The address is encrypted for each device and goes through Noodle Push. Turn off “Find This Hub Through Noodle Push” in Hub settings to use direct addresses alone.
+
+### Changed
+
+- Library keeps its last list while Applet restarts.
 
 ### Fixed
 
-- Applet callers now receive the same error reply even when the provider closes immediately after sending it.
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
-- Paired devices can find a Hub after its router changes address. Turn off encrypted address lookup in Hub settings.
-- Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.
 
 ## [0.122.0] - 2027-01-01
 
