@@ -14,6 +14,9 @@ import Testing
         #expect(Audience.choice(everyone: false, selected: [guest])?.ids == [guest])
         let all = try #require(Audience.choice(everyone: true, selected: [guest]))
         #expect(all.ids == nil)
+        let ownerOnly = try #require(Audience.choice(everyone: true, selected: [], removingOnly: true))
+        #expect(ownerOnly.ids == [])
+        #expect(Audience.choice(everyone: true, selected: [guest], removingOnly: true)?.ids == [guest])
     }
 
     @Test func withdrawnDuringPreparationCannotBecomeANewShare() async throws {
