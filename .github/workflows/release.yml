@@ -38,6 +38,15 @@ jobs:
       - name: Require licence headers on source files
         run: python3 scripts/licence-headers.py --check
 
+  # Catch broken packaging fixtures without waiting for a Mac. The full Mac suite still runs.
+  packaging-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 Tests/ReleaseAutomation/test_quic_packaging.py -v
+
   versions:
     runs-on: ubuntu-latest
     permissions:
@@ -80,6 +89,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
 
+  # Leave a fifth Mac for checks. Only Noodle, Computer, Pion and Rook may start
+  # alongside it. Every nonempty suite selection includes checks. An empty one
+  # skips these jobs together. Linux and Windows tests never wait for a Mac.
   checks:
     needs: [workflow-lint, versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'checks')
@@ -98,7 +110,7 @@ jobs:
         run: zsh scripts/verify-icons.sh
 
   test-shared:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'shared')
     runs-on: macos-26
     timeout-minutes: 30
@@ -128,7 +140,7 @@ jobs:
         run: swift test --disable-sandbox --package-path Push --scratch-path .build/push
 
   test-bridge:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'bridge')
     runs-on: macos-26
     timeout-minutes: 10
@@ -200,7 +212,7 @@ jobs:
           retention-days: 30
 
   test-noodle-macos27:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'noodle-macos27')
     # The image releases use: macOS 27 with Xcode 27, so the Apple harness is compiled in and runs.
     runs-on: xcode-27
@@ -233,7 +245,7 @@ jobs:
           print 'macOS 27 harness build, Metal shaders, and regression tests passed. Live inference remains an explicit local opt-in.' >> "$GITHUB_STEP_SUMMARY"
 
   test-applet:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'applet')
     runs-on: macos-26
     timeout-minutes: 30
@@ -248,7 +260,7 @@ jobs:
   # runs on pushes that change Applet or the shared code it uses, not only when its version changes;
   # a merged pull request that already passed CI does not take a Mac for it unless something is released.
   test-applet-rendering:
-    needs: [versions]
+    needs: [versions, checks]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.versions.outputs.suites), 'applet-rendering')
     runs-on: macos-26
     environment: mac-release
@@ -334,7 +346,7 @@ jobs:
         run: swift test --disable-sandbox --package-path Computer/LocalMac --scratch-path .build/localmac
 
   test-browser:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'browser')
     runs-on: macos-26
     timeout-minutes: 30
@@ -349,7 +361,7 @@ jobs:
         run: swift test --disable-sandbox --package-path Browser/BrowserProtocol --scratch-path .build/browser-protocol
 
   test-hub:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'hub')
     runs-on: macos-26
     timeout-minutes: 30
@@ -377,7 +389,7 @@ jobs:
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
   test-mobile:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'mobile')
     # The phone app uses iOS 27 APIs, which only Xcode 27's SDK has.
     runs-on: xcode-27
@@ -393,7 +405,7 @@ jobs:
         run: zsh scripts/mobile.sh test
 
   test-terminal:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'terminal')
     # The Swift 6.4 the Linux and Windows builds use, which only Xcode 27 has.
     runs-on: xcode-27
@@ -441,7 +453,7 @@ jobs:
         run: ./scripts/test-terminal-windows.ps1
 
   test-server:
-    needs: [versions]
+    needs: [versions, checks]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server')
     runs-on: macos-26
     timeout-minutes: 45
@@ -602,12 +614,12 @@ jobs:
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
     name: CI passed
-    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, compile-rook, compile-pion]
+    needs: [workflow-lint, versions, packaging-smoke, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, compile-rook, compile-pion]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every check to pass or be skipped
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        if: needs.packaging-smoke.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
 
   # Preparation signs and notarizes alongside the tests; nothing is tagged or published until
@@ -680,12 +692,12 @@ jobs:
     uses: ./.github/workflows/omarchy-release.yml
 
   tag:
-    needs: [versions, workflow-lint, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, prepare-noodle, prepare-windows, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-omarchy, prepare-images]
+    needs: [versions, workflow-lint, packaging-smoke, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, prepare-noodle, prepare-windows, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-omarchy, prepare-images]
     # Explicitly accept unselected/skipped products, never a failed/cancelled build.
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' && needs.versions.outputs.any == 'true' &&
-      needs.workflow-lint.result == 'success' &&
+      needs.workflow-lint.result == 'success' && needs.packaging-smoke.result == 'success' &&
       needs.checks.result == 'success' &&
       ((needs.versions.outputs.noodle != 'true' && needs.versions.outputs.computer != 'true' && needs.versions.outputs.applet != 'true' && needs.versions.outputs.browser != 'true' && needs.versions.outputs.hub != 'true') ||
        (needs.test-noodle.result == 'success' && needs.test-shared.result == 'success' && needs.test-bridge.result == 'success' &&
