@@ -19,6 +19,14 @@ shows it live from the Hub instead, and Noodle remembers which you chose. In a b
 may use on the Hub.
 In a live view, tap with two fingers to right-click.
 
+Swipe down from the top of a noodlet or live view, or tap the down arrow, to keep it
+in a corner while you chat. Drag the picture to another corner, or push it past an edge
+and pull the tab back when you want it. Tap the picture to return or × to close it.
+Games usually pause in the corner. Other noodlets can keep going, including their sound.
+On iPad, Open in New Window puts a noodlet running on the iPad beside your chat.
+On supported devices, Picture in Picture lets you watch a live stream over another app.
+Your own noodlets may pause when you leave Noodle.
+
 The Computers list in a Hub's details shows your computers there. Tap ⋯ beside one, then
 Open, and switch at the top between Desktop, to see and use it, Files, to look through its
 folders, change them, and move files between it and the phone, and Terminal, to type
@@ -34,7 +42,8 @@ widget and choose Edit Widget to pick the bot or space. Widgets follow your bots
 time you open Noodle.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
-cable, and the phone becomes its controller. Show on iPhone brings it back to the phone.
+cable, and the phone becomes its controller. To minimize the game, first bring it back
+with Show on iPhone.
 
 Touch and hold a bot or group in the list to archive it. It keeps everything but stops
 running and leaves the list on all your devices; bring it back from Archived in

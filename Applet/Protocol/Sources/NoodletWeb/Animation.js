@@ -31,7 +31,7 @@ const state = () => ({
   animationFrameCount: frameCount,
   lastAnimationFrameTimestamp: lastTimestamp
 });
-const report = () => send({operation: 'rendering', state: state()}).catch(() => {});
+const report = () => typeof clockOnly !== 'undefined' && clockOnly ? undefined : send({operation: 'rendering', state: state()}).catch(() => {});
 const observed = timestamp => {
   if (lastTimestamp !== timestamp) { frameCount++; lastTimestamp = timestamp; }
   if (!synthetic && nativeNow() - lastReport >= 500) {
@@ -198,7 +198,7 @@ const advanceAnimations = () => {
 
 // The film: begin puts the page on its clock where the browser's is now, frame moves it on one
 // frame, and end gives the page back to the browser's clock without a jump.
-const begin = async framesPerSecond => {
+const freeze = framesPerSecond => {
   if (synthetic) throw new Error('A page on a test clock is recorded as it runs.');
   if (!(framesPerSecond > 0 && framesPerSecond <= 240)) throw new RangeError('Use 1–240 frames a second.');
   if (film) return false;
@@ -210,6 +210,10 @@ const begin = async framesPerSecond => {
     timer.due = Math.max(timer.due, time);
   }
   hold();
+  return true;
+};
+const begin = async framesPerSecond => {
+  if (!freeze(framesPerSecond)) return false;
   // The first frame shows the page at this very time too.
   await advanceTimers(time);
   await runFrame(time);
@@ -270,8 +274,14 @@ const step = async (frames = 1) => {
     return {synthetic:true, frames, timeMilliseconds:time, pendingAnimationFrames:pending.size, ...state()};
   } finally { stepping = false; }
 };
+// Hold a game on the same clock as a recording, without advancing even one frame or ending another recording.
+let minimized = false;
+const minimize = pause => {
+  if (pause && !minimized && !synthetic) minimized = freeze(60);
+  else if (!pause && minimized) { minimized = false; end(); }
+};
 Object.defineProperty(window, '__noodletAnimation', {
-  value: Object.freeze({state, step, take, film: Object.freeze({begin, frame, end})})
+  value: Object.freeze({state, step, take, minimize, film: Object.freeze({begin, frame, end})})
 });
 document.addEventListener('readystatechange', report);
 document.addEventListener('visibilitychange', report);
