@@ -100,10 +100,8 @@ import WidgetKit
         background = true
         if assertion == .invalid {
             assertion = UIApplication.shared.beginBackgroundTask(withName: "Update widgets") { [weak self] in
-                Task { @MainActor in
-                    self?.working?.cancel()
-                    self?.finishBackground()
-                }
+                self?.working?.cancel()
+                self?.finishBackground()
             }
         }
         start(background: true)
