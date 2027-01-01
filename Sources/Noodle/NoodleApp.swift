@@ -397,6 +397,7 @@ struct RootView: View {
     @Environment(\.openSettings) private var openSettings
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var composerFocusRequest = UUID()
+    @State private var presentingCreationSheet = false
     @State private var sidebarFocusRequest = UUID()
     /// The Kick alert of the selected conversation's paused bot, asked for from the toolbar.
     @State private var kickRequest: AgentKickRequest?
@@ -624,14 +625,26 @@ struct RootView: View {
             ToolbarItem { MainToolbarCompanionsMenu(state: toolbarState) }
 
         }
-        .sheet(item: $store.creationSheet) { sheet in
+        // A local chat can open during dismissal. A Hub chat may arrive long after it.
+        .onChange(of: presentingCreationSheet ? nil : store.createdConversationToFocus, initial: true) { _, id in
+            guard let id else { return }
+            DispatchQueue.main.async {
+                guard store.createdConversationToFocus == id, store.selectedConversationID == id,
+                      !presentingCreationSheet, store.creationSheet == nil else { return }
+                store.createdConversationToFocus = nil
+                focusSelectedComposer()
+            }
+        }
+        .sheet(item: $store.creationSheet, onDismiss: { presentingCreationSheet = false }) { sheet in
             switch sheet {
             case .bot:
                 NewBotSheet()
+                    .onAppear { presentingCreationSheet = true }
                     .environment(store)
                     .noodleSheetSizing()
             case .group:
                 NewGroupSheet()
+                    .onAppear { presentingCreationSheet = true }
                     .environment(store)
                     .noodleSheetSizing()
             }

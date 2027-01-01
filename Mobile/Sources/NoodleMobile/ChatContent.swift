@@ -17,6 +17,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension EnvironmentValues {
+    /// The newly created chat asks for the keyboard once, when its native message field is ready.
+    @Entry var focusNewMessage: Binding<Bool> = .constant(false)
+
     /// Opens a live link full screen, presented by the conversation rather than the card that was
     /// tapped; a noodlet where the person asked, if they did.
     @Entry var watchLive: @MainActor (LinkAttachment, NoodletManifest.Placement?) -> Void = { _, _ in }
@@ -935,6 +938,7 @@ struct ComposerField: UIViewRepresentable {
     var submit: (() -> Void)?
     let pasted: (ComposerPaste) -> Void
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.focusNewMessage) private var focusNewMessage
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
@@ -959,6 +963,7 @@ struct ComposerField: UIViewRepresentable {
         view.isEditable = isEnabled
         view.pasted = pasted
         view.submit = submit
+        view.focusOnOpen = focusNewMessage
         context.coordinator.text = $text
         context.coordinator.caret = $caret
     }
@@ -1000,6 +1005,24 @@ struct ComposerField: UIViewRepresentable {
 final class PastingTextView: UITextView {
     var pasted: ((ComposerPaste) -> Void)?
     let placeholder = UILabel()
+    var focusOnOpen: Binding<Bool>? {
+        didSet { focusIfReady() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        focusIfReady()
+    }
+
+    private func focusIfReady() {
+        guard window != nil, isEditable, focusOnOpen?.wrappedValue == true else { return }
+        // UIKit can attach the editor during a SwiftUI update. Recheck the destination after layout.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, self.isEditable,
+                  self.focusOnOpen?.wrappedValue == true, self.becomeFirstResponder() else { return }
+            self.focusOnOpen?.wrappedValue = false
+        }
+    }
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)

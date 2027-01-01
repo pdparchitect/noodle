@@ -714,6 +714,33 @@ import NoodleCore
         return view.subviews.lazy.compactMap { self.splitController(in: $0) }.first
     }
 
+    func testCreatedChatsFocusTheMessageFieldWithAndWithoutASheet() async throws {
+        let f = try fixture()
+        f.store.selectedConversationID = f.directA.id
+        let root = host(RootView().environment(f.store))
+        let window = try XCTUnwrap(root.window)
+        window.setContentSize(NSSize(width: 1160, height: 810))
+        window.orderFront(nil)
+        try await wait { self.elements(root).contains { $0 is ComposerTextView } }
+
+        window.makeFirstResponder(nil)
+        f.store.creationSheet = .group
+        try await wait { window.attachedSheet != nil }
+        let group = try f.group()
+        try await wait { window.attachedSheet == nil && window.firstResponder is ComposerTextView }
+        XCTAssertEqual(f.store.selectedConversationID, group.id)
+        XCTAssertNil(f.store.createdConversationToFocus)
+
+        window.makeFirstResponder(nil)
+        XCTAssertTrue(f.store.createAgent(named: "New bot", harnessIdentifier: HarnessProvider.codex.rawValue,
+            modelIdentifier: "fixture-model", reasoningEffort: "high", avatarSymbolName: "sparkles",
+            avatarColorIndex: 2, avatarImageData: nil, publicDescription: "Research assistant",
+            backstory: "Remember the project.", introduces: false))
+        try await wait { window.firstResponder is ComposerTextView && f.store.createdConversationToFocus == nil }
+        XCTAssertEqual(f.store.selectedConversation?.kind, .direct)
+        XCTAssertNotEqual(f.store.selectedConversationID, f.directA.id)
+    }
+
     func testMainWindowMountsReadTrackingAndClearsUnreadOnInput() async throws {
         let f = try fixture()
         f.store.selectedConversationID = f.directA.id

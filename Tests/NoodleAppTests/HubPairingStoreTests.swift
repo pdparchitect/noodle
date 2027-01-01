@@ -751,6 +751,53 @@ final class HubHarnessChoiceTests: XCTestCase {
     }
 }
 
+@MainActor final class HubChatCreationTests: HiddenViewTests {
+    func testFailedAssignmentKeepsTheNewChatOpenAndItsErrorStaysWithThatChat() async throws {
+        let f = try fixture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-creation-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let studio = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
+        try studio.repository.prepare()
+        let link = HubLinkService(hubName: "Studio", directory: root.appendingPathComponent("Studio/Link"),
+                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots, port: 0,
+                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await link.start()
+        addTeardownBlock { await MainActor.run { link.stop() } }
+        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let plan = try studio.access.addPlan(named: "Family")
+        studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
+        let ada = try studio.access.addUser(named: "Ada")
+        studio.access.move(ada, to: plan)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
+        let mirror = try XCTUnwrap(f.store.hubMirrors.first)
+        let choice = HubHarnessChoice(hub: try XCTUnwrap(mirror.pairing.hub?.key), provider: "claude-code", profile: nil)
+        // This Hub creates bots but has no connections service.
+        XCTAssertTrue(f.store.createAgent(named: "Jeeves", harnessIdentifier: choice.identifier,
+            modelIdentifier: nil, reasoningEffort: nil, avatarSymbolName: "sparkles", avatarColorIndex: 2,
+            avatarImageData: nil, publicDescription: "Assistant", backstory: "Remember the project.",
+            mcpConnectionIDs: [UUID()], introduces: false))
+        try await wait { !f.store.assignmentProblems.isEmpty || f.store.errorMessage != nil }
+        XCTAssertNil(f.store.errorMessage)
+        let botChat = try XCTUnwrap(f.store.selectedConversation)
+        XCTAssertEqual(botChat.kind, .direct)
+        XCTAssertEqual(f.store.createdConversationToFocus, botChat.id)
+        XCTAssertTrue(try XCTUnwrap(f.store.assignmentProblems[botChat.id]).contains("tool connections"))
+
+        let other = try await mirror.createBot(LinkBotDraft(name: "Grace", provider: "claude-code"))
+        let ids: Set<UUID> = [try XCTUnwrap(botChat.participantIDs.first), other.id]
+        XCTAssertTrue(f.store.createGroup(named: "Project", publicDescription: "Research", participantIDs: ids, on: mirror))
+        try await wait { f.store.selectedConversation?.kind == .group || f.store.errorMessage != nil }
+        XCTAssertNil(f.store.errorMessage)
+        let group = try XCTUnwrap(f.store.selectedConversation)
+        XCTAssertEqual(Set(group.participantIDs), ids)
+        XCTAssertEqual(f.store.createdConversationToFocus, group.id)
+        XCTAssertNil(f.store.assignmentProblems[group.id])
+        XCTAssertNotNil(f.store.assignmentProblems[botChat.id])
+        f.store.selectedConversationID = f.directA.id
+        XCTAssertNil(f.store.createdConversationToFocus)
+    }
+}
+
 /// Where a chat effect comes from when a conversation is in front: this Mac for its own bots, the Hub for its.
 @MainActor final class ChatEffectSourceTests: XCTestCase {
     func testEffectsComeFromThisMacOrTheHubTheConversationIsOn() async throws {

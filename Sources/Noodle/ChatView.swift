@@ -220,6 +220,19 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if let problem = store.assignmentProblems[conversation.id] {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(verbatim: "Couldn’t finish assigning tools. \(problem)")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Dismiss", systemImage: "xmark") { store.assignmentProblems[conversation.id] = nil }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                }
+                .padding(10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
             PendingAttachmentStrip(conversationID: conversation.id,
                 leadingInset: composerControlHeight + composerControlSpacing, preview: { showPreview($0) })
 

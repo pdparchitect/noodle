@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- On Mac, creating a bot or group opens its chat with the message field ready. If the Hub can’t assign a tool, the new chat shows the error.
+
 ## [0.123.0] - 2027-01-01
 
 ### Added
