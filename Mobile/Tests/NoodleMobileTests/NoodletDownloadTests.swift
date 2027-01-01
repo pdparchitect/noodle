@@ -345,4 +345,28 @@ import Testing
         let unknown = await cache.readAhead(nil)
         #expect(unknown.isEmpty)
     }
+
+    @Test func cleanupLeavesRunningAndLaterRevisionsAndCheckpointsAlone() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let fm = FileManager.default
+        let old = f.previous, current = f.folder.appendingPathComponent("current")
+        let stage = f.folder.appendingPathComponent(".parts-keep")
+        try fm.copyItem(at: old, to: current)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        let newer = f.folder.appendingPathComponent("later")
+        try fm.copyItem(at: old, to: newer)
+        let opened = Date()
+        try fm.setAttributes([.modificationDate: opened.addingTimeInterval(-20)], ofItemAtPath: old.path)
+        try fm.setAttributes([.modificationDate: opened.addingTimeInterval(-10)], ofItemAtPath: current.path)
+        try fm.setAttributes([.modificationDate: opened.addingTimeInterval(10)], ofItemAtPath: newer.path)
+        var lease: NoodletDownload.Lease? = .init(old)
+        await NoodletDownload.cleanup(cache, id: f.id, playing: current, before: opened)
+        #expect(lease != nil && fm.fileExists(atPath: old.path))
+        lease = nil
+        await NoodletDownload.cleanup(cache, id: f.id, playing: current, before: opened)
+        #expect(!fm.fileExists(atPath: old.path))
+        for path in [stage, current, newer] { #expect(fm.fileExists(atPath: path.path)) }
+    }
 }

@@ -28,6 +28,41 @@ struct NoodletDownload: Sendable {
 
     static func release(_ key: String) { _ = active.withLock { $0.remove(key) } }
 
+    /// Keep an open page's files available even when another window finishes updating.
+    final class Lease: Sendable {
+        fileprivate static let readers = Mutex<[String: Int]>([:])
+        private let path: String
+
+        init(_ root: URL) {
+            path = root.path
+            Self.readers.withLock { $0[path, default: 0] += 1 }
+        }
+
+        deinit {
+            Self.readers.withLock {
+                $0[path, default: 1] -= 1
+                if $0[path] == 0 { $0.removeValue(forKey: path) }
+            }
+        }
+    }
+
+    /// Run only after the page opens. A concurrent download owns all its inputs.
+    /// Never retire a package that arrived since opening, or a newer installed copy.
+    static func cleanup(_ cache: NoodletCache, id: UUID, playing: URL, before opened: Date) async {
+        let key = playing.deletingLastPathComponent().path
+        guard active.withLock({ $0.insert(key).inserted }) else { return }
+        defer { release(key) }
+        func modified(_ url: URL) -> Date? {
+            try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        guard let current = modified(playing) else { return }
+        for old in cache.revisions(id) where old.path != playing.path {
+            guard !Task.isCancelled, let date = modified(old), date < min(opened, current),
+                  Lease.readers.withLock({ $0[old.path] == nil }) else { continue }
+            NoodletCache.removeRevision(old)
+        }
+    }
+
     private static let damaged = AppletError("The noodlet download was incomplete or damaged.")
     private var folder: URL { cache.root.appendingPathComponent(opening.noodletID.uuidString.lowercased()) }
 
@@ -51,9 +86,11 @@ struct NoodletDownload: Sendable {
         defer { Self.release(folder.path) }
         try await check()
         if fm.fileExists(atPath: try NoodletPath.child("noodlet.json", in: target).path) {
-            return try await cache.package(id, revision: revision) { _ in throw Self.damaged }
+            return target
         }
 
+        // Another page might have retired the suggested copy before we acquired the writer.
+        let previous = previous.flatMap { fm.fileExists(atPath: $0.appendingPathComponent("noodlet.json").path) ? $0 : nil }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let work = try NoodletPath.child(".assembling", in: folder)
         try? fm.removeItem(at: work)

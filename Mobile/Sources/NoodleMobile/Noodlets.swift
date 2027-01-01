@@ -202,6 +202,7 @@ struct NoodletDeviceScreen: View {
     @Environment(\.closeNoodlet) private var closeNoodlet
     @Environment(\.verticalSizeClass) private var verticalSize
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
+    @State private var lease: NoodletDownload.Lease?
     @State private var page: NoodletPage?
     @State private var host: NoodletDeviceHost?
     @State private var failure: String?
@@ -423,7 +424,7 @@ struct NoodletDeviceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
-            answer(false); download?.cancel(); hardware.detach(); lender.stop(); page?.stop(); NoodletSound.stop(); ScreenOrientation.hold(nil)
+            answer(false); download?.cancel(); hardware.detach(); lender.stop(); page?.stop(); lease = nil; NoodletSound.stop(); ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
     }
@@ -458,8 +459,14 @@ struct NoodletDeviceScreen: View {
 
     private func start() async {
         do {
+            let opened = Date()
             let session = session, noodlet = noodlet, previous = previous
             let cache = NoodletCache(root: chats.noodletCache)
+            let target = cache.root.appendingPathComponent(noodlet.noodletID.uuidString.lowercased())
+                .appendingPathComponent(noodlet.revision)
+            lease = NoodletDownload.Lease(target)
+            var suggested = previous.map(NoodletDownload.Lease.init)
+            defer { withExtendedLifetime(suggested) {} }
             let (roots, ready) = AsyncThrowingStream.makeStream(of: URL.self)
             download = Task {
                 do {
@@ -492,6 +499,8 @@ struct NoodletDeviceScreen: View {
             playPrevious = nil
             try Task.checkCancellation()
             guard let root = first else { throw CancellationError() }
+            lease = NoodletDownload.Lease(root)
+            suggested = nil
             let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
             // What it declares is asked once on this phone, and kept until taken back in Settings.
@@ -513,7 +522,11 @@ struct NoodletDeviceScreen: View {
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             page.web.becomeFirstResponder()
+            if !playingPrevious {
+                await NoodletDownload.cleanup(cache, id: noodlet.noodletID, playing: root, before: opened)
+            }
         } catch {
+            lease = nil
             page?.stop()
             page = nil
             failure = error.localizedDescription
