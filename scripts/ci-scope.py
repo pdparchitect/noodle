@@ -53,6 +53,7 @@ SUITES = {
                         "scripts/windows-common.ps1"]),
     # Noodle for Windows, built and packed as its release is: the app, and the Noodle Server it sets up beside it.
     "windows": (["Windows", "Server"], ["scripts/build-speech-windows.ps1", "scripts/build-winsparkle-windows.ps1",
+                                        "scripts/windows-swift-build.py", "scripts/with-release-stamp.py",
                                         "scripts/package-windows-release.ps1", "scripts/test-windows.ps1", "scripts/install-swift-windows.ps1",
                                         "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # The Omarchy plugin: QML and JavaScript no Swift package builds, tested and packed by its own job.
@@ -181,6 +182,9 @@ def affected(paths, nodes=None):
         # Only the PR builds use these files. They need no unrelated test runners.
         if path == COMPILE_SCRIPT or path.startswith("Incubator/Shared/"):
             continue
+        # The stamp also selects ARM64 packaging, but remains shared by all release platforms.
+        if path == "scripts/with-release-stamp.py":
+            return list(EVERYTHING)
         extra = {suite for suite, (_, files) in SUITES.items() if path in files}
         if extra:
             selected |= extra
