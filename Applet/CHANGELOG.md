@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Live viewers on a shared Hub get separate pages and the same personal saves as on their phones. A dropped connection leaves the page ready to resume for two minutes.
+- Open copies can refresh when data changes on the Hub or another device, and catch up after reconnecting.
+- Noodlets can save personal data separately from shared data. A bot testing a noodlet gets its own test saves.
+
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added

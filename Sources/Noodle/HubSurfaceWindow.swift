@@ -510,7 +510,8 @@ struct HubNoodletPage: View {
                 noodlet.noodletID, revision: noodlet.revision,
                 progress: { next in Task { @MainActor in arrival = next } }
             ) { try await session.archive(from: $0) }
-            let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
+            let store = RemoteNoodletStore(supportsPersonalStore: await session.noodlet.personalStore == true,
+                                           send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store,
@@ -519,7 +520,9 @@ struct HubNoodletPage: View {
             page.failed = { failure = $0; self.page = nil }
             self.page = page
             controls = page.manifest.controls
+            let changes = mirror.pairing.noodletChanges(for: noodlet.noodletID, excluding: session.pageID)
             try await page.load()
+            page.followData(changes)
         } catch {
             page?.stop()
             page = nil

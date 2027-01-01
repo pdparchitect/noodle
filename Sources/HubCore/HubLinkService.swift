@@ -119,7 +119,7 @@ import ProductIdentity
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// What people have open live: whose each view is and how they reached it, to close when they lose it or the Hub or
     /// their plan stops offering it, and to sign in only to what is watched.
-    @ObservationIgnored private var views: [(user: UUID, source: LinkSource, offer: HubOffer, stream: any LinkServerStream)] = []
+    @ObservationIgnored private var views: [(user: UUID, source: LinkSource, offer: HubOffer, stream: any LinkServerStream, permitted: @MainActor () -> Bool)] = []
     private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
@@ -150,7 +150,7 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, shared: bots.sharedNoodlets(with:), now: now) }
+            bots.applets.map { HubNoodlets(applets: $0, access: access, directory: directory, shared: bots.currentSharedNoodlets(with:), now: now) }
         }
         self.port = port
         self.listen = listen
@@ -181,8 +181,10 @@ import ProductIdentity
         customName = settings?.name ?? ""
         alternatePort = settings?.alternatePort
         bots?.placeName = hubName
+        noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
+            if case .botsChanged = event { self?.noodlets?.botsChanged() }
             self?.schedulePushes(for: event, of: user)
             if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }
@@ -257,6 +259,9 @@ import ProductIdentity
         widgetUpdates.removeAll()
         widgetDue.removeAll()
         streams.values.forEach { $0.close() }
+        noodlets?.closeViewers(all: true)
+        views.forEach { $0.stream.close() }
+        views.removeAll()
         streams.removeAll()
         server?.stop()
         server = nil
@@ -403,15 +408,16 @@ import ProductIdentity
         if let source {
             do {
                 let user = try user(key), source = card(for: source, of: user)
-                var (offer, open) = try await live(source, for: user)
+                var (offer, check, open) = try await live(source, for: user)
                 if case .openComputerTerminal(let terminal) = request {
                     let computers = try hubComputers()
                     open = { (try await computers.terminal(terminal, for: user), nil) }
                 }
+                let permitted = check
                 return .stream { stream in
                     Task { @MainActor in
                         self.views.removeAll { $0.stream.isClosed }
-                        self.views.append((user.id, source, offer, stream))
+                        self.views.append((user.id, source, offer, stream, permitted))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
@@ -456,7 +462,7 @@ import ProductIdentity
     /// What `source` opens live, once it is known to be the user's. Starting a computer or a noodlet can outlast a request,
     /// so that is left to `open`, and what goes wrong there comes down the channel.
     private func live(_ source: LinkSource, for user: HubUser) async throws
-        -> (offer: HubOffer, open: @MainActor () async throws -> (any HubLiveView, Gamepad?)) {
+        -> (offer: HubOffer, check: @MainActor () -> Bool, open: @MainActor () async throws -> (any HubLiveView, Gamepad?)) {
         if access.isPersonal { try readNoodlesTools() }
         let link: CompanionLink, bot: UUID?
         switch source {
@@ -475,19 +481,29 @@ import ProductIdentity
                 throw LinkError("That browser is not yours or no longer exists.")
             }
             let browsers = try hubBrowsers()
-            return (.browsers, { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) })
+            return (.browsers, { true }, { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) })
         case .computer(let computer, let terminal, _):
             guard try access.isPersonal || hubComputers().keeps(computer, for: user) else {
                 throw LinkError("That computer is not yours or no longer exists.")
             }
             let computers = try hubComputers()
-            return (.computers, { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) })
+            return (.computers, { true }, { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) })
         case .noodlet(let noodlet):
             let noodlets = try hubNoodlets(for: user)
             guard access.streamsNoodlets(for: user) else { throw LinkError(Self.noNoodlets) }
-            try await noodlets.checkRunsHere(noodlet, of: bot, for: user)
-            return (.noodlets, {
-                let opened = try await noodlets.liveView(noodlet, of: bot, for: user)
+            let ownsPage = noodlets.keeps(noodletOf: bot, for: user)
+            let permitted: @MainActor () -> Bool = { [weak self, weak noodlets] in
+                guard let self, let noodlets, let current = self.access.users.first(where: { $0.id == user.id }),
+                      !current.isSuspended, self.access.streamsNoodlets(for: current),
+                      ownsPage == noodlets.keeps(noodletOf: bot, for: current) else { return false }
+                if case .card(let conversation, _) = source {
+                    return self.bots?.canOpen(conversation, for: user.id) == true
+                }
+                return ownsPage
+            }
+            let viewer = try await noodlets.checkRunsHere(noodlet, of: bot, for: user)
+            return (.noodlets, permitted, {
+                let opened = try await noodlets.liveView(noodlet, of: bot, for: user, supportsViewer: viewer, mayOpen: permitted)
                 self.push(.noodletsChanged, to: user.id)
                 return opened
             })
@@ -552,7 +568,9 @@ import ProductIdentity
     /// Tells admins' devices when the users change, however they change, including on the Hub, and people's own when what
     /// they are offered does.
     private func watchUsers() {
+        noodlets?.accessChanged()
         withObservationTracking {
+            _ = (access.botOwners, access.sharing)
             _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersBrowsers, access.offersNoodlets)
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -573,7 +591,10 @@ import ProductIdentity
     /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, a
     /// browser's tab, or a noodlet run on the Hub.
     private func closeRefused() {
-        for view in views { closeIfRefused(view.stream, view.offer, for: view.user) }
+        for view in views {
+            closeIfRefused(view.stream, view.offer, for: view.user)
+            if !view.stream.isClosed && !view.permitted() { view.stream.close() }
+        }
         views.removeAll { $0.stream.isClosed }
     }
 
@@ -798,6 +819,7 @@ import ProductIdentity
     /// Someone can no longer open a conversation: what they watch of it live closes, and their
     /// devices away stop showing its unread replies.
     private func close(_ conversation: UUID, for user: UUID) {
+        noodlets?.accessChanged()
         for view in views where view.user == user {
             if case .card(conversation, _) = view.source { view.stream.close() }
         }
@@ -1252,12 +1274,17 @@ import ProductIdentity
         case .noodlets:
             let user = try user(key)
             // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
-            guard noodlets != nil, access.offers(.noodlets, to: user) else { return .noodlets([]) }
-            return .noodlets(try await hubNoodlets(for: user).list(for: user).map { noodlet in
+            guard access.offers(.noodlets, to: user) else { return .noodlets([], unavailable: false, disabled: true) }
+            let listed = try? await noodlets?.list(for: user)
+            guard try self.user(key).id == user.id, access.offers(.noodlets, to: user) else {
+                return .noodlets([], unavailable: false, disabled: true)
+            }
+            guard let listed else { return .noodlets([], unavailable: true) }
+            return .noodlets(listed.map { noodlet in
                 var noodlet = noodlet
                 noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
                 return noodlet
-            })
+            }, unavailable: false, disabled: false)
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)

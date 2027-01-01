@@ -238,6 +238,10 @@ import ProductIdentity
 
     /// A request of the app itself, trusted by Applet as a local caller. Never on a bot's behalf.
     public func companion(_ request: AppletRequest) async throws -> AppletResponse {
+        if request.changesAfter != nil {
+            guard let response = await answer(request) else { throw AppletError("Applet is unavailable.") }
+            return response
+        }
         if request.operation == .permissionQuestions {
             guard let response = await answer(request), response.permissionQuestions != nil else {
                 await refreshPermissionQuestions()

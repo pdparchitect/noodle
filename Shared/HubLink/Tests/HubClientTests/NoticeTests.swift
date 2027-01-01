@@ -8,6 +8,30 @@ import XCTest
 
 /// Notices from the Hub's admin, as every client announces them.
 extension ChatsTests {
+    @MainActor func testNoodletChangesReachEachOpenCopyAndRefreshAfterReconnect() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pairing = HubPairing(directory: folder, deviceName: "Player")
+        let id = UUID()
+        let writer = UUID()
+        let origin = pairing.noodletChanges(for: id, excluding: writer)
+        let copies = [pairing.noodletChanges(for: id), pairing.noodletChanges(for: id, excluding: UUID())]
+        pairing.noodletDataChanged(UUID(), path: "other", personal: true)
+        pairing.noodletDataChanged(id, path: "book", personal: false, pageID: writer)
+        pairing.refreshOpenNoodlets()
+        pairing.leave()
+        var own = [HubPairing.NoodletChange]()
+        for await change in origin { own.append(change) }
+        XCTAssertEqual(own.map(\.path), [nil])
+        for copy in copies {
+            var seen = [HubPairing.NoodletChange]()
+            for await change in copy { seen.append(change) }
+            XCTAssertEqual(seen.map(\.pageID), [writer, nil])
+            XCTAssertEqual(seen.map(\.path), ["book", nil])
+            XCTAssertEqual(seen.map(\.personal), [false, nil])
+        }
+    }
+
     private func notice(_ words: String, at date: Date) -> LinkMessage {
         LinkMessage(id: UUID(), conversationID: hub.conversationID, author: .system, body: "From this Hub's admin: " + words,
                     createdAt: date, delivered: true)

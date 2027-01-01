@@ -19,6 +19,7 @@ public struct NoodletPageSetup {
     public var size: CGSize
     /// Where the engine keeps the page's web storage: its local storage, databases and cookies.
     public var websiteData: URL
+    public var isViewer = false
     /// Opened by a person, so heard from the start; any other page starts silent.
     public var foreground: Bool
     public var testClock: Bool
@@ -30,11 +31,12 @@ public struct NoodletPageSetup {
     public var remembersPlace: Bool
 
     public init(package: NoodletPackage, bridge: NoodletBridge, size: CGSize, websiteData: URL, foreground: Bool,
-                testClock: Bool, scripts: [String], log: AppletLog, isTest: Bool = false, remembersPlace: Bool = false) {
+                testClock: Bool, scripts: [String], log: AppletLog, isTest: Bool = false, isViewer: Bool = false, remembersPlace: Bool = false) {
         self.package = package
         self.bridge = bridge
         self.size = size
         self.websiteData = websiteData
+        self.isViewer = isViewer
         self.foreground = foreground
         self.testClock = testClock
         self.scripts = scripts

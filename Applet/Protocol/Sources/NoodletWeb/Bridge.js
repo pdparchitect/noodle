@@ -77,9 +77,27 @@
     return btoa(binary);
   };
   const decode = encoded => Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const readBytes = async path => { const value = await send({operation:'read', path}); return value === null ? null : decode(value); };
-  const writeBytes = async (path, data) => send({operation:'write', path, data:await encode(data)});
-  const list = prefix => send({operation:'list', path:prefix});
+  const stores = personal => {
+    const readBytes = async path => { const value = await send({operation:personal ? 'personalRead' : 'read', path}); return value === null ? null : decode(value); };
+    const writeBytes = async (path, data) => send({operation:personal ? 'personalWrite' : 'write', path, data:await encode(data)});
+    const list = prefix => send({operation:personal ? 'personalList' : 'list', path:prefix});
+    return Object.freeze({
+      data:Object.freeze({
+        read:async path => { const bytes = await readBytes(path); return bytes === null ? null : new Blob([bytes]); },
+        write:writeBytes,
+        // What noodle.storage keeps is its own, so a listing of data files leaves it out.
+        list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE)),
+        // Only a Mac that keeps the data has a Finder to show it in; elsewhere this changes nothing.
+        ...(!personal && {reveal:async path => features.includes('reveal') ? send({operation:'reveal', path:String(path)}) : false})
+      }),
+      storage:Object.freeze({
+        get:async name => { const bytes = await readBytes(key(name)); return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)); },
+        set:(name, value) => writeBytes(key(name), JSON.stringify(value)),
+        list:async () => (await list(STORAGE)).map(entry => entry.path.slice(STORAGE.length))
+          .filter(name => name.endsWith('.json') && !name.includes('/')).map(name => decodeURIComponent(name.slice(0, -5)))
+      }),
+    });
+  };
   // navigator.vibrate must answer synchronously. A true result means submitted. The host
   // checks its switch, the foreground player and a shared time budget before playing.
   const feedback = body => {
@@ -108,20 +126,8 @@
     features:Object.freeze([...features]),
     fetch:nativeFetch,
     haptics,
-    data:Object.freeze({
-      read:async path => { const bytes = await readBytes(path); return bytes === null ? null : new Blob([bytes]); },
-      write:writeBytes,
-      // What noodle.storage keeps is its own, so a listing of data files leaves it out.
-      list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE)),
-      // Only a Mac that keeps the data has a Finder to show it in; elsewhere this changes nothing.
-      reveal:async path => features.includes('reveal') ? send({operation:'reveal', path:String(path)}) : false
-    }),
-    storage:Object.freeze({
-      get:async name => { const bytes = await readBytes(key(name)); return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)); },
-      set:(name, value) => writeBytes(key(name), JSON.stringify(value)),
-      list:async () => (await list(STORAGE)).map(entry => entry.path.slice(STORAGE.length))
-        .filter(name => name.endsWith('.json') && !name.includes('/')).map(name => decodeURIComponent(name.slice(0, -5)))
-    }),
+    ...stores(false),
+    ...(features.includes('personal') ? {personal:stores(true)} : {}),
     secrets:Object.freeze({get:name=>send({operation:'secret',action:'get',name}),set:(name,value)=>send({operation:'secret',action:'set',name,value}),delete:name=>send({operation:'secret',action:'delete',name}),names:()=>send({operation:'secret',action:'names'})}),
     // Only a Mac has a menu bar; elsewhere this changes nothing.
     menu:Object.freeze({set:async (id, {title, checked, enabled} = {}) => features.includes('menu') ? send({operation:'menu',id,title,checked,enabled}) : false}),

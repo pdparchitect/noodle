@@ -547,6 +547,8 @@ enum LinkWireSamples {
             S.response("effect", .effect(LinkEffect(id: id(0x89), kind: "confetti"))),
             S.response("effect.none", .effect(nil)),
             S.response("signInForm", .signInForm(signInForm)),
+            S.response("noodlets.disabled", .noodlets([], unavailable: false, disabled: true)),
+            S.response("noodlets.unavailable", .noodlets([], unavailable: true)),
             S.response("noodlets", .noodlets([
                 LinkKeptNoodlet(id: id(0xC0), manifest: Data("{}".utf8), botID: id(0x01), openedAt: Date(timeIntervalSince1970: 1_700_000_000),
                                 pictureRevision: "10-1", clipRevision: "20-2", pinnedAt: date(88), hasControls: true),
@@ -575,6 +577,7 @@ enum LinkWireSamples {
             S.event("computerCreated", .computerCreated(requestID: id(0xA9), computer: fullComputer, error: nil)),
             S.event("computerCreated.failed", .computerCreated(requestID: id(0xA9), computer: nil, error: "No space left.")),
             S.event("browsersChanged", .browsersChanged),
+            S.event("noodletDataChanged", .noodletDataChanged(noodletID: id(0x11), path: "book", personal: false)),
             S.event("noodletsChanged", .noodletsChanged),
             S.event("surfaceOpened", .surfaceOpened(sessionID: id(0x99))),
             S.event("surfaceFailed", .surfaceFailed(reason: "The noodlet stopped.")),

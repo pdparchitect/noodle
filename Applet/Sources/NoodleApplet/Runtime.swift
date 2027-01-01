@@ -359,7 +359,7 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     var request = AppletRequest(.open)
     request.path = package.url.path
     request.mode = "foreground"
-    request.owner = library.owner(of: package.url) ?? "local"
+    request.owner = "local"
     if closingTestSession { request.closeTestSession = true }
     return await perform(request, caller: embedded ? nil : AppletBuildIdentity.current.noodleID)
   }

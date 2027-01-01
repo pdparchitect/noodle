@@ -33,6 +33,16 @@ final class LinkWireGoldenTests: XCTestCase {
     private static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("Fixtures/wire-golden.json")
 
+    func testLibraryAvailabilityIsOptionalInBothDirections() throws {
+        enum Old: Codable, Equatable { case noodlets([LinkKeptNoodlet]) }
+        let old = try LinkProtocol.encoder.encode(Old.noodlets([]))
+        XCTAssertEqual(try LinkProtocol.decodeResponse(old), .noodlets([], unavailable: nil))
+        for unavailable in [true, false] {
+            let data = LinkProtocol.encode(LinkResponse.noodlets([], unavailable: unavailable, disabled: !unavailable))
+            XCTAssertEqual(try LinkProtocol.decoder.decode(Old.self, from: data), .noodlets([]))
+        }
+    }
+
     func testControllerSupportIsOptionalInBothDirections() throws {
         struct OlderCard: Codable, Equatable {
             let title: String

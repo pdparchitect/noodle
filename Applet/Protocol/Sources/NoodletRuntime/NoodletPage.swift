@@ -64,6 +64,22 @@ public typealias NoodletColor = UIColor
     /// What the page downloads, on its way to where the person chooses.
     private lazy var downloads = NoodletDownloads(web: web, log: log)
     public private(set) var stopped = false
+    private var changes: Task<Void, Never>?
+
+    public func followData(_ stream: AsyncStream<(path: String?, personal: Bool?, pageID: UUID?)>) {
+        changes?.cancel()
+        changes = Task { [weak self] in
+            for await change in stream {
+                guard let self, !Task.isCancelled, !self.stopped else { return }
+                await self.dataChanged(path: change.path, personal: change.personal)
+            }
+        }
+    }
+
+    public func dataChanged(path: String?, personal: Bool?) async {
+        guard !stopped else { return }
+        _ = try? await evaluate(NoodletBridge.dataChangeScript(path: path, personal: personal))
+    }
     /// Whether the page is starting or not responding, for the app to show.
     public let activity = NoodletActivity()
     /// Whether the page paints its own background once it has drawn, as on the web; until then
@@ -261,6 +277,7 @@ public typealias NoodletColor = UIColor
     public func stop() {
         guard !stopped else { return }
         stopped = true
+        changes?.cancel()
         bridge.stop()
         bluetooth?.stop()
         let pending = cancellations.values

@@ -6,6 +6,17 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Live viewers on a shared Hub get separate pages and the same personal saves as on their phones. A dropped connection leaves the page ready to resume for two minutes.
+- Open copies can refresh when data changes on the Hub or another device, and catch up after reconnecting.
+- Library keeps its last list while Applet restarts and clears it after confirmed removal.
+- A shared noodlet can keep your own settings and progress alongside data everyone can change.
+
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

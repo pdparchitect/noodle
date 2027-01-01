@@ -313,6 +313,13 @@
       }
     }
   },
+  "event.noodletDataChanged" : {
+    "noodletDataChanged" : {
+      "noodletID" : "00000000-0000-0000-0000-000000000011",
+      "path" : "book",
+      "personal" : false
+    }
+  },
   "event.noodletsChanged" : {
     "noodletsChanged" : {
 
@@ -3818,6 +3825,23 @@
   "response.noodletAnswer" : {
     "noodletAnswer" : {
       "_0" : "e30="
+    }
+  },
+  "response.noodlets.disabled" : {
+    "noodlets" : {
+      "_0" : [
+
+      ],
+      "disabled" : true,
+      "unavailable" : false
+    }
+  },
+  "response.noodlets.unavailable" : {
+    "noodlets" : {
+      "_0" : [
+
+      ],
+      "unavailable" : true
     }
   },
   "response.noodlets" : {

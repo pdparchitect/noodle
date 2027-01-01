@@ -579,7 +579,8 @@ struct NoodletDeviceScreen: View {
             guard let (root, current) = first else { throw CancellationError() }
             lease = NoodletDownload.Lease(root)
             suggested = nil
-            let store = RemoteNoodletStore(send: { try await current.call(id: $0, offset: $1, total: $2, data: $3) },
+            let store = RemoteNoodletStore(supportsPersonalStore: await current.noodlet.personalStore == true,
+                                           send: { try await current.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await current.renew(after: $0) })
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(

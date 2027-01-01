@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- Live viewers on a shared Hub get separate pages and the same personal saves as on their phones. A dropped connection leaves the page ready to resume for two minutes.
+- Open copies can refresh when data changes on the Hub or another device, and catch up after reconnecting.
+- Library keeps its last list while Applet restarts and clears it after confirmed removal.
+- Secrets stay with the owner.
+- A shared noodlet can keep personal saves for each person on the Hub. Retrying a save keeps newer edits intact.
+
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+
 ## [0.27.0] - 2027-01-01
 
 ### Added

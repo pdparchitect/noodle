@@ -1046,6 +1046,7 @@ import Observation
             var opened = false
             do {
                 let events = try await pairing.subscribe()
+                pairing.refreshOpenNoodlets()
                 isConnected = true
                 hosting.isConnected = true
                 opened = true
@@ -1066,6 +1067,8 @@ import Observation
                         try await syncComputers()
                     case .browsersChanged:
                         try await syncBrowsers()
+                    case .noodletDataChanged(let id, let path, let personal, let pageID):
+                        pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
                     case .noodletsChanged:
                         try await library.refresh()
                     // Surfaces have their own streams.

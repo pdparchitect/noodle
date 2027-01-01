@@ -68,6 +68,16 @@ import NoodletWeb
 /// One run of a noodlet: its page in the host's engine, its log, and whose it is.
 @MainActor public final class NoodletSession {
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
+    var streamed = false
+    let viewer: AppletStoreContext?
+    var usageRoots = [URL]()
+    var saved: ((NoodletStoreCall) -> Void)?
+    var ended: (() -> Void)?
+    var attachmentDeadline: Task<Void, Never>?
+    var awaitingReturn = false
+    var gracePeriod: Duration = .seconds(120)
+    var openedLocally = false
+    var usedPersonal = false
     var lock: InstanceLock?
     var question: PermissionQuestion?
     public internal(set) var state = "starting"
@@ -98,16 +108,17 @@ import NoodletWeb
     public var annotation: AppletAnnotation?
 
     init(package: NoodletPackage, owner: String, mode: String, size: CGSize, root: URL,
-         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
+         testClock: Bool = false, viewer: AppletStoreContext? = nil, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
         self.package = package
         self.owner = owner
         self.mode = mode
         self.testClock = testClock
+        self.viewer = viewer
         self.size = size
         self.revision = Task.detached { await revision(package) }
         dataRoot = try Self.dataRoot(of: package, test: mode == "headless", root: root)
         log = AppletLog(url: root.appendingPathComponent("Logs/\(id.uuidString).jsonl"))
-        lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks"))
+        if viewer == nil { lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks")) }
     }
 
     /// Where a noodlet keeps its data: its test runs apart from everything else.
@@ -169,7 +180,22 @@ import NoodletWeb
     }
 
     /// A live view's viewers came or went.
-    public func watchingChanged() { updateWatched() }
+    public func watchingChanged() {
+        updateWatched()
+        if viewer != nil && isActive {
+            attachmentDeadline?.cancel()
+            awaitingReturn = liveView?.isWatched != true
+            if awaitingReturn { expireUnwatched(after: gracePeriod) }
+        }
+    }
+
+    func expireUnwatched(after duration: Duration) {
+        attachmentDeadline?.cancel()
+        attachmentDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            if !Task.isCancelled, self?.liveView?.isWatched != true { self?.stop() }
+        }
+    }
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
     public func picture(width: Int? = nil) async throws -> NoodletPicture {
@@ -248,6 +274,8 @@ import NoodletWeb
     }
 
     func stop() {
+        if viewer != nil { state = "stopped" }
+        attachmentDeadline?.cancel()
         watching?.cancel()
         previewing?.cancel()
         recording?.cancel()
@@ -261,6 +289,8 @@ import NoodletWeb
         question?.cancel()
         question = nil
         log.append("lifecycle", "Stopped.")
+        ended?()
+        ended = nil
     }
 }
 
@@ -302,4 +332,31 @@ public struct NoodletFilm {
     var isWatched: Bool { get }
     func attach(_ socket: SurfaceSocket)
     func stop()
+}
+
+/// A person can adopt a running bot page before it has accessed its sandbox.
+@MainActor final class SessionStore: NoodletStore {
+    weak var session: NoodletSession?
+    let secrets: AppletSecrets
+    nonisolated let supportsPersonalStore: Bool
+
+    init(session: NoodletSession, secrets: AppletSecrets) {
+        self.session = session
+        self.secrets = secrets
+        supportsPersonalStore = session.viewer != nil || !session.streamed
+    }
+
+    func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
+        guard let session, session.isActive else { throw AppletError("Session ended.") }
+        if call.isPersonal && supportsPersonalStore { session.usedPersonal = true }
+        let slot = session.viewer.map { "People/\($0.storeID)" } ?? (session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8)))
+        let base = session.dataRoot.deletingLastPathComponent()
+        let store = AppletDataStore(dataRoot: session.dataRoot,
+            account: AppletSecrets.account(session.package, dataRoot: session.dataRoot), secrets: secrets,
+            personalRoot: supportsPersonalStore ? base.appendingPathComponent(slot) : nil,
+            allowsSecrets: !session.streamed)
+        let answer = try await store.answer(call, context: session.viewer, usage: session.usageRoots)
+        if call.isWrite, answer.value == .bool(true), !answer.repeated { session.saved?(call) }
+        return answer.value
+    }
 }
