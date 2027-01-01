@@ -11,10 +11,12 @@
 
 ### Changed
 
+- Home stays above the in-game cards in Play. Tap it or press Up and A to return to Play.
 - Downloaded noodlets open from this device even when the Hub is unreachable. Updates download while you play and open the next time. Secrets still need a connection.
 
 ### What to Test
 
+- In Play on iPhone, iPad or a connected TV, press View, then Up and A. Check that Home returns to the game list with the game you were playing selected. Try tapping Home on the phone and pressing B to resume instead.
 - Save in one of two windows showing the same noodlet. Only the other window should receive the change notification. Disable noodlets on the Hub with an unsent save, then re-enable them and check that it syncs.
 - Leave a game running while Applet restarts. Confirm its local progress stays available. Try a game downloaded before this update while offline, then open it online to prepare its saves.
 - Open the same noodlet on two devices. Check that it can see changes to shared files on both devices and personal changes only for the same person. Disconnect and reconnect one device while the noodlet stays open.
