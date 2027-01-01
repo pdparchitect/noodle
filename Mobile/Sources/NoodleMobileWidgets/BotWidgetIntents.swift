@@ -84,9 +84,9 @@ struct BotsWidgetIntent: WidgetConfigurationIntent {
     init() {}
 }
 
-struct NoodletEntity: AppEntity {
+struct NoodletWidgetEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Noodlet"
-    static let defaultQuery = NoodletQuery()
+    static let defaultQuery = NoodletWidgetQuery()
     let id: String
     let name: String
     let hub: String?
@@ -95,17 +95,17 @@ struct NoodletEntity: AppEntity {
     }
 }
 
-struct NoodletQuery: EntityStringQuery {
-    func suggestedEntities() async throws -> [NoodletEntity] {
+struct NoodletWidgetQuery: EntityStringQuery {
+    func suggestedEntities() async throws -> [NoodletWidgetEntity] {
         let shelf = Shelf.load()
         return (shelf.games ?? []).map { item in
-            NoodletEntity(id: item.id, name: item.title, hub: shelf.spaces.first { $0.id == item.hub }?.name)
+            NoodletWidgetEntity(id: item.id, name: item.title, hub: shelf.spaces.first { $0.id == item.hub }?.name)
         }
     }
-    func entities(matching string: String) async throws -> [NoodletEntity] {
+    func entities(matching string: String) async throws -> [NoodletWidgetEntity] {
         try await suggestedEntities().filter { $0.name.localizedStandardContains(string) }
     }
-    func entities(for identifiers: [String]) async throws -> [NoodletEntity] {
+    func entities(for identifiers: [String]) async throws -> [NoodletWidgetEntity] {
         let items = try await suggestedEntities()
         return identifiers.compactMap { id in items.first { $0.id == id } }
     }
@@ -128,7 +128,7 @@ struct NoodletsIntent: WidgetConfigurationIntent {
     static let description = IntentDescription("Pick a space or choose your own noodlets. Private noodlets appear only in Picked.")
     @Parameter(title: "Space") var space: SpaceEntity?
     @Parameter(title: "Show", default: .latest) var order: WidgetChoice
-    @Parameter(title: "Picked Noodlets") var picks: [NoodletEntity]?
+    @Parameter(title: "Picked Noodlets") var picks: [NoodletWidgetEntity]?
     @Parameter(title: "Category", default: "All", optionsProvider: Categories()) var category: String
     @Parameter(title: "Look", default: .icons) var look: NoodletLook
     @Parameter(title: "Show Name", default: true) var names: Bool
