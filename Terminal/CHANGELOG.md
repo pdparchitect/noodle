@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
 ### Added
 
 - Use `/react` to choose a paragraph or file in a message. Its reactions appear directly below it.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.77.0] - 2027-01-02
+
 ### Added
 
 - Share a noodlet from Library or a chat card with everyone or selected people on a Hub. Update it later without replacing their saves.
