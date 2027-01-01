@@ -324,6 +324,9 @@ struct NoodletDeviceScreen: View {
 
     private var gameWindow = PlayerWindowAction()
     private var placement = NoodletButtonPreferences()
+    private var strip: Bool { !manifest.isGame && !onTV }
+    private var abovePage: Bool { !strip && placement.above }
+    private var noticeOffset: CGFloat { strip || abovePage ? 0 : barHeight }
     @State private var barHeight: CGFloat = 44
 
     /// A game plays on a connected TV, and the phone is its controller.
@@ -418,8 +421,8 @@ struct NoodletDeviceScreen: View {
                     Color.black.ignoresSafeArea()
                     if screenControls == nil && gameMenu.selected == nil { ConnectedControllersView() }
                 } else if let page, !separate {
-                    MovableView(view: page.web, coveredTop: manifest.isGame || placement.above ? 0 : barHeight)
-                        .ignoresSafeArea(edges: placement.above ? .bottom : .all)
+                    MovableView(view: page.web)
+                        .ignoresSafeArea(edges: strip || abovePage ? .bottom : .all)
                 }
                 if page != nil, !small {
                     PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics) { change in
@@ -449,7 +452,7 @@ struct NoodletDeviceScreen: View {
             // The whole screen even while loading, so the buttons over it start in its corners.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Under the buttons that float over the top corners of a full-screen page.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, placement.above ? 0 : barHeight) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, noticeOffset) }
             .overlay(alignment: .top) {
                 if let notice = chats.saveNotice(opening.id), !onTV {
                     newVersionNotice { Label(notice, systemImage: "icloud.slash") }
@@ -460,20 +463,24 @@ struct NoodletDeviceScreen: View {
                 }
             }
             .animation(.default, value: newVersionReady)
-            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: !small && !separate,
+            .modifier(NoodletButtonsOverlay(mode: strip ? placement.stripSelection : placement.selection, visible: !small && !separate,
                                          playing: feedbackVisibility.inFront && failure == nil && !pageStopped &&
                                             !reloading && page?.activity.notice == nil,
                                          onTV: onTV, controller: hardware.hasController, title: title,
-                                         height: $barHeight, close: close, options: noodletOptions))
+                                         height: $barHeight, close: close, options: noodletOptions, strip: strip))
+            .noodletStripColor(web: strip && !separate ? page?.web : nil, fallback: backdrop)
+            .onChange(of: strip, initial: true) { _, active in
+                if player?.owns(owner) == true { player?.usesNoodletStrip = active }
+            }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(placement.above && !small ? .visible : .hidden, for: .navigationBar)
+            .toolbar(abovePage && !small ? .visible : .hidden, for: .navigationBar)
             .toolbar {
-                if placement.above && !small {
+                if abovePage && !small {
                     NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
                 }
             }
-            .statusBarHidden((fullScreen || manifest.isGame) && !placement.above && !small && !separate)
+            .statusBarHidden((strip || fullScreen || manifest.isGame) && !abovePage && !small && !separate)
         }
         .background(backdrop)
         .alert(asking.map { NoodletGrants.question($0.manifest) } ?? "", isPresented: .constant(asking != nil)) {
@@ -564,7 +571,7 @@ struct NoodletDeviceScreen: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect()
-            .padding(.top, placement.above ? 12 : barHeight + 12)
+            .padding(.top, noticeOffset + 12)
             .transition(.move(edge: .top).combined(with: .opacity))
             .allowsHitTesting(false)
     }
@@ -626,6 +633,9 @@ struct NoodletDeviceScreen: View {
                 haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
+            // Let WebKit follow the document instead of pinning the overscroll
+            // color to the manifest. The manifest still supplies the loading color.
+            if !manifest.isGame { page.web.underPageBackgroundColor = nil }
             self.host = host
             #if DEBUG
             // Safari's Web Inspector on the Mac reaches a development build's noodlets, to profile them.

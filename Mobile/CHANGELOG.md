@@ -11,6 +11,7 @@
 
 ### Changed
 
+- Outside games, Done, Minimize and More sit beside the camera or above the page, leaving the first line clear.
 - Creating a bot or group opens its chat with the message field ready. On iPad the chat opens beside the list.
 - On-screen controls start hidden outside games. Use Show Controls or Hide Controls in the ••• menu. The choice follows each noodlet between this device and the Hub. A media player with controller support still keeps playing when minimized and clears the floating buttons.
 
@@ -21,6 +22,7 @@
 
 ### What to Test
 
+- Open a noodlet with a search field or dialog at the top. Check that you can tap it in both orientations, with larger text and on iPad. Try Hide Buttons and swipe down to show them again. Check a full-screen game too.
 - React to two bubbles with the same emoji. Remove one reaction and check that the other stays. Try a table, a picture and a voice message.
 - Create a bot or group and type in the new chat without tapping the message field first. In a short New Bot form, drag to dismiss the keyboard.
 - Open a non-game noodlet with controls. Show them from the menu, then switch between this device and the Hub and check that your choice sticks.

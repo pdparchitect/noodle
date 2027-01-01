@@ -27,18 +27,15 @@ may use on the Hub.
 In a live view, tap with two fingers to right-click.
 
 Done closes a noodlet, the inward arrows minimize it and More opens actions
-including Keyboard. Choose **More → Buttons** to change where the buttons
-appear. Settings remembers one choice for **Play** and another for **Other
-Noodlets**.
+including Keyboard. Outside games the buttons sit beside the camera when
+there’s room, or in a slim bar above the page. The first line stays clear,
+even when the page opens its own dialog.
 
-- **Above the Page** puts the navigation bar above the content, even in games.
-- **Over the Page** floats the buttons at the top. This is the default outside
-  Play. Local pages scroll underneath. Streamed pages fit below the buttons.
-  Games use the whole screen.
-- **Hidden** is the default in Play. After three seconds, tap the short line at
-  the top right or swipe down from the top edge to bring the buttons back.
-  They stay visible with VoiceOver, Switch Control, the keyboard, an open menu
-  or a TV. Disconnecting a controller brings them back.
+Choose **More → Buttons** and select **Show Buttons** or **Hide Buttons**.
+When the buttons hide, tap the short line at the top right or swipe down
+from the top edge to bring them back. They stay visible with VoiceOver,
+Switch Control, the keyboard, an open menu or a TV. Games in Play keep
+their full-screen controls and hide the buttons by default.
 
 Swipe down from inside the visible bar of a game, noodlet or live view to keep it
 in a corner while you chat. Turn the phone sideways and Done moves to the left, leaving

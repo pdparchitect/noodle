@@ -1278,8 +1278,8 @@ struct SettingsView: View {
                     Picker("Play", selection: buttons.$play) {
                         ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Picker("Other Noodlets", selection: buttons.$other) {
-                        ForEach(NoodletButtons.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Picker("Other Noodlets", selection: buttons.stripSelection) {
+                        ForEach(NoodletButtons.stripChoices, id: \.self) { Text($0.stripTitle).tag($0) }
                     }
                 } header: {
                     Text("Buttons")
