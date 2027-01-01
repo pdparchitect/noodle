@@ -138,7 +138,7 @@ import NoodletWeb
         case .secondary(let phase, let x, let y): point(page, phase, button: 3, x: x, y: y, count: 1)
         // Content moves by `dx`, `dy` as the live view sends them; WPE's deltas point the other way.
         case .scroll(let x, let y, let dx, let dy): nw_page_scroll(page, x, y, -dx, -dy)
-        case .key, .text, .hold: break
+        case .key, .text, .hold, .paste: break
         }
     }
 

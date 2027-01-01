@@ -745,6 +745,7 @@ enum LocalMacLiveView {
             return event
         }
         switch input {
+        case .paste: return []
         case .pointer(let phase, let x, let y, let clickCount):
             // The helper turns a move with the button held into a drag.
             let kinds: [SurfaceInput.Phase: LocalMacInput.Kind] = [.move: .move, .drag: .move, .down: .down, .up: .up]

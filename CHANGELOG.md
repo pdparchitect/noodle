@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Live computer views can report whether Paste is available and tell you when a paste fails.
+
 ## [0.121.0] - 2027-01-01
 
 ### Added

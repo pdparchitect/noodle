@@ -79,7 +79,7 @@ public struct BrowserAddressDraft: Equatable {
             }
             try selectedTab(profile()).apply(.pointer(phase, x: x, y: y - top, clickCount: count))
         // A web page's context menu would open over the Browser's own windows, which nobody watching sees.
-        case .secondary:
+        case .secondary, .paste:
             return
         case .scroll(let x, let y, let dx, let dy):
             guard y >= top else { return }

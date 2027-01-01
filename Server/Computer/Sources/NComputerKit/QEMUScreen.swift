@@ -132,6 +132,7 @@ import SurfaceWire
             return shifted ? [.key("shift", down: true)] + key + [.key("shift", down: false)] : key
         }
         switch input {
+        case .paste: return []
         case .pointer(let phase, let x, let y, _):
             switch phase {
             case .move, .drag: return [at(x, y)]

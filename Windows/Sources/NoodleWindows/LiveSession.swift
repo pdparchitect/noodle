@@ -81,6 +81,7 @@ struct LiveStream {
                 case .opened?: reportSize()
                 case .failed(let reason)?: return fail(reason)
                 case .controls(let layout)?: gamepad.controls = layout
+                case .paste?: break
                 case .notice(let value)?:
                     notice = value
                     changed?()
