@@ -48,7 +48,9 @@ public enum MessengerCLI {
         do {
             let invocation = try Invocation(arguments: arguments, environment: environment)
             switch invocation.action {
-            case .help: return MessengerCommandResult(exitCode: 0, standardOutput: help + "\n")
+            case .help:
+                let enabled = MessengerBridgeClient.handlesToolRequests(workspace: invocation.workspace)
+                return MessengerCommandResult(exitCode: 0, standardOutput: MessengerDocumentation.cliHelp(handlesToolRequests: enabled) + "\n")
             case .listEffects: return .json(ConversationEffectKind.allCases.map(\.rawValue))
             case .tool(let arguments):
                 return ToolCLI.run(arguments, workspace: invocation.workspace,
@@ -215,6 +217,10 @@ public enum MessengerCLI {
             case .withdrawApproval(let id):
                 return .json(try repository.withdrawApproval(agentID: agentID, id: id))
 
+            case .requestTool where !repository.handlesToolRequests,
+                 .listToolRequests where !repository.handlesToolRequests,
+                 .withdrawToolRequest where !repository.handlesToolRequests:
+                return .init(exitCode: 2, standardError: "messenger: Tool requests are not available here.\n")
             case .requestTool(let name, let reason, let conversationID, let userRequested):
                 return .json(try repository.requestTool(agentID: agentID, name: name, reason: reason,
                                                        conversationID: conversationID, userRequested: userRequested))
@@ -240,7 +246,7 @@ public enum MessengerCLI {
                 return .json(MessengerStatus(status: try repository.setAgentStatus(status, agentID: agentID).status))
 
             case .help:
-                return MessengerCommandResult(exitCode: 0, standardOutput: help + "\n")
+                return MessengerCommandResult(exitCode: 0, standardOutput: MessengerDocumentation.cliHelp(handlesToolRequests: repository.handlesToolRequests) + "\n")
 
             case .tool:
                 throw HarnessSetupError("Tool commands use \(ProductIdentity.current.name)'s tool bridge, not the Messenger broker.")

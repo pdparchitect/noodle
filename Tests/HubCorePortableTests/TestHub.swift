@@ -54,7 +54,7 @@ import XCTest
                                               return process
                                           },
                                           inspectHost: { _ in throw CancellationError() })
-        repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Hub"))
+        repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Hub"), handlesToolRequests: true)
         try repository.prepare()
         access = HubAccess(url: root.appendingPathComponent("access.json"))
         connections = HubConnections(root: repository.rootURL, access: access, service: service)
