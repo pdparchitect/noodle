@@ -201,7 +201,7 @@ import XCTest
 
         guard case .status(let status) = try await f.device.request(.status) else { return XCTFail("no status") }
         XCTAssertTrue(status.hasLibrary)
-        guard case .noodlets(let listed, _) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
+        guard case .noodlets(let listed, _, _) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(listed, [LinkKeptNoodlet(id: mine.noodletID!, manifest: listed[0].manifest, botID: alfred.id,
                                                 openedAt: mine.openedAt, pictureRevision: "1", clipRevision: "2", hasControls: false)])
 
@@ -232,7 +232,7 @@ import XCTest
         f.hub.access.setOwner(grace, ofBot: alfred.id)
         do { _ = try await f.device.request(.noodletArchive(grant: readied.grant, offset: 0)); XCTFail("kept a noodlet she lost") }
         catch { XCTAssertEqual(error.localizedDescription, LinkProtocol.noodletForgotten) }
-        guard case .noodlets(let left, _) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
+        guard case .noodlets(let left, _, _) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(left, [])
     }
 
@@ -254,7 +254,7 @@ import XCTest
         _ = try post(shared.noodletID!, in: graces, byBot: true, hub: f.hub)
         _ = try post(typed.noodletID!, in: graces, byBot: false, hub: f.hub)
 
-        guard case .noodlets(let listed, _) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        guard case .noodlets(let listed, _, _) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(listed.map(\.id), [shared.noodletID!])
         XCTAssertEqual(listed.first?.botID, bot.id)
         XCTAssertNil(listed.first?.openedAt)
@@ -270,7 +270,7 @@ import XCTest
         let closed = await ends(channel)
         XCTAssertTrue(closed)
         do { _ = try await device.request(.noodletArchive(grant: readied.grant, offset: 0)); XCTFail("still answered") } catch {}
-        guard case .noodlets(let left, _) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        guard case .noodlets(let left, _, _) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(left, [])
     }
 

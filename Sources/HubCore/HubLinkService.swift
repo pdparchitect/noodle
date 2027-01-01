@@ -1273,17 +1273,17 @@ import ProductIdentity
         case .noodlets:
             let user = try user(key)
             // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
-            guard access.offers(.noodlets, to: user) else { return .noodlets([], unavailable: false) }
+            guard access.offers(.noodlets, to: user) else { return .noodlets([], unavailable: false, disabled: true) }
             let listed = try? await noodlets?.list(for: user)
             guard try self.user(key).id == user.id, access.offers(.noodlets, to: user) else {
-                return .noodlets([], unavailable: false)
+                return .noodlets([], unavailable: false, disabled: true)
             }
             guard let listed else { return .noodlets([], unavailable: true) }
             return .noodlets(listed.map { noodlet in
                 var noodlet = noodlet
                 noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
                 return noodlet
-            }, unavailable: false)
+            }, unavailable: false, disabled: false)
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)

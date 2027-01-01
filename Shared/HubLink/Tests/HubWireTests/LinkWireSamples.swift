@@ -547,6 +547,7 @@ enum LinkWireSamples {
             S.response("effect", .effect(LinkEffect(id: id(0x89), kind: "confetti"))),
             S.response("effect.none", .effect(nil)),
             S.response("signInForm", .signInForm(signInForm)),
+            S.response("noodlets.disabled", .noodlets([], unavailable: false, disabled: true)),
             S.response("noodlets.unavailable", .noodlets([], unavailable: true)),
             S.response("noodlets", .noodlets([
                 LinkKeptNoodlet(id: id(0xC0), manifest: Data("{}".utf8), botID: id(0x01), openedAt: Date(timeIntervalSince1970: 1_700_000_000),

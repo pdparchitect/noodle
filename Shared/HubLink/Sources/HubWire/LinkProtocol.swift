@@ -961,7 +961,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case copyingComputerFile
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
-    case noodlets([LinkKeptNoodlet], unavailable: Bool? = nil)
+    case noodlets([LinkKeptNoodlet], unavailable: Bool? = nil, disabled: Bool? = nil)
     /// A piece of a file, and the file's full size.
     case chunk(data: Data, total: Int)
     /// A picture, or none when there is nothing to show yet.

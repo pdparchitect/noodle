@@ -250,6 +250,7 @@ import XCTest
         try await library.refresh()
         XCTAssertEqual(library.unavailable, false)
         XCTAssertTrue(library.noodlets.isEmpty)
+        XCTAssertEqual(library.disabled, false)
         runner.empty = false
         try await library.refresh()
         XCTAssertEqual(library.noodlets.first?.id, id)
@@ -258,6 +259,7 @@ import XCTest
         try await library.refresh()
         XCTAssertEqual(library.unavailable, false)
         XCTAssertTrue(library.noodlets.isEmpty)
+        XCTAssertEqual(library.disabled, true)
     }
 
     func testIndexAndPartSlicesRequireTheCurrentUsersLiveGrant() async throws {

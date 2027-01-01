@@ -15,6 +15,8 @@ import SurfaceWire
 @MainActor @Observable public final class HubLibrary {
     /// True while the Hub cannot list its noodlets. Nil before the first reply or on older Hubs.
     public private(set) var unavailable: Bool?
+    /// Clear the visible list but keep pending edits while the Hub has turned noodlets off.
+    public private(set) var disabled: Bool?
     public private(set) var noodlets: [LinkKeptNoodlet]
     /// What each noodlet's manifest says, read once.
     @ObservationIgnored private var about: [UUID: NoodletAbout] = [:]
@@ -31,9 +33,12 @@ import SurfaceWire
     /// Asks the Hub for them again. A Hub from before it listed them has none.
     public func refresh() async throws {
         guard pairing.status?.hasLibrary == true else { return }
-        guard case .noodlets(let listed, let unavailable) = try await pairing.request(.noodlets) else { throw LinkError("The Hub sent an unexpected answer.") }
+        guard case .noodlets(let listed, let unavailable, let disabled) = try await pairing.request(.noodlets) else { throw LinkError("The Hub sent an unexpected answer.") }
         self.unavailable = unavailable
-        if unavailable != true { keep(listed) }
+        if unavailable != true {
+            self.disabled = disabled
+            keep(listed)
+        }
     }
 
     public func setPinnedAt(_ date: Date?, of id: UUID) {

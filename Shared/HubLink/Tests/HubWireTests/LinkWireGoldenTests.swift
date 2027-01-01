@@ -38,7 +38,7 @@ final class LinkWireGoldenTests: XCTestCase {
         let old = try LinkProtocol.encoder.encode(Old.noodlets([]))
         XCTAssertEqual(try LinkProtocol.decodeResponse(old), .noodlets([], unavailable: nil))
         for unavailable in [true, false] {
-            let data = LinkProtocol.encode(LinkResponse.noodlets([], unavailable: unavailable))
+            let data = LinkProtocol.encode(LinkResponse.noodlets([], unavailable: unavailable, disabled: !unavailable))
             XCTAssertEqual(try LinkProtocol.decoder.decode(Old.self, from: data), .noodlets([]))
         }
     }
