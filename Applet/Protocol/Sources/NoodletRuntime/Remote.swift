@@ -160,6 +160,41 @@ public struct NoodletCache: Sendable {
 
     public init(root: URL) { self.root = root }
 
+    /// The link is a hint for reading local metadata, never permission to launch.
+    public struct Copy: Sendable {
+        let id: UUID
+        let folder: URL
+        let manifest: NoodletManifest
+
+        public func matches(_ id: UUID, revision: String, manifest: NoodletManifest) -> Bool {
+            self.id == id && folder.lastPathComponent == revision && self.manifest == manifest
+        }
+    }
+
+    public func revisions(_ id: UUID) -> [URL] {
+        guard let folder = try? NoodletPath.child(id.uuidString.lowercased(), in: root) else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name in
+            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  let url = try? NoodletPath.child(name, in: folder),
+                  let file = try? NoodletPath.child("noodlet.json", in: url),
+                  FileManager.default.fileExists(atPath: file.path) else { return nil }
+            return url
+        }
+    }
+
+    /// Read only small manifests on the cooperative executor while the Hub checks access.
+    public func readAhead(_ id: UUID?) async -> [Copy] {
+        guard let id else { return [] }
+        return revisions(id).prefix(4).compactMap { folder in
+            guard !Task.isCancelled, let file = try? NoodletPath.open("noodlet.json", in: folder) else { return nil }
+            defer { try? file.close() }
+            guard let data = try? file.read(upToCount: 65_537), data.count <= 65_536,
+                  let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: data) else { return nil }
+            return Copy(id: id, folder: folder, manifest: manifest)
+        }
+    }
+
     /// Whether to wait for the remaining download instead of playing the previous revision at once.
     public static func worthWaiting(for byteCount: Int) -> Bool { byteCount < 25_000_000 }
 

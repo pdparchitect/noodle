@@ -66,7 +66,7 @@ struct NoodletScreen: View {
     var places = NoodletPlaces()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
-    @State private var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest, previous: URL?)?
+    @State private var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest, previous: URL?, cached: NoodletCache.Copy?)?
     @State private var place: NoodletManifest.Placement?
     @State private var failure: String?
 
@@ -78,7 +78,7 @@ struct NoodletScreen: View {
         case .device?:
             if let readied {
                 NoodletDeviceScreen(chats: chats, item: item, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
-                                    previous: readied.previous,
+                                    previous: readied.previous, cached: readied.cached,
                                     title: readied.manifest.title,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
             }
@@ -98,11 +98,16 @@ struct NoodletScreen: View {
 
     private func ready() async {
         do {
+            let cache = NoodletCache(root: chats.noodletCache)
+            let hint = item.cacheHint
+            async let copies = cache.readAhead(hint)
             let session = try await chats.pairing.openNoodlet(item.source)
             let noodlet = await session.noodlet
             let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
-            readied = (session, noodlet, manifest,
-                       NoodletCache(root: chats.noodletCache).downloaded(noodlet.noodletID, except: noodlet.revision))
+            let cached = await copies.first { $0.matches(noodlet.noodletID, revision: noodlet.revision, manifest: manifest) }
+            try Task.checkCancellation()
+            let previous = cached == nil ? cache.downloaded(noodlet.noodletID, except: noodlet.revision) : nil
+            readied = (session, noodlet, manifest, previous, cached)
             if let requested { places.choose(requested, for: noodlet.noodletID) }
             place = manifest.placement(chosen: places.chosen(noodlet.noodletID), hubRuns: chats.streamsNoodlets)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
@@ -189,6 +194,7 @@ struct NoodletDeviceScreen: View {
     let manifest: NoodletManifest
     /// The revision of it this phone has, when the Hub has another.
     let previous: URL?
+    let cached: NoodletCache.Copy?
     let title: String
     /// For a noodlet the Hub may stream, switches to watching it there.
     let runOnHub: (() -> Void)?
@@ -490,7 +496,7 @@ struct NoodletDeviceScreen: View {
                                            renew: { try await session.renew(after: $0) })
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
-                noodlet.noodletID, from: root, store: store,
+                noodlet.noodletID, from: root, store: store, cached: cached,
                 log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }

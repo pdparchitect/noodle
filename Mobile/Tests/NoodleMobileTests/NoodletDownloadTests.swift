@@ -329,4 +329,20 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: f.folder.appendingPathComponent("different").path))
         #expect(FileManager.default.fileExists(atPath: f.previous.appendingPathComponent("mountain").path))
     }
+
+    @Test func preparedManifestMustMatchTheHubOpening() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let cache = NoodletCache(root: f.root)
+        let copies = await cache.readAhead(f.id)
+        let manifest = NoodletManifest(title: "Summit")
+        #expect(copies.count == 1)
+        let copy = copies[0]
+        #expect(copy.matches(f.id, revision: "old", manifest: manifest))
+        #expect(!copy.matches(UUID(), revision: "old", manifest: manifest))
+        #expect(!copy.matches(f.id, revision: "new", manifest: manifest))
+        #expect(!copy.matches(f.id, revision: "old", manifest: NoodletManifest(title: "Different")))
+        let unknown = await cache.readAhead(nil)
+        #expect(unknown.isEmpty)
+    }
 }

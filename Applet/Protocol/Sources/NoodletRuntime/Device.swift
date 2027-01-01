@@ -133,11 +133,17 @@ import WebKit
     /// Readies the page of the noodlet `id`, kept elsewhere, from the files that came. What it
     /// declares is asked once with `ask`, as Noodle Applet asks for its own; a refusal throws why.
     /// The files say how it runs, whatever was said of them before they came.
-    public static func page(_ id: UUID, from root: URL, store: any NoodletStore, dataStore: WKWebsiteDataStore = .nonPersistent(),
+    public static func page(_ id: UUID, from root: URL, store: any NoodletStore, cached: NoodletCache.Copy? = nil,
+                            dataStore: WKWebsiteDataStore = .nonPersistent(),
                             features: [String] = features, grants: NoodletGrants = NoodletGrants(), log: @escaping (String, String) -> Void,
                             configure: (WKWebViewConfiguration, NoodletManifest) -> Void = { _, _ in },
                             ask: (NoodletManifest) async -> Bool) async throws -> (page: NoodletPage, host: NoodletDeviceHost) {
-        let manifest = try JSONDecoder().decode(NoodletManifest.self, from: Data(contentsOf: root.appendingPathComponent("noodlet.json")))
+        let manifest: NoodletManifest
+        if let cached, cached.id == id, cached.folder.path == root.path {
+            manifest = cached.manifest
+        } else {
+            manifest = try JSONDecoder().decode(NoodletManifest.self, from: Data(contentsOf: root.appendingPathComponent("noodlet.json")))
+        }
         try manifest.validate()
         if grants.needsAsking(manifest, id: id) {
             guard await ask(manifest) else { throw AppletError(NoodletGrants.refusal(manifest)) }
