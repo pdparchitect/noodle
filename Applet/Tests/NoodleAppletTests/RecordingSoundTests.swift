@@ -53,21 +53,35 @@ import XCTest
             gain.gain.value = 0;
             tone.connect(gain).connect(context.destination);
             tone.start();
-            // The page's clock stands still while it is filmed, so what takes 400 ms is counted beforehand.
-            let x = 1, turns = 0;
-            const work = count => { for (let i = 0; i < count; i++) x = Math.sin(x + i); };
-            window.measure = () => { for (const start = performance.now(); performance.now() - start < 400;) { work(10000); turns += 10000; } };
-            window.go = () => {
-              for (const at of [600, 1200, 1800, 2400]) setTimeout(() => work(turns), at);
-              setTimeout(() => { gain.gain.value = 0.5; }, 7000);
-              setTimeout(() => { gain.gain.value = 0; }, 8000);
-            };
+            // A frozen page misses whole capture buffers while Web Audio keeps playing.
+            // Drop four runs of four buffers (about 1.37 s) without timing a busy loop.
+            const create = AudioContext.prototype.createScriptProcessor;
+            window.dropped = new Promise(resolve => {
+              AudioContext.prototype.createScriptProcessor = function (...args) {
+                const processor = create.apply(this, args);
+                AudioContext.prototype.createScriptProcessor = create;
+                // Start from capture time. The film's timers can fall behind the soundtrack.
+                const now = context.currentTime;
+                gain.gain.setValueAtTime(0.5, now + 7);
+                gain.gain.setValueAtTime(0, now + 8);
+                let index = 0, missed = 0;
+                processor.addEventListener('audioprocess', event => {
+                  if (index < 32 && index % 8 >= 4) {
+                    event.stopImmediatePropagation();
+                    missed++;
+                  }
+                  if (++index === 32) resolve(missed);
+                });
+                return processor;
+              };
+            });
             </script>
             """
         let (levels, _) = try await record(page, seconds: 9) { session in
-            _ = try await session.web?.evaluate("go(); return true")
+            let dropped = try await session.web?.evaluate("return await window.dropped")
+            XCTAssertEqual(dropped, "16", "The page did not lose the expected capture buffers.")
         } before: { session in
-            _ = try await session.web?.evaluate("await context.resume(); measure(); return true")
+            _ = try await session.web?.evaluate("await context.resume(); return true")
         }
         XCTAssertLessThan(levels(6.2, 6.8), 0.01, "The sound is ahead of the picture.")
         XCTAssertGreaterThan(levels(7.45, 7.85), 0.1, "The sound is not where the page played it.")

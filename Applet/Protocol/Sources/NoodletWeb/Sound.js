@@ -88,7 +88,12 @@
         late.push(capture.currentTime - began - (sent + queued) / rate);
         if (late.length === 24) {
           const middle = late.sort((a, b) => a - b)[12];
-          if (Math.abs(middle) > 0.05) { flush(); heard += middle; }
+          if (Math.abs(middle) > 0.05) {
+            flush();
+            heard += middle;
+            // Move the reference too, or every later window counts the same lost buffers again.
+            began += middle;
+          }
           late = [];
         }
         const left = event.inputBuffer.getChannelData(0), right = event.inputBuffer.getChannelData(1);
