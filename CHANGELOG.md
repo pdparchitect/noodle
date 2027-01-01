@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- When a bot opens a noodlet, its owner can answer the permission question in the bot’s chat on an iPhone or iPad paired directly with this Mac.
 - Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
 
 ### Fixed

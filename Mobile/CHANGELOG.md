@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- When your bot opens a noodlet, a notification and a mark in Chats point to a permission card in your direct chat. Pair your iPhone or iPad directly with the Mac running the bot. A separate Hub that shares the bot doesn’t forward questions. Answer macOS system prompts on the Mac.
+
 ### Changed
 
 - While the Hub prepares an update, you can play the previous version. After about ten seconds the phone starts a full download if the list of changes is still unavailable.
@@ -12,6 +16,7 @@
 
 ### What to Test
 
+- Open a noodlet that needs permission through a bot. Answer in the direct chat or on the Mac and check that the question and notification disappear on other devices.
 - Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
 
 ## [0.74.0] - 2027-01-01

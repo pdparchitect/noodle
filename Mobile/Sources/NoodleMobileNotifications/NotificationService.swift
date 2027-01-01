@@ -37,11 +37,10 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     }
 
     /// A held call counts on the icon as one, not as an unread conversation.
-    @MainActor private func finish(holding held: (approval: LinkApproval, bot: LinkBot), route: NotificationRoute, hubs: URL) {
-        let content = HeldCallNotification.content(held.approval, botID: held.bot.id, botName: held.bot.draft.name, topic: route.topic)
+    @MainActor private func finish(holding content: UNMutableNotificationContent, route: NotificationRoute, hubs: URL) {
         if let directory = PushTopic.directory(of: route.topic, in: hubs) {
             AppBadge.read(route.conversation, in: directory)
-            AppBadge.setPendingApprovals(AppBadge.pendingApprovals(in: directory).union([held.approval.id]), in: directory)
+            AppBadge.setPendingApprovals(AppBadge.pendingApprovals(in: directory).union([route.conversation]), in: directory)
             content.badge = NSNumber(value: AppBadge.count(hubs: hubs))
         }
         lock.withLock {

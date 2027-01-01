@@ -97,8 +97,14 @@ extension HubComputing {
     func hasPreview(_ url: URL) async -> Bool
     /// The noodlets it lists for the host's own person, each with the bot that made it.
     func listedNoodlets() async throws -> [AppletItem]
+    func observePermissionQuestions(_ changed: @escaping ([AppletPermissionQuestion]) -> Void)
     func companion(_ request: AppletRequest) async throws -> AppletResponse
     func liveView(_ request: AppletRequest) async throws -> any HubLiveView
+}
+
+extension HubNoodletRunning {
+    /// A headless host does not present permission dialogs.
+    public func observePermissionQuestions(_ changed: @escaping ([AppletPermissionQuestion]) -> Void) {}
 }
 
 /// Tells the Hub when the network it is on changes, so it can redraw its addresses and reopen the router's port.

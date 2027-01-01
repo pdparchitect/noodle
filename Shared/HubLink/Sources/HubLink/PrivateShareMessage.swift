@@ -33,12 +33,8 @@ public struct PrivateShareMessage: View {
 
     #if os(macOS)
     private let font = Font.callout
-    private let shape = RoundedRectangle(cornerRadius: 13)
-    private let surface = Color(nsColor: .windowBackgroundColor).mix(with: .primary, by: 0.06)
     #else
     private let font = Font.subheadline
-    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    private let surface = Color(uiColor: .secondarySystemBackground)
     #endif
 
     public var body: some View {
@@ -58,20 +54,8 @@ public struct PrivateShareMessage: View {
                 if let expiry = share.expiryText { Text(expiry).font(.caption).foregroundStyle(detail) }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
                 if waiting {
-                    HStack(spacing: 12) {
-                        Button { answer(share) } label: {
-                            Text("Share…").font(.body.weight(.medium))
-                                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(ink)
-                        Button { end(share) } label: {
-                            Text("Decline").font(.body)
-                                #if os(iOS)
-                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                                #endif
-                        }
-                        .buttonStyle(.plain)
+                    DecisionButtons(accept: "Share…", decline: "Decline") { accepted in
+                        if accepted { answer(share) } else { end(share) }
                     }
                     .disabled(ending)
                 } else if share.state == .shared || share.isOpen {
@@ -79,6 +63,90 @@ public struct PrivateShareMessage: View {
                 }
             }
         }
+        .modifier(DecisionCard(waiting: waiting))
+    }
+}
+
+public struct NoodletPermissionMessage: View {
+    private let question: LinkNoodletPermission
+    private let deciding: Bool
+    private let problem: String?
+    private let answer: (Bool) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    public init(question: LinkNoodletPermission, deciding: Bool = false, problem: String? = nil,
+                answer: @escaping (Bool) -> Void) {
+        self.question = question
+        self.deciding = deciding
+        self.problem = problem
+        self.answer = answer
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(question.macOnly ? "Answer on the Mac" : "Noodlet permission", systemImage: "hand.raised.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.awaitingAnswer(in: scheme, contrast: contrast))
+            Text(verbatim: question.macOnly ? "“" + question.title + "” · " + question.text : question.text)
+            Text(question.macOnly ? "Respond to the macOS prompt on the Mac." : "This controls access on the Mac. If macOS asks too, answer there.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if !question.macOnly {
+                DecisionButtons(accept: "Allow", decline: "Don’t Allow", decide: answer)
+                    .disabled(deciding)
+            }
+        }
+        .modifier(DecisionCard(waiting: true))
+    }
+}
+
+private struct DecisionButtons: View {
+    let accept: String
+    let decline: String
+    let decide: (Bool) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { buttons }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 8) { buttons }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button { decide(true) } label: {
+            Text(accept).font(.body.weight(.medium))
+                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Color.awaitingAnswer(in: scheme, contrast: contrast))
+        Button { decide(false) } label: {
+            Text(decline).font(.body)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct DecisionCard: ViewModifier {
+    let waiting: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    #if os(macOS)
+    private let shape = RoundedRectangle(cornerRadius: 13)
+    private let surface = Color(nsColor: .windowBackgroundColor).mix(with: .primary, by: 0.06)
+    #else
+    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    private let surface = Color(uiColor: .secondarySystemBackground)
+    #endif
+
+    func body(content: Content) -> some View {
+        let ink = Color.awaitingAnswer(in: scheme, contrast: contrast)
+        content
         .padding(12)
         .frame(idealWidth: 280, maxWidth: 280, alignment: .leading)
         .background(surface, in: shape)

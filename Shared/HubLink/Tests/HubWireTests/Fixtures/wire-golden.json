@@ -845,6 +845,18 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.decideNoodletPermission" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "decideNoodletPermission" : {
+        "allow" : true,
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "questionID" : "00000000-0000-0000-0000-000000000043"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.declineCall" : {
     "fetchesPictures" : true,
     "request" : {

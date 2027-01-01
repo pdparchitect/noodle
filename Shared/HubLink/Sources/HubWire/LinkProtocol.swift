@@ -185,6 +185,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Approves or declines a call one of this user's bots is holding for them, listed in `LinkBot.approvals`.
     /// An approved one runs on the Hub before this answers `done`; the bot is woken with the outcome.
     case decideApproval(LinkApprovalDecision)
+    /// The owner's one-time choice on a Mac Applet sheet, separate from tool approvals.
+    case decideNoodletPermission(botID: UUID, questionID: UUID, allow: Bool)
     /// Approves a bot's calls to one tool for a while: those waiting, before this answers `done`, and new ones as the bot
     /// makes them. Only for a bot listed with `approvalGrants`.
     case allowApprovals(LinkApprovalAllowance)
@@ -1903,6 +1905,8 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
     /// For its owner: the tools they approved for a while, the first to end first. Nil where that can't be done, as for a
     /// bot the Hub itself runs, for someone it is shared with, and from a Hub from before it.
     public var approvalGrants: [LinkApprovalGrant]?
+    /// Only on the owner's current bot list. Older Hubs and guest copies omit these.
+    public var permissionQuestions: [LinkNoodletPermission]?
     /// For its owner: what they share with it privately and what it asks for, oldest first, with what ended lately.
     public var shares: [LinkShare]
 
@@ -1936,7 +1940,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, draft, createdAt, phase, readUpTo, status, statusSetAt, statusStaleAt, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
-             suspendedUntil, tasks, approvals, approvalGrants, shares
+             suspendedUntil, tasks, approvals, approvalGrants, shares, permissionQuestions
     }
 
     public init(from decoder: Decoder) throws {
@@ -1961,6 +1965,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
         approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
+        permissionQuestions = try c.decodeIfPresent([LinkNoodletPermission].self, forKey: .permissionQuestions)
         shares = try c.decode(.shares, or: [])
     }
 
@@ -2020,11 +2025,25 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct LinkNoodletPermission: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let text: String
+    public let macOnly: Bool
+
+    public init(id: UUID, title: String, text: String, macOnly: Bool) {
+        self.id = id
+        self.title = title
+        self.text = text
+        self.macOnly = macOnly
+    }
+}
+
 extension LinkApproval {
     /// What a device tells its person as a list of held calls comes, against the IDs it knew pending: the new ones,
     /// oldest first, to announce once; the IDs decided or gone since, to take back; and the IDs pending now, to keep.
-    public static func changes(listed: [LinkApproval], known: Set<UUID>) -> (new: [LinkApproval], gone: Set<UUID>, pending: Set<UUID>) {
-        let pending = Set(listed.map(\.id))
+    public static func changes(listed: [LinkApproval], known: Set<UUID>, questions: [LinkNoodletPermission] = []) -> (new: [LinkApproval], gone: Set<UUID>, pending: Set<UUID>) {
+        let pending = Set(listed.map(\.id)).union(questions.filter { !$0.macOnly }.map(\.id))
         return (listed.filter { !known.contains($0.id) }.sorted { $0.createdAt < $1.createdAt }, known.subtracting(pending), pending)
     }
 

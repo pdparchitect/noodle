@@ -220,6 +220,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
         computers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
         browsers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
+        applets?.observePermissionQuestions { [weak self] questions in
+            self?.replaceQuestions(questions)
+        }
         clearAbandonedUploads()
     }
 
@@ -568,10 +571,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let agents = try repository.loadAgents().filter { !isHidden($0.id) }
         let shared = access.sharing.bots(among: conversations)
         // A bot one of their devices hosts is that device's to show.
-        let owned = try agents.filter {
+        var owned = try agents.filter {
             access.owner(ofBot: $0.id) == user.id && access.host(ofBot: $0.id) == nil && shared?.contains($0.id) ?? true
         }
             .compactMap { try bot($0, conversations: conversations) }
+        if access.offers(.noodlets, to: user) {
+            for index in owned.indices where owned[index].archivedAt == nil {
+                owned[index].permissionQuestions = permissionQuestions[owned[index].id]
+            }
+        }
         // An archived bot is its owner's alone until they bring it back.
         let guests = conversations.compactMap { conversation -> LinkBot? in
             guard conversation.guest?.id == user.id, let agent = agents.first(where: { conversation.participantIDs == [$0.id] }),
@@ -1225,6 +1233,30 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         onChange?(owner, .botsChanged)
     }
 
+    private var permissionQuestions: [UUID: [LinkNoodletPermission]] = [:]
+
+    private func replaceQuestions(_ questions: [AppletPermissionQuestion]) {
+        let previous = permissionQuestions
+        permissionQuestions = Dictionary(grouping: questions, by: \.agentID).mapValues {
+            $0.map { LinkNoodletPermission(id: $0.id, title: $0.title, text: $0.text, macOnly: $0.macOnly) }
+        }
+        for bot in Set(previous.keys).union(permissionQuestions.keys) where previous[bot] != permissionQuestions[bot] {
+            approvalsChanged(of: bot)
+        }
+    }
+
+    func decideNoodletPermission(bot: UUID, question: UUID, allow: Bool, for user: HubUser) async throws {
+        try access.checkOffers(.noodlets, to: user)
+        let agent = try runHere(bot, by: user)
+        guard agent.archivedAt == nil, permissionQuestions[bot]?.contains(where: { $0.id == question && !$0.macOnly }) == true else {
+            throw LinkError("This permission question is no longer open.")
+        }
+        var request = AppletRequest(.permissionQuestions)
+        request.agentID = bot
+        request.permissionAnswer = .init(id: question, allow: allow)
+        _ = try await noodletRunner().companion(request)
+    }
+
     /// A bot held a call for its owner, or one was decided; their devices list the bots again to see it.
     public func approvalsChanged(of agentID: UUID) {
         guard let owner = access.owner(ofBot: agentID) else { return }
@@ -1236,8 +1268,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let agents = ((try? repository.loadAgents()) ?? []).filter {
             $0.archivedAt == nil && access.owner(ofBot: $0.id) == user && access.host(ofBot: $0.id) == nil && isShared($0.id)
         }
+        let includeQuestions = access.users.first(where: { $0.id == user && !$0.isSuspended }).map {
+            access.offers(.noodlets, to: $0)
+        } ?? false
         return Set(agents.flatMap { agent in
-            ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map(\.id)
+            let held = ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map(\.id)
+            guard includeQuestions, !isHidden(agent.id) else { return held }
+            return held + (permissionQuestions[agent.id] ?? []).filter { !$0.macOnly }.map(\.id)
         })
     }
 

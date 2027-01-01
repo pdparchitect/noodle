@@ -31,9 +31,11 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case reveal
     /// The sessions the caller's bots opened and then left running unused, each told once.
     case idle
+    /// A signed host reading or answering its own bot’s open permission sheet.
+    case permissionQuestions
     public var isSurface: Bool { self == .surfaceStream }
     /// Asked by Noodle and Noodle Hub for a person, never by a bot or the command.
-    public var isAppOnly: Bool { [.surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle].contains(self) }
+    public var isAppOnly: Bool { [.surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle, .permissionQuestions].contains(self) }
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
@@ -99,7 +101,26 @@ public struct AppletPartSlice: Codable, Sendable {
     public init(id: String, offset: Int, data: Data) { self.id = id; self.offset = offset; self.data = data }
 }
 
+public struct AppletPermissionQuestion: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let agentID: UUID
+    public let title: String
+    public let text: String
+    public let macOnly: Bool
+    public init(id: UUID, agentID: UUID, title: String, text: String, macOnly: Bool) {
+        self.agentID = agentID; self.title = title
+        self.id = id; self.text = text; self.macOnly = macOnly
+    }
+}
+
+public struct AppletPermissionAnswer: Codable, Sendable {
+    public let id: UUID
+    public let allow: Bool
+    public init(id: UUID, allow: Bool) { self.id = id; self.allow = allow }
+}
+
 public struct AppletRequest: Codable, Sendable {
+    public var permissionAnswer: AppletPermissionAnswer?
     public var partRequests: [AppletPartRequest]?
     public var id = UUID()
     public var version = 1
@@ -200,6 +221,13 @@ public struct AppletRequest: Codable, Sendable {
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
         }
+        if operation == .permissionQuestions {
+            guard permissionAnswer == nil || agentID != nil, owner == nil, sessionID == nil, path == nil, noodletID == nil else {
+                throw AppletError("Only the host can ask about permission for a bot.")
+            }
+        } else if permissionAnswer != nil {
+            throw AppletError("Unexpected permission answer.")
+        }
         if cancelPermissionsFor != nil, operation != .close || owner != nil || sessionID != nil || path != nil
             || noodletID != nil || agentID != nil || cancelPlay != nil {
             throw AppletError("Only the host can withdraw a stopped bot’s permission questions.")
@@ -260,6 +288,7 @@ public struct AppletResponse: Codable, Sendable {
     public var indexDigest: String?
     public var indexPending: Bool?
     public var archiveBytes: Int?
+    public var permissionQuestions: [AppletPermissionQuestion]?
     public var partSlices: [AppletPartSlice]?
     public var version = 1
     public var error: String?

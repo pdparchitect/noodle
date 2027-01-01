@@ -6,18 +6,30 @@ import NoodletWeb
 
 /// A single permission decision can outlive the command that opened this session.
 @MainActor final class PermissionQuestion {
+    let title: String
     let agent: UUID
     let caller: String
     var ask: Task<Void, Never>?
     var deadline: Task<Void, Never>?
     var reply: CheckedContinuation<AppletResponse, Never>?
     var notify = false
+    var visible: AppletPermissionQuestion?
+    var decide: (@MainActor (Bool) -> Bool)?
+
+    /// Consume the answer on the same actor as the Mac sheet, before any suspension.
+    func answer(_ reply: AppletPermissionAnswer) -> Bool {
+        guard visible?.id == reply.id, let decide else { return false }
+        self.decide = nil
+        visible = nil
+        return decide(reply.allow)
+    }
     var focus: (@MainActor () -> Void)?
     private var foregroundReplies: [CheckedContinuation<AppletResponse, Never>] = []
     var hasForegroundRequest: Bool { !foregroundReplies.isEmpty }
     var retirePrevious: (() -> Void)?
 
-    init(agent: UUID, caller: String) {
+    init(agent: UUID, caller: String, title: String) {
+        self.title = title
         self.agent = agent
         self.caller = caller
     }
@@ -41,6 +53,8 @@ import NoodletWeb
         respond(response)
         for waiting in foregroundReplies { waiting.resume(returning: response) }
         foregroundReplies.removeAll()
+        visible = nil
+        decide = nil
         focus = nil
     }
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- When a bot opens a noodlet, its owner can answer Applet’s question from a phone or tablet paired directly with the Mac. macOS still asks for system permissions on the Mac.
 - Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
 
 ### Changed

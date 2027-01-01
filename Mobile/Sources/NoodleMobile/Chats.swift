@@ -722,7 +722,13 @@ private extension Spaces {
 
     /// Cheap enough for every change: the file is written a moment later, once for a burst, off the main thread.
     func saveCache() {
-        let snapshot = ChatsCache(agents: agents, groups: groups, conversations: conversations, read: read, start: start,
+        // Only the Hub’s current list can offer a permission decision. Never restore one from disk.
+        let saved = agents.map { bot in
+            var copy = bot
+            copy.permissionQuestions = nil
+            return copy
+        }
+        let snapshot = ChatsCache(agents: saved, groups: groups, conversations: conversations, read: read, start: start,
                                   computers: computers.map(\.withoutPicture), browsers: browsers.map(\.withoutPicture))
         cacheFile.save(snapshot, since: previousCache, writer: cacheWriter)
         previousCache = snapshot
@@ -1138,12 +1144,20 @@ private extension Spaces {
 
     /// The line under a name in the list, as the person chose, the same as on the Mac.
     func line(for thread: HubThread, showing detail: ConversationRowDetail) -> String {
-        detail.line(isGroup: thread.group != nil, about: thread.about, status: thread.bot?.status, messages: messages(of: thread),
+        if let question = permissionNotice(thread) { return question }
+        return detail.line(isGroup: thread.group != nil, about: thread.about, status: thread.bot?.status, messages: messages(of: thread),
                     preview: { MessageRendering.previewText($0) })
+    }
+
+    private func permissionNotice(_ thread: HubThread) -> String? {
+        guard isConnected, offersNoodlets, let bot = thread.bot, bot.owner == nil,
+              let question = bot.permissionQuestions?.first else { return nil }
+        return question.macOnly ? "Answer on the Mac · " + question.title : "Permission needed · " + question.title
     }
 
     /// What the bubble over a pinned circle says: the start of an unread reply, or else the bot's status.
     func note(for thread: HubThread) -> PinnedNote? {
+        if let question = permissionNotice(thread) { return .status(question) }
         if isUnread(thread), let reply = messages(of: thread).last(where: { if case .bot = $0.author { true } else { false } }) {
             let text = MarkdownPlainText.convert(MessageRendering.previewText(reply.body))
             if !text.isEmpty { return .unread(text) }
@@ -4057,6 +4071,13 @@ struct ChatView: View {
                     // lets a programmatic scroll adopt its 12-point horizontal origin until the next drag.
                     .padding(.horizontal, 12)
                     .id(message.id)
+                }
+                if let bot = thread.bot, bot.owner == nil, chats.isConnected, chats.offersNoodlets {
+                    ForEach(bot.permissionQuestions ?? []) { question in
+                        NoodletPermissionCard(chats: chats, botID: bot.id, question: question)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                    }
                 }
             }
             // Rows keep their place by ID, so earlier messages loading above do not move the one being read.

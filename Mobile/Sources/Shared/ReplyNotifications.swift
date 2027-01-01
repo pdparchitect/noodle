@@ -143,6 +143,20 @@ enum ReplyNotification {
 /// ID where a reply's ping names its conversation, so the extension asks the Hub which it is.
 enum HeldCallNotification {
     static let category = "approval"
+    static let permissionCategory = "noodlet-permission"
+
+    /// Permission is decided in the conversation, never by an approval action on the lock screen.
+    static func permission(_ question: LinkNoodletPermission, bot: LinkBot, topic: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = bot.draft.name
+        content.body = "“\(question.title)” is asking for permission. Open the chat to answer."
+        content.sound = .default
+        content.categoryIdentifier = permissionCategory
+        content.threadIdentifier = bot.conversationID.uuidString
+        content.userInfo = [LinkPush.topicField: topic, LinkPush.conversationField: bot.conversationID.uuidString,
+                            approvalKey: question.id.uuidString]
+        return content
+    }
     static let approveAction = "approve", declineAction = "decline"
     static let approvalKey = "approval", botKey = "bot"
 
@@ -162,11 +176,16 @@ enum HeldCallNotification {
     }
 
     /// The held call a Hub's ping names, and its bot; nil when the ping is a reply's, or the Hub cannot be reached.
-    @MainActor static func held(for route: NotificationRoute, hubs: URL) async -> (approval: LinkApproval, bot: LinkBot)? {
+    @MainActor static func held(for route: NotificationRoute, hubs: URL) async -> UNMutableNotificationContent? {
         guard let directory = PushTopic.directory(of: route.topic, in: hubs),
               case .bots(let bots)? = try? await HubPairing(directory: directory, deviceName: "").request(.bots) else { return nil }
         for bot in bots where bot.owner == nil {
-            if let approval = bot.approvals.first(where: { $0.id == route.conversation }) { return (approval, bot) }
+            if let question = bot.permissionQuestions?.first(where: { $0.id == route.conversation && !$0.macOnly }) {
+                return permission(question, bot: bot, topic: route.topic)
+            }
+            if let approval = bot.approvals.first(where: { $0.id == route.conversation }) {
+                return content(approval, botID: bot.id, botName: bot.draft.name, topic: route.topic)
+            }
         }
         return nil
     }
@@ -190,6 +209,7 @@ enum HeldCallNotification {
         let shown = await center.deliveredNotifications().filter { notification in
             (notification.request.content.userInfo[approvalKey] as? String).flatMap(UUID.init(uuidString:)).map(ids.contains) ?? false
         }
+        center.removePendingNotificationRequests(withIdentifiers: ids.map(LinkApproval.notificationIdentifier))
         center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier) + ids.map(LinkApproval.notificationIdentifier))
     }
 }

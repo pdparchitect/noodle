@@ -334,6 +334,7 @@ enum LinkWireSamples {
             S.request("markRead", .markRead(LinkReadMark(conversationID: id(0x11), messageID: id(0x80)))),
             S.request("pin", .pin(LinkPin(conversationID: id(0x11), pinned: false))),
             S.request("arrangePins", .arrangePins([id(0x12), id(0x11)])),
+            S.request("decideNoodletPermission", .decideNoodletPermission(botID: id(1), questionID: id(0x43), allow: true)),
             S.request("decideApproval", .decideApproval(LinkApprovalDecision(botID: id(0x01), approvalID: id(0x43), approve: true))),
             S.request("allowApprovals", .allowApprovals(LinkApprovalAllowance(botID: id(0x01), approvalID: id(0x43), seconds: 3600))),
             S.request("sharePrivately", .sharePrivately(LinkShareDraft(botID: id(0x01), answering: id(0x48), messageID: id(0x49), items: [
