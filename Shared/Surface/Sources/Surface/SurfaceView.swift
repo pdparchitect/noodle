@@ -16,7 +16,7 @@ import SwiftUI
     public func disconnect() {
         generation += 1
         available = false
-        if pending { problem = "The connection closed before Paste was confirmed." }
+        if pending { problem = "Paste became unavailable before it was confirmed." }
         pending = false
     }
 
@@ -33,7 +33,7 @@ import SwiftUI
 
     public func paste(focused: () -> Bool, read: () -> String?, send: (String) -> Void) {
         guard !pending else { return }
-        guard available else { problem = "This live view doesn’t support Paste."; return }
+        guard available else { problem = "Paste is unavailable in this live view right now."; return }
         guard focused() else { return }
         let session = generation
         pending = true

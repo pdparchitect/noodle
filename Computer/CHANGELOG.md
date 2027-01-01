@@ -4,7 +4,7 @@
 
 ### Added
 
-- Paste text with ⌘V or Edit → Paste in Local Mac and Windows. Local Mac and Linux desktops also accept Paste in live views. Local Mac needs the updated desktop helper and Windows needs a guest agent that supports Paste.
+- Paste text with ⌘V or Edit → Paste in Local Mac and Windows. Local Mac and Linux desktops also accept Paste in live views. Live views pick up Paste when the helper connects. Local Mac waits briefly for pointer movement to finish before pasting. Local Mac needs the updated desktop helper and Windows needs a guest agent that supports Paste.
 
 ## [0.44.0] - 2027-01-01
 

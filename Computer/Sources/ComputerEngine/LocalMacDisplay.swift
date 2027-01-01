@@ -159,7 +159,12 @@ public final class LocalMacImageView: NSView {
             self.active && self.runtime === runtime && runtime.canPaste && self.previewID == preview
                 && (preview == nil ? runtime.image != nil :
                     self.displayedGeometry?.previewID == preview && self.displayedGeometry?.geometryID == geometry)
-        }, write: { try await runtime.paste($0, previewID: preview, geometryID: preview == nil ? nil : geometry) })
+        }, write: { text in
+            try await runtime.paste(text, previewID: preview, geometryID: preview == nil ? nil : geometry) {
+                self.window?.isKeyWindow == true && self.window?.firstResponder === self && self.active
+                    && self.runtime === runtime && self.previewID == preview
+            }
+        })
     }
 
     private func key(_ event: NSEvent, kind: LocalMacInput.Kind) {

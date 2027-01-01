@@ -47,6 +47,42 @@ final class SurfaceTests: XCTestCase {
         XCTAssertEqual(sent, 2)
     }
 
+    @MainActor func testPendingPasteLosesItsTargetWhenTheViewerCloses() async throws {
+        let (host, viewer) = try pair()
+        let finished = expectation(description: "Paste stopped when its socket closed")
+        let streamer = SurfaceStreamer(capture: { nil }, canPaste: { true }, apply: { _ in
+            XCTAssertTrue(SurfaceStreamer.pasteViewerConnected)
+            viewer.close()
+            for _ in 0..<100 where SurfaceStreamer.pasteViewerConnected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(SurfaceStreamer.pasteViewerConnected)
+            finished.fulfill()
+        })
+        streamer.attach(host)
+        defer { streamer.stop() }
+        viewer.send(SurfaceControl.input(.paste("fixture")).encoded)
+        await fulfillment(of: [finished], timeout: 3)
+    }
+
+    @MainActor func testPasteAvailabilityFollowsHelperAcrossRestartWithNoPicture() async throws {
+        var beat = 0
+        let streamer = SurfaceStreamer(capture: { beat += 1; return nil },
+                                       canPaste: { (2...4).contains(beat) || beat >= 7 },
+                                       apply: { _ in XCTFail("No paste was requested") })
+        let (host, viewer) = try pair()
+        streamer.attach(host)
+        defer { streamer.stop() }
+        let timeout = Task { try await Task.sleep(for: .seconds(2)); viewer.close() }
+        defer { timeout.cancel() }
+        var changes = [SurfacePaste]()
+        for await frame in viewer.frames {
+            if let change = SurfacePaste(frame) { changes.append(change) }
+            if changes.count == 3 { break }
+        }
+        XCTAssertEqual(changes, [.available(true), .available(false), .available(true)])
+    }
+
     @MainActor func testStreamPasteIsBoundedAndErrorsDoNotEchoText() async throws {
         let text = String(repeating: "é", count: SurfacePaste.maximumBytes / 2)
         var calls = 0
