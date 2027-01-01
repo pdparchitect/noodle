@@ -19,6 +19,10 @@ rename them, invite or remove their devices, or remove them. Turn on Suspended t
 their Hub bots and block their devices; turn it off to restore access with their data and
 pairings intact. Only the Hub changes admins.
 
+Tap a picture, video or file in a chat to preview it right away. If it needs to
+download, you can follow its progress in the preview. Tap Done to stop the download
+or Try Again if it fails.
+
 A browser tab or computer a bot shares opens live when you tap it, and you can use it
 from the phone. Tap … at the top of a conversation to choose from the things shared
 there, with their titles and previews. A noodlet runs on the phone itself; Run on Hub

@@ -1915,6 +1915,15 @@ enum WidgetLibraryState {
         return kept
     }
 
+    /// The preview, unlike a shared cache fill, must be able to stop at Done.
+    func previewFile(_ attachment: LinkAttachment, in thread: HubThread, progress: @MainActor (Int) -> Void) async throws -> URL {
+        if let kept = downloadedFile(for: attachment, in: thread) { return kept }
+        let url = cachedFileURL(for: attachment, in: thread.conversationID)
+        let kept = try await pairing.previewFile(attachment, from: thread.conversationID, savingTo: url, progress: progress)
+        leaveOutOfBackups(url.deletingLastPathComponent())
+        return kept
+    }
+
     /// How much room downloaded files take on this phone for each Hub before the least recently shown go.
     static let keptFilesLimit = 512 * 1024 * 1024
 
@@ -4357,6 +4366,7 @@ struct ChatView: View {
     @State private var commenting: AnnotationRequest?
     @State private var commentingNext: AnnotationRequest?
     /// The files open in the preview that comments on them, held here while their rows may be unloaded.
+    @State private var downloading: AttachmentDownload?
     @State private var previewingFiles: AttachmentPreviewRequest?
     /// The note open over the conversation.
     @State private var readingNote: AttachmentPreviewRequest?
@@ -4793,6 +4803,10 @@ struct ChatView: View {
         return content
             .environment(\.annotating, annotating)
             .environment(\.previewAttachments, preview)
+            .environment(\.downloadAttachment) { if downloading == nil { downloading = $0 } }
+            .sheet(item: $downloading) { request in
+                AttachmentDownloadScreen(request: request, chats: chats, thread: thread, annotating: annotating)
+            }
             .fullScreenCover(item: $previewingFiles) { request in
                 if let annotating { AttachmentPreviewScreen(request: request, annotating: annotating) }
             }

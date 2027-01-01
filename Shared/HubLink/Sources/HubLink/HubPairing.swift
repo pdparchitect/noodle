@@ -469,18 +469,35 @@ import Observation
         if let task = downloading[url] { return task }
         let task = Task<URL, Error> {
             defer { downloading[url] = nil }
-            let files = FileManager.default
-            let staging = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? files.removeItem(at: staging) }
-            try await download(attachment, conversationID, staging)
-            if !files.fileExists(atPath: url.path) {
-                try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try files.moveItem(at: staging, to: url)
-            }
-            return url
+            return try await Self.stageFile(at: url) { try await download(attachment, conversationID, $0) }
         }
         downloading[url] = task
         return task
+    }
+
+    /// A preview owns its transfer. Cancelling it stops the requests without disturbing anyone
+    /// sharing a background download or publishing a partial file.
+    public func previewFile(_ attachment: LinkAttachment, from conversationID: UUID, savingTo url: URL,
+                            progress: @MainActor (Int) -> Void) async throws -> URL {
+        try await Self.stageFile(at: url) { staging in
+            try await Self.download(to: staging, byteCount: attachment.byteCount, progress: progress) { offset in
+                try await request(.download(conversationID: conversationID, attachmentID: attachment.id, offset: offset))
+            }
+        }
+    }
+
+    static func stageFile(at url: URL, download: (URL) async throws -> Void) async throws -> URL {
+        let files = FileManager.default
+        let staging = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: staging) }
+        try Task.checkCancellation()
+        try await download(staging)
+        try Task.checkCancellation()
+        if !files.fileExists(atPath: url.path) {
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.moveItem(at: staging, to: url)
+        }
+        return url
     }
 
     /// Sends a file to one of this user's conversations on the Hub, piece by piece.
@@ -563,16 +580,19 @@ import Observation
         return wanted
     }
 
-    static func download(to destination: URL, byteCount: Int?, chunk: (Int) async throws -> LinkResponse) async throws {
+    static func download(to destination: URL, byteCount: Int?, progress: @MainActor (Int) -> Void = { _ in },
+                         chunk: (Int) async throws -> LinkResponse) async throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
         var expected = byteCount
         var offset = 0
         while true {
+            try Task.checkCancellation()
             guard case .chunk(let data, let total) = try await chunk(offset) else {
                 throw LinkError("The Hub sent an unexpected answer.")
             }
+            try Task.checkCancellation()
             // Backgrounds get their size from the first piece. Attachments already have it in their listing.
             guard expected == nil || expected == total, total >= offset, data.count <= total - offset,
                   !data.isEmpty || offset == total else {
@@ -581,6 +601,7 @@ import Observation
             expected = total
             try handle.write(contentsOf: data)
             offset += data.count
+            progress(offset)
             if offset == total { break }
         }
     }
