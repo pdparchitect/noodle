@@ -1551,23 +1551,125 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private func replaceQuestions(_ questions: [AppletPermissionQuestion]) {
         let previous = permissionQuestions
         permissionQuestions = Dictionary(grouping: questions, by: \.agentID).mapValues {
-            $0.map { LinkNoodletPermission(id: $0.id, title: $0.title, text: $0.text, macOnly: $0.macOnly) }
+            $0.map(LinkNoodletPermission.init)
         }
         for bot in Set(previous.keys).union(permissionQuestions.keys) where previous[bot] != permissionQuestions[bot] {
             approvalsChanged(of: bot)
         }
     }
 
-    func decideNoodletPermission(bot: UUID, question: UUID, allow: Bool, for user: HubUser) async throws {
+    /// Whether the answer counted: false when a bot one of the user's devices runs had its question answered before.
+    func decideNoodletPermission(bot: UUID, question: UUID, allow: Bool, for user: HubUser) async throws -> Bool {
         try access.checkOffers(.noodlets, to: user)
-        let agent = try runHere(bot, by: user)
-        guard agent.archivedAt == nil, permissionQuestions[bot]?.contains(where: { $0.id == question && !$0.macOnly }) == true else {
-            throw LinkError("This permission question is no longer open.")
+        let agent = try owned(bot, by: user)
+        guard let host = access.host(ofBot: bot) else {
+            guard agent.archivedAt == nil, permissionQuestions[bot]?.contains(where: { $0.id == question && !$0.macOnly }) == true else {
+                throw Self.questionClosed
+            }
+            try await noodletRunner().answerPermission(bot: bot, question: question, allow: allow)
+            return true
         }
-        var request = AppletRequest(.permissionQuestions)
-        request.agentID = bot
-        request.permissionAnswer = .init(id: question, allow: allow)
-        _ = try await noodletRunner().companion(request)
+        guard isHostConnected(host) else { throw Self.hostAway }
+        guard agent.archivedAt == nil, let asked = hostedQuestions[bot]?.first(where: { $0.id == question }) else { return false }
+        guard !asked.macOnly else { throw LinkError("Only the Mac can answer this question.") }
+        return try await pass(asked, of: bot, allow: allow, to: host)
+    }
+
+    private static let hostAway = LinkError("Your Mac could not be reached, so nothing was answered. Try again when it is connected.")
+
+    private static let questionClosed = LinkError("This permission question is no longer open.")
+
+    /// The questions of bots that devices run, by bot, as each device last said.
+    private var hostedQuestions: [UUID: [LinkNoodletPermission]] = [:]
+
+    private struct PassedDecision {
+        let decision: LinkHostedDecision
+        let device: UUID
+        var claimed = false
+        let answered: CheckedContinuation<Bool, Error>
+    }
+    /// The answers on their way to the device that runs the bot, in memory so none is carried out later.
+    private var passedDecisions: [UUID: PassedDecision] = [:]
+    /// How long the owner waits for that device to confirm one.
+    var hostedDecisionWait: Duration = .seconds(15)
+
+    private func openHostedQuestions(of bot: UUID) -> [LinkNoodletPermission]? {
+        access.host(ofBot: bot).map(isHostConnected) == true ? hostedQuestions[bot] : nil
+    }
+
+    /// The questions open on the user's own devices, for them alone.
+    func hostedQuestions(of user: UUID) -> [LinkHostedQuestion] {
+        guard !hostedQuestions.isEmpty, let owner = access.users.first(where: { $0.id == user && !$0.isSuspended }),
+              access.offers(.noodlets, to: owner) else { return [] }
+        return ((try? repository.loadAgents()) ?? []).filter { $0.archivedAt == nil && !isHidden($0.id) && access.owner(ofBot: $0.id) == user }
+            .flatMap { agent in (openHostedQuestions(of: agent.id) ?? []).map { LinkHostedQuestion(botID: agent.id, question: $0) } }
+    }
+
+    /// Takes the questions open on a device now, for the bots it runs; what it said of them before no longer holds.
+    func setHostedQuestions(_ open: [LinkHostedQuestion], on device: HubDevice) throws {
+        guard isHostConnected(device.id) else { throw LinkError("Follow the Hub before sending questions.") }
+        let listed = Dictionary(grouping: open.filter { access.host(ofBot: $0.botID) == device.id }, by: \.botID)
+            .mapValues { $0.map(\.question) }
+        for bot in Set(listed.keys).union(hostedQuestions.keys.filter { access.host(ofBot: $0) == device.id })
+        where hostedQuestions[bot] != listed[bot] {
+            hostedQuestions[bot] = listed[bot]
+            endAnswersToClosedQuestions(of: bot)
+            approvalsChanged(of: bot)
+        }
+    }
+
+    /// Answers the device has not taken up to a question that closed: another came first.
+    private func endAnswersToClosedQuestions(of bot: UUID) {
+        for passed in passedDecisions.values where passed.decision.botID == bot && !passed.claimed
+            && hostedQuestions[bot]?.contains(passed.decision.question) != true {
+            passedDecisions[passed.decision.id] = nil
+            passed.answered.resume(returning: false)
+        }
+    }
+
+    /// Passes the owner's answer to the device that runs the bot, and waits until it confirms it.
+    private func pass(_ question: LinkNoodletPermission, of bot: UUID, allow: Bool, to device: UUID) async throws -> Bool {
+        let wait = hostedDecisionWait
+        let decision = LinkHostedDecision(botID: bot, question: question, allow: allow, secondsLeft: wait / .seconds(1))
+        let limit = Task { [weak self] in
+            try await Task.sleep(for: wait)
+            self?.abandon(decision.id)
+        }
+        defer { limit.cancel() }
+        return try await withCheckedThrowingContinuation { answered in
+            passedDecisions[decision.id] = PassedDecision(decision: decision, device: device, answered: answered)
+            onHostChange?(device, .hostedDecision(decision))
+        }
+    }
+
+    /// The device is about to carry out an answer: only once, and only while the owner waits and the question is open.
+    func claimHostedDecision(_ id: UUID, on device: HubDevice) throws {
+        guard let passed = passedDecisions[id], passed.device == device.id, !passed.claimed,
+              access.host(ofBot: passed.decision.botID) == device.id,
+              openHostedQuestions(of: passed.decision.botID)?.contains(passed.decision.question) == true else {
+            throw Self.questionClosed
+        }
+        passedDecisions[id]?.claimed = true
+    }
+
+    func hostedDecided(_ id: UUID, _ outcome: LinkDecisionOutcome, on device: HubDevice) {
+        guard let passed = passedDecisions[id], passed.device == device.id, passed.claimed || outcome != .done else { return }
+        passedDecisions[id] = nil
+        if case .failed(let why) = outcome { return passed.answered.resume(throwing: LinkError(why)) }
+        let bot = passed.decision.botID
+        // It closes on every device now; the one that runs the bot says the same when it next lists its questions.
+        if let open = hostedQuestions[bot]?.filter({ $0.id != passed.decision.question.id }) {
+            hostedQuestions[bot] = open.isEmpty ? nil : open
+            endAnswersToClosedQuestions(of: bot)
+            approvalsChanged(of: bot)
+        }
+        passed.answered.resume(returning: outcome == .done)
+    }
+
+    private func abandon(_ id: UUID) {
+        guard let passed = passedDecisions.removeValue(forKey: id) else { return }
+        passed.answered.resume(throwing: passed.claimed
+            ? LinkError("Your Mac took the answer but has not confirmed it. Look at the question on the Mac.") : Self.hostAway)
     }
 
     /// A bot held a call for its owner, or one was decided; their devices list the bots again to see it.
@@ -1588,7 +1690,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let held = ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map(\.id)
             guard includeQuestions, !isHidden(agent.id) else { return held }
             return held + (permissionQuestions[agent.id] ?? []).filter { !$0.macOnly }.map(\.id)
-        })
+        } + hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
     }
 
     /// Carries out the owner's decision for bots something else runs, as Noodle serving its own owner, which then
@@ -1790,7 +1892,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             guard access.owner(ofBot: id) == user.id, access.host(ofBot: id) == device.id || lostHost(of: id) else {
                 throw LinkError("There is no such bot.")
             }
-            if access.host(ofBot: id) != device.id { access.setHost(device, ofBot: id) }
+            if access.host(ofBot: id) != device.id {
+                access.setHost(device, ofBot: id)
+                hostedQuestions[id] = nil
+            }
             _ = try repository.updateAgent(
                 agent, displayName: draft.name, harnessIdentifier: nil, modelIdentifier: nil, reasoningEffort: nil,
                 publicDescription: draft.publicDescription, avatarSymbolName: draft.avatarSymbolName,
@@ -1856,9 +1961,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The user's bots that their devices run and keep here, for their groups.
     public func hostedMembers(for user: HubUser) throws -> [LinkHostedMember] {
-        try repository.loadAgents()
+        let questions = Dictionary(grouping: hostedQuestions(of: user.id), by: \.botID)
+        return try repository.loadAgents()
             .filter { access.owner(ofBot: $0.id) == user.id && access.host(ofBot: $0.id) != nil && !isHidden($0.id) && $0.archivedAt == nil }
-            .map(hostedMember)
+            .map { agent in
+                var member = hostedMember(agent)
+                member.permissionQuestions = questions[agent.id]?.map(\.question)
+                return member
+            }
             .sorted { $0.draft.name.localizedStandardCompare($1.draft.name) == .orderedAscending }
     }
 
@@ -1957,6 +2067,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// A device connected or went: what it said its bots were doing no longer holds once it is gone.
     public func hostsChanged() {
         for bot in hostedPhases.keys where !(access.host(ofBot: bot).map(isHostConnected) ?? false) { hostedPhases[bot] = nil }
+        for id in passedDecisions.values.filter({ !isHostConnected($0.device) }).map(\.decision.id) { abandon(id) }
+        for bot in hostedQuestions.keys where !(access.host(ofBot: bot).map(isHostConnected) ?? false) {
+            hostedQuestions[bot] = nil
+            approvalsChanged(of: bot)
+        }
         passHeldNotes()
         checkForChanges()
     }

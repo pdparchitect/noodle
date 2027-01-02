@@ -144,6 +144,8 @@ public struct HubDevice: Identifiable, Codable, Hashable, Sendable {
     public var lastSeen: Date?
     /// Where the device hears of unread replies while away, if it asked to.
     public var pushTopic: String?
+    /// Whether it can show a question from a bot another of its user's devices runs, as it said with its topic.
+    public var showsHostedQuestions: Bool?
     /// How to ring the device through Noodle Push while it is away, if it gave the Hub a grant. Missing in
     /// files from before, which reads as none: the device sends one when it next connects.
     public var callPush: HubCallPush?
@@ -627,9 +629,11 @@ public struct HubSharing: Codable, Equatable, Sendable {
         save()
     }
 
-    public func setPushTopic(_ topic: String?, for device: HubDevice) {
-        guard let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].pushTopic != topic else { return }
+    public func setPushTopic(_ topic: String?, showsHostedQuestions: Bool? = nil, for device: HubDevice) {
+        guard let index = devices.firstIndex(where: { $0.id == device.id }),
+              devices[index].pushTopic != topic || devices[index].showsHostedQuestions != showsHostedQuestions else { return }
         devices[index].pushTopic = topic
+        devices[index].showsHostedQuestions = showsHostedQuestions
         save()
     }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import HubCore
+@testable import HubCore
 import HubLink
 @testable import NoodleCore
 import XCTest
@@ -19,8 +19,8 @@ import XCTest
         let gracesPhone: HubPairing
     }
 
-    private func fixture() async throws -> Fixture {
-        let hub = try TestHub(self)
+    private func fixture(pushes: (any HubPushPublisher)? = nil) async throws -> Fixture {
+        let hub = try TestHub(self, pushes: pushes)
         try await hub.start()
         let ada = try hub.access.addUser(named: "Ada")
         let mac = try await hub.device("Mac", of: ada)
@@ -604,5 +604,224 @@ import XCTest
         XCTAssertEqual(try f.hub.repository.loadConversations().map(\.id), before)
         let shared = try await bots(of: f.gracesPhone)
         XCTAssertEqual(shared.map(\.id), [id], "Grace still has it")
+    }
+
+    // MARK: Permission questions
+
+    private actor RecordedPushes: HubPushPublisher {
+        private(set) var published: [String] = []
+        func publish(topic: String, conversation: UUID, unread: Int) { published.append("\(topic) \(conversation)") }
+        func withdraw(topic: String, conversation: UUID) {}
+    }
+
+    /// Ada's Mac as it follows the Hub, answering what the Hub passes on as `carryOut` says.
+    private func follow(_ mac: HubPairing, carryOut: @escaping @Sendable (LinkHostedDecision) async throws -> Void) async throws -> Task<Void, Error> {
+        let events = try await mac.subscribe()
+        let following = Task { for try await event in events { if case .hostedDecision(let decision) = event { try? await carryOut(decision) } } }
+        addTeardownBlock { following.cancel() }
+        _ = try await mac.request(.status)
+        return following
+    }
+
+    private func members(of device: HubPairing) async throws -> [LinkHostedMember] {
+        guard case .hostedMembers(let members) = try await device.request(.hostedMembers) else { throw LinkError("Unexpected Hub reply") }
+        return members
+    }
+
+    private func problem(_ work: () async throws -> Void) async -> String? {
+        do { try await work(); return nil } catch { return error.localizedDescription }
+    }
+
+    private let camera = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "Clouds wants the camera.", macOnly: false)
+
+    /// A question a noodlet asks on Ada's Mac reaches her phone here and nobody else, and her answer there closes it.
+    func testAQuestionReachesItsOwnerAloneAndIsAnsweredOnce() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac, camera = camera
+        let system = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "macOS asks.", macOnly: true)
+        let asked = [LinkHostedQuestion(botID: id, question: camera), LinkHostedQuestion(botID: id, question: system)]
+        let early = await problem { _ = try await mac.request(.host(.questions(asked))) }
+        XCTAssertNotNil(early, "A Mac that does not follow the Hub could not hear an answer")
+        _ = try await follow(mac) { decision in
+            XCTAssertEqual(decision.botID, id)
+            XCTAssertEqual(decision.question, camera)
+            XCTAssertTrue(decision.allow)
+            _ = try await mac.request(.host(.claimDecision(id: decision.id)))
+            do {
+                _ = try await mac.request(.host(.claimDecision(id: decision.id)))
+                XCTFail("Taken up twice")
+            } catch {}
+            _ = try await mac.request(.host(.decided(id: decision.id, outcome: .done)))
+        }
+        guard case .status(let status) = try await mac.request(.status) else { return XCTFail("no status") }
+        XCTAssertEqual(status.takesHostedQuestions, true)
+        // Its owner's group shows the bot, without its questions.
+        guard case .group = try await phone.request(.createGroup(LinkGroupDraft(name: "Work", botIDs: [id]))) else { return XCTFail("no group") }
+        _ = try await mac.request(.host(.questions(asked)))
+
+        let shown = try await members(of: phone)
+        XCTAssertEqual(shown.first?.permissionQuestions, [camera, system])
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.ada.id), [camera.id], "Only the Mac answers macOS")
+        guard case .groups(let groups) = try await phone.request(.groups) else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.first?.hostedMembers?.count, 1)
+        XCTAssertNil(groups.first?.hostedMembers?.first?.permissionQuestions)
+        let graces = try await members(of: f.gracesPhone), gracesBots = try await bots(of: f.gracesPhone)
+        XCTAssertEqual(graces, [])
+        XCTAssertEqual(gracesBots.map(\.id), [id])
+        XCTAssertNil(gracesBots.first?.permissionQuestions)
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.grace.id), [])
+
+        let allow = LinkRequest.decideNoodletPermission(botID: id, questionID: camera.id, allow: true), gracesPhone = f.gracesPhone
+        let guest = await problem { _ = try await gracesPhone.request(allow) }
+        XCTAssertNotNil(guest)
+        let macOnly = await problem { _ = try await phone.request(.decideNoodletPermission(botID: id, questionID: system.id, allow: true)) }
+        XCTAssertNotNil(macOnly)
+        f.hub.access.setOffers(.noodlets, false)
+        let withoutPlan = await problem { _ = try await phone.request(allow) }, hidden = try await members(of: phone)
+        XCTAssertNotNil(withoutPlan)
+        XCTAssertNil(hidden.first?.permissionQuestions)
+        f.hub.access.setOffers(.noodlets, true)
+
+        let answer = try await phone.request(allow)
+        XCTAssertEqual(answer, .done)
+        let left = try await members(of: phone)
+        XCTAssertEqual(left.first?.permissionQuestions, [system])
+        let again = try await phone.request(allow)
+        XCTAssertEqual(again, .alreadyAnswered)
+    }
+
+    /// Only the device that runs a bot says what it asks, and only that device takes up an answer.
+    func testAnotherDeviceNeitherAsksNorTakesUpAnswers() async throws {
+        let f = try await fixture()
+        let id = try await host(f), other = try await f.hub.device("iPad", of: f.ada), mac = f.mac, camera = camera
+        _ = try await follow(other) { _ in XCTFail("Only the Mac hears the answer") }
+        _ = try await other.request(.host(.questions([LinkHostedQuestion(botID: id, question: camera)])))
+        let forged = try await members(of: other)
+        XCTAssertNil(forged.first?.permissionQuestions)
+
+        _ = try await follow(mac) { decision in
+            do {
+                _ = try await other.request(.host(.claimDecision(id: decision.id)))
+                XCTFail("Another device took up the answer")
+            } catch {}
+            _ = try await other.request(.host(.decided(id: decision.id, outcome: .failed("No"))))
+            _ = try await mac.request(.host(.decided(id: decision.id, outcome: .done)))
+            _ = try await mac.request(.host(.claimDecision(id: decision.id)))
+            _ = try await mac.request(.host(.decided(id: decision.id, outcome: .failed("The noodlet changed. Ask the bot to open it again."))))
+        }
+        _ = try await mac.request(.host(.questions([LinkHostedQuestion(botID: id, question: camera)])))
+        let changed = await problem { _ = try await other.request(.decideNoodletPermission(botID: id, questionID: camera.id, allow: true)) }
+        XCTAssertEqual(changed, "The noodlet changed. Ask the bot to open it again.")
+    }
+
+    /// An answer the Mac does not take up in time fails, and can never be carried out after.
+    func testAnAnswerIsNeverCarriedOutLate() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac
+        f.hub.bots.hostedDecisionWait = .milliseconds(200)
+        let (heard, hear) = AsyncStream<LinkHostedDecision>.makeStream()
+        _ = try await follow(mac) { hear.yield($0) }
+        _ = try await mac.request(.host(.questions([LinkHostedQuestion(botID: id, question: camera)])))
+        let allow = LinkRequest.decideNoodletPermission(botID: id, questionID: camera.id, allow: true)
+        let failed = await problem { _ = try await phone.request(allow) }
+        XCTAssertEqual(failed, "Your Mac could not be reached, so nothing was answered. Try again when it is connected.")
+        var late: LinkHostedDecision?
+        for await decision in heard { late = decision; break }
+        let claimed = await problem { _ = try await mac.request(.host(.claimDecision(id: late!.id))) }
+        XCTAssertEqual(claimed, "This permission question is no longer open.")
+        let still = try await members(of: phone)
+        XCTAssertEqual(still.first?.permissionQuestions, [camera], "It is still open on the Mac")
+    }
+
+    /// Two phones answer at once, or the Mac was first: one answer counts, and the card goes everywhere.
+    func testOnlyTheFirstAnswerCounts() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), pad = try await f.hub.device("iPad", of: f.ada)
+        let mac = f.mac, taken = Taken()
+        _ = try await follow(mac) { decision in
+            if let ignored = await taken.ignored { return ignored() }
+            _ = try await mac.request(.host(.claimDecision(id: decision.id)))
+            _ = try await mac.request(.host(.decided(id: decision.id, outcome: await taken.first() ? .done : .alreadyAnswered)))
+        }
+        let asked = LinkRequest.host(.questions([LinkHostedQuestion(botID: id, question: camera)]))
+        _ = try await mac.request(asked)
+        let allow = LinkRequest.decideNoodletPermission(botID: id, questionID: camera.id, allow: true)
+        let refuse = LinkRequest.decideNoodletPermission(botID: id, questionID: camera.id, allow: false)
+        async let one = phone.request(allow)
+        async let other = pad.request(refuse)
+        let answers = try await [one, other]
+        XCTAssertEqual(answers.filter { $0 == .done }.count, 1)
+        XCTAssertEqual(answers.filter { $0 == .alreadyAnswered }.count, 1)
+
+        // Answered on the Mac while a phone's answer is on its way: the phone hears at once.
+        f.hub.bots.hostedDecisionWait = .seconds(60)
+        let (heard, hear) = AsyncStream<Void>.makeStream()
+        await taken.ignore { hear.yield() }
+        _ = try await mac.request(asked)
+        let waiting = Task { try await phone.request(allow) }
+        for await _ in heard { break }
+        _ = try await mac.request(.host(.questions([])))
+        let overtaken = try await waiting.value
+        XCTAssertEqual(overtaken, .alreadyAnswered)
+
+        // Answered on the Mac: it lists no question any more, and the phone hears.
+        _ = try await mac.request(asked)
+        let events = try await phone.subscribe()
+        _ = try await phone.request(.status)
+        _ = try await mac.request(.host(.questions([])))
+        try await expect("that the question closed", in: events) { if case .botsChanged = $0 { true } else { false } }
+        let late = try await phone.request(allow), left = try await members(of: phone)
+        XCTAssertEqual(late, .alreadyAnswered)
+        XCTAssertNil(left.first?.permissionQuestions)
+    }
+
+    private actor Taken {
+        private var done = false
+        private(set) var ignored: (@Sendable () -> Void)?
+        func first() -> Bool { defer { done = true }; return !done }
+        /// From now on the Mac takes no answer up.
+        func ignore(_ heard: @escaping @Sendable () -> Void) { ignored = heard }
+    }
+
+    /// The Mac goes away with an answer on its way: the answer fails at once and the question goes.
+    func testAQuestionGoesWithItsMac() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac
+        let (heard, hear) = AsyncStream<Void>.makeStream()
+        let following = try await follow(mac) { _ in hear.yield() }
+        _ = try await mac.request(.host(.questions([LinkHostedQuestion(botID: id, question: camera)])))
+        let phoneEvents = try await phone.subscribe()
+        _ = try await phone.request(.status)
+        let answering = Task { [camera] in
+            await self.problem { _ = try await phone.request(.decideNoodletPermission(botID: id, questionID: camera.id, allow: true)) }
+        }
+        for await _ in heard { break }
+        following.cancel()
+        try await expect("that the question went", in: phoneEvents) { if case .botsChanged = $0 { true } else { false } }
+        let failed = await answering.value
+        XCTAssertEqual(failed, "Your Mac could not be reached, so nothing was answered. Try again when it is connected.")
+        let gone = try await members(of: phone)
+        XCTAssertEqual(gone.map(\.available), [false])
+        XCTAssertNil(gone.first?.permissionQuestions)
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.ada.id), [])
+    }
+
+    /// A sleeping phone is woken for a question once, and only one that can show it.
+    func testOnlyAPhoneThatShowsQuestionsIsWoken() async throws {
+        let pushes = RecordedPushes()
+        let f = try await fixture(pushes: pushes)
+        let id = try await host(f), mac = f.mac
+        let old = try await f.hub.device("Old iPhone", of: f.ada), new = try await f.hub.device("iPhone", of: f.ada)
+        _ = try await old.request(.pushTopic(LinkPushTopic(topic: "old")))
+        _ = try await new.request(.pushTopic(LinkPushTopic(topic: "new", showsHostedQuestions: true)))
+        _ = try await f.gracesPhone.request(.pushTopic(LinkPushTopic(topic: "grace", showsHostedQuestions: true)))
+        _ = try await follow(mac) { _ in }
+        let asked = LinkRequest.host(.questions([LinkHostedQuestion(botID: id, question: camera)]))
+        _ = try await mac.request(asked)
+        _ = try await mac.request(asked)
+        for _ in 0..<100 where await pushes.published.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+        let published = await pushes.published
+        XCTAssertEqual(published, ["new \(camera.id)"])
     }
 }

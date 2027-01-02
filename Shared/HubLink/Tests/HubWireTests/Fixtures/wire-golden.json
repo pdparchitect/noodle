@@ -164,6 +164,22 @@
 
     }
   },
+  "event.hostedDecision" : {
+    "hostedDecision" : {
+      "_0" : {
+        "allow" : false,
+        "botID" : "00000000-0000-0000-0000-000000000005",
+        "id" : "00000000-0000-0000-0000-000000000044",
+        "question" : {
+          "id" : "00000000-0000-0000-0000-000000000043",
+          "macOnly" : false,
+          "text" : "Clouds wants the camera.",
+          "title" : "Clouds"
+        },
+        "secondsLeft" : 15
+      }
+    }
+  },
   "event.hostedNote" : {
     "hostedNote" : {
       "botID" : "00000000-0000-0000-0000-000000000005",
@@ -1094,6 +1110,77 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.host.claimDecision" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "claimDecision" : {
+            "id" : "00000000-0000-0000-0000-000000000044"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.host.decided" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "decided" : {
+            "id" : "00000000-0000-0000-0000-000000000044",
+            "outcome" : {
+              "done" : {
+
+              }
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.host.decided.already" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "decided" : {
+            "id" : "00000000-0000-0000-0000-000000000044",
+            "outcome" : {
+              "alreadyAnswered" : {
+
+              }
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.host.decided.failed" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "decided" : {
+            "id" : "00000000-0000-0000-0000-000000000044",
+            "outcome" : {
+              "failed" : {
+                "_0" : "The noodlet changed."
+              }
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.host.delivered" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1216,6 +1303,30 @@
               "voice" : "marin"
             },
             "id" : "00000000-0000-0000-0000-000000000005"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.host.questions" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "questions" : {
+            "_0" : [
+              {
+                "botID" : "00000000-0000-0000-0000-000000000005",
+                "question" : {
+                  "id" : "00000000-0000-0000-0000-000000000043",
+                  "macOnly" : false,
+                  "text" : "Clouds wants the camera.",
+                  "title" : "Clouds"
+                }
+              }
+            ]
           }
         }
       }
@@ -1906,6 +2017,19 @@
     "request" : {
       "pushTopic" : {
         "_0" : {
+          "topic" : "topic-1"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.pushTopic.hostedQuestions" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "pushTopic" : {
+        "_0" : {
+          "showsHostedQuestions" : true,
           "topic" : "topic-1"
         }
       }
@@ -2702,6 +2826,11 @@
       }
     }
   },
+  "response.alreadyAnswered" : {
+    "alreadyAnswered" : {
+
+    }
+  },
   "response.background" : {
     "background" : {
       "_0" : {
@@ -3467,6 +3596,33 @@
       ]
     }
   },
+  "response.hostedMembers.questions" : {
+    "hostedMembers" : {
+      "_0" : [
+        {
+          "available" : true,
+          "deviceName" : "Mac",
+          "draft" : {
+            "avatarColorIndex" : 0,
+            "backstory" : "",
+            "imageGeneration" : false,
+            "name" : "Bo",
+            "provider" : "codex",
+            "publicDescription" : ""
+          },
+          "id" : "00000000-0000-0000-0000-000000000005",
+          "permissionQuestions" : [
+            {
+              "id" : "00000000-0000-0000-0000-000000000043",
+              "macOnly" : false,
+              "text" : "Clouds wants the camera.",
+              "title" : "Clouds"
+            }
+          ]
+        }
+      ]
+    }
+  },
   "response.hubSharing" : {
     "hubSharing" : {
       "_0" : [
@@ -3914,23 +4070,6 @@
       "_0" : "e30="
     }
   },
-  "response.noodlets.disabled" : {
-    "noodlets" : {
-      "_0" : [
-
-      ],
-      "disabled" : true,
-      "unavailable" : false
-    }
-  },
-  "response.noodlets.unavailable" : {
-    "noodlets" : {
-      "_0" : [
-
-      ],
-      "unavailable" : true
-    }
-  },
   "response.noodlets" : {
     "noodlets" : {
       "_0" : [
@@ -3949,6 +4088,23 @@
           "manifest" : "e30="
         }
       ]
+    }
+  },
+  "response.noodlets.disabled" : {
+    "noodlets" : {
+      "_0" : [
+
+      ],
+      "disabled" : true,
+      "unavailable" : false
+    }
+  },
+  "response.noodlets.unavailable" : {
+    "noodlets" : {
+      "_0" : [
+
+      ],
+      "unavailable" : true
     }
   },
   "response.noodletSlices" : {
