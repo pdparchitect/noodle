@@ -1754,11 +1754,16 @@ enum Xaml {
         """) as! ScrollViewer
     }
 
-    /// The generated click event captures its Swift button wrapper weakly. Keep the
-    /// wrapper alive until WinUI has registered the handler on the native control.
+    /// To add handlers to a control from markup. A generated event captures its control's Swift wrapper weakly, so a handler
+    /// added to one that is found and let go in the same breath is never called. This keeps the wrapper alive until WinUI has
+    /// registered the handler on the native control.
+    static func with<Element>(_ root: FrameworkElement, _ name: String, _ connect: (Element) -> Void) {
+        let element: Element = find(root, name)
+        withExtendedLifetime(element) { connect(element) }
+    }
+
     static func onClick(_ root: FrameworkElement, _ name: String, _ handler: @escaping WinUI.RoutedEventHandler) {
-        let button: Button = find(root, name)
-        withExtendedLifetime(button) { _ = button.click.addHandler(handler) }
+        with(root, name) { (button: Button) in button.click.addHandler(handler) }
     }
 
     static func find<Element>(_ root: FrameworkElement, _ name: String) -> Element {
