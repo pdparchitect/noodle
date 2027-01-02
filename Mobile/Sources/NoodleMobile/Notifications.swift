@@ -182,6 +182,8 @@ extension AppBadge {
     var opening: NotificationRoute?
     /// Whether this launch registered for push, once known, and who waits to hear.
     @ObservationIgnored private var registered: Bool?
+    /// Where alerts of a Noodle Server go, in a build Noodle Push serves.
+    @ObservationIgnored private(set) var token: Data?
     @ObservationIgnored private var waiting: [CheckedContinuation<Bool, Never>] = []
 
     func registerForPush() async -> Bool {
@@ -194,6 +196,7 @@ extension AppBadge {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         HubNotifications.log.notice("Registered for push")
+        token = deviceToken
         finishRegistering(true)
     }
 

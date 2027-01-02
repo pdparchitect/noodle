@@ -110,7 +110,7 @@ enum ReplyNotification {
     }
 
     /// Asks the Hub the notification came from; nil when the phone no longer has that Hub or it cannot be reached.
-    @MainActor static func content(for route: NotificationRoute, hubs: URL) async -> Content? {
+    @MainActor static func content(for route: NotificationRoute, messageID: UUID? = nil, hubs: URL) async -> Content? {
         guard let directory = PushTopic.directory(of: route.topic, in: hubs) else { return nil }
         let pairing = HubPairing(directory: directory, deviceName: "")
         let listed: LinkResponse
@@ -130,8 +130,10 @@ enum ReplyNotification {
         } else {
             return nil
         }
-        guard case .messages(let page)? = try? await pairing.request(.messagePage(LinkMessagePage(conversationID: route.conversation, limit: 10))),
-              let reply = page.messages.last(where: { if case .bot = $0.author { true } else { false } }) else { return nil }
+        // One an alert names may have others after it by now.
+        let limit = messageID == nil ? 10 : 50
+        guard case .messages(let page)? = try? await pairing.request(.messagePage(LinkMessagePage(conversationID: route.conversation, limit: limit))),
+              let reply = ReplyAlerts.reply(named: messageID, in: page.messages) else { return nil }
         let text = reply.body.isEmpty ? (reply.attachments.first?.filename ?? "Attachment") : MessageSegment.notificationText(reply.body)
         var speaker: LinkBot?
         if case .bot(let id) = reply.author { speaker = bots.first { $0.id == id } }
@@ -212,6 +214,15 @@ enum HeldCallNotification {
             }
         }
         return nil
+    }
+
+    /// A bot that stands still until someone signs in, with why, as its Hub says it.
+    @MainActor static func signIn(for route: NotificationRoute, hubs: URL) async -> (title: String, body: String)? {
+        guard let directory = PushTopic.directory(of: route.topic, in: hubs),
+              case .bots(let bots)? = try? await HubPairing(directory: directory, deviceName: "").request(.bots),
+              let bot = bots.first(where: { $0.conversationID == route.conversation && $0.owner == nil }) else { return nil }
+        // Without a pause someone has signed in meanwhile.
+        return bot.pause.map { (bot.draft.name, $0.shown()) }
     }
 
     /// The held call whose ping the Hub took back, once decided on any device: no longer pending here. Nil when the

@@ -6,6 +6,7 @@
 
 - A bot’s page has Activity, next to Tools, to see what the bot is doing on its Hub.
 - Choose Hide Suspended Bots in Settings to move bots and groups you have suspended into a Suspended section at the end of the list. They come back when they have a new message, and search still finds them.
+- Get alerts for new replies from a Noodle Server while Noodle is closed, once its owner turns them on. Turn them off for a Hub on its page in Settings.
 - When a noodlet on your Mac asks for permission, you can answer in Approvals, also when this iPhone reaches the bot only through a Hub you share it on. Turn it on for that Hub in Noodle on the Mac.
 
 ### Fixed

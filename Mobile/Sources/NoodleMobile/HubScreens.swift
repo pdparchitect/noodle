@@ -655,6 +655,8 @@ struct ProfileView: View {
     let pairing: HubPairing
     var chats: HubChats? = nil
     @State private var leaving = false
+    /// What the person chose just now; nil shows what is kept.
+    @State private var alerts: Bool?
     @State private var pairingDevice = false
     @State private var showingArchived = false
     @State private var editingPicture = false
@@ -708,6 +710,16 @@ struct ProfileView: View {
             }
             if let error = pairing.error {
                 Section { Text(error).foregroundStyle(.orange) }
+            }
+            if pairing.status?.repliesThroughPush == true {
+                Section {
+                    Toggle("Alerts While Away", isOn: Binding(get: { alerts ?? ReplyAlerts.isOn(in: pairing.directory) }, set: {
+                        alerts = $0
+                        CallPushes.shared.setAlerts($0, for: pairing)
+                    }))
+                } footer: {
+                    Text("Tells you of new replies while Noodle is closed. Noodle Push and Apple pass the alert on, but can’t see who wrote or what.")
+                }
             }
             if let chats, !chats.archivedThreads.isEmpty {
                 Section {
@@ -765,6 +777,7 @@ struct ProfileView: View {
                 let suggested = ShareTargets.load(in: pairing.directory).map(\.key)
                 Task { await ConversationSuggestions.forget(suggested) }
                 chats?.forgetSaves()
+                CallPushes.shared.leaving(pairing)
                 hubs.leave(pairing)
             }
         } message: {
