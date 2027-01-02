@@ -164,7 +164,7 @@ import WinUI
             targets[group.id] = destination(group)
         }
         let visible = groups.filter { targets[$0.id] != nil }
-        return BotGroups.list(for: bot, in: visible, members: \.draft.botIDs, archivedAt: \.archivedAt,
+        return ProfileGroups.list(for: bot, in: visible, members: \.draft.botIDs, archivedAt: \.archivedAt,
                               lastMessageDate: { targets[$0.id]?.1 ?? $0.createdAt }).compactMap { group in
             guard let (chat, date) = targets[group.id] else { return nil }
             return Membership(id: group.id, chat: chat, title: HubThread.group(group).name, date: date)
@@ -220,7 +220,7 @@ import WinUI
             }
             rows.children.append(row)
         }
-        if BotGroups.showsInline(count: groups.count) {
+        if ProfileGroups.showsInline(count: groups.count) {
             let label = TextBlock()
             label.text = title
             actions.children.append(label)

@@ -25,7 +25,7 @@ import Testing
         #expect(rows() == [first, second].map { "hub/" + $0.id.uuidString })
         first.draft.botIDs = []
         #expect(rows() == ["hub/" + second.id.uuidString])
-        #expect(BotGroups.showsInline(count: 3))
-        #expect(!BotGroups.showsInline(count: 4))
+        #expect(ProfileGroups.showsInline(count: 3))
+        #expect(!ProfileGroups.showsInline(count: 4))
     }
 }

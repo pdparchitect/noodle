@@ -5,7 +5,7 @@ import Foundation
 
 /// Groups on a bot's card. The host supplies only the person's own visible groups
 /// in the bot's ID space, never the bot's view of other people's conversations.
-public enum BotGroups {
+public enum ProfileGroups {
     public static func list<Group: Identifiable>(
         for bot: UUID, in groups: [Group], members: (Group) -> [UUID],
         archivedAt: (Group) -> Date?, lastMessageDate: (Group) -> Date

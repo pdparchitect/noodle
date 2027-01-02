@@ -1021,7 +1021,7 @@ enum WidgetLibraryState {
 
     /// Only this person's conversations on this Hub, regardless of the selected space or pins.
     func groups(for bot: UUID) -> [LinkGroup] {
-        BotGroups.list(for: bot, in: groups, members: { $0.draft.botIDs }, archivedAt: { $0.archivedAt },
+        ProfileGroups.list(for: bot, in: groups, members: { $0.draft.botIDs }, archivedAt: { $0.archivedAt },
                        lastMessageDate: { recency(of: $0) })
     }
 
@@ -5243,7 +5243,7 @@ struct AgentProfile: View {
 
     var body: some View {
         let groups = canOpen ? chats.groups(for: bot.id) : []
-        let inline = BotGroups.showsInline(count: groups.count)
+        let inline = ProfileGroups.showsInline(count: groups.count)
         let showingList = expanded && !inline && !groups.isEmpty
         ScrollViewReader { reader in
             ScrollView {

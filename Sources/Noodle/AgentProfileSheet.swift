@@ -14,7 +14,7 @@ extension NoodleStore {
     func profileGroups(of bot: UUID) -> [BotConversation] {
         guard agents.contains(where: { $0.id == bot }) else { return [] }
         let groups = conversations.filter { $0.kind == .group && $0.isShownHere && $0.keptOn == nil }
-        return BotGroups.list(for: bot, in: groups, members: \.participantIDs,
+        return ProfileGroups.list(for: bot, in: groups, members: \.participantIDs,
                               archivedAt: \.archivedAt, lastMessageDate: lastMessageDate(of:))
     }
 
@@ -71,7 +71,7 @@ struct AgentProfileSheet: View {
     }
 
     @ViewBuilder private func groupSection(_ groups: [BotConversation]) -> some View {
-        if BotGroups.showsInline(count: groups.count) {
+        if ProfileGroups.showsInline(count: groups.count) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Groups (\(groups.count))").font(.headline)
                 ForEach(groups) { groupRow($0) }

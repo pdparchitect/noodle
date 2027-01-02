@@ -5,7 +5,7 @@ import Foundation
 import HubWire
 import XCTest
 
-final class BotGroupsTests: XCTestCase {
+final class ProfileGroupsTests: XCTestCase {
     private struct Group: Identifiable {
         var id = UUID()
         let members: [UUID]
@@ -20,7 +20,7 @@ final class BotGroupsTests: XCTestCase {
         let archived = Group(members: [bot], last: now, archived: now)
         let unrelated = Group(members: [other], last: now)
         var read = Set<UUID>()
-        let groups = BotGroups.list(for: bot, in: [old, archived, unrelated, recent], members: \.members,
+        let groups = ProfileGroups.list(for: bot, in: [old, archived, unrelated, recent], members: \.members,
                                     archivedAt: \.archived, lastMessageDate: { read.insert($0.id); return $0.last })
         XCTAssertEqual(groups.map(\.id), [recent.id, old.id])
         XCTAssertEqual(read, [recent.id, old.id])
@@ -30,12 +30,12 @@ final class BotGroupsTests: XCTestCase {
         let bot = UUID(), now = Date()
         let a = Group(members: [bot], last: now), b = Group(members: [bot], last: now)
         func ids(_ groups: [Group]) -> [UUID] {
-            BotGroups.list(for: bot, in: groups, members: \.members, archivedAt: \.archived, lastMessageDate: \.last).map(\.id)
+            ProfileGroups.list(for: bot, in: groups, members: \.members, archivedAt: \.archived, lastMessageDate: \.last).map(\.id)
         }
         XCTAssertEqual(ids([a, b]), ids([b, a]))
     }
 
     func testOneThroughThreeAppearWithoutOpeningTheList() {
-        XCTAssertEqual((0...5).filter { BotGroups.showsInline(count: $0) }, [1, 2, 3])
+        XCTAssertEqual((0...5).filter { ProfileGroups.showsInline(count: $0) }, [1, 2, 3])
     }
 }
