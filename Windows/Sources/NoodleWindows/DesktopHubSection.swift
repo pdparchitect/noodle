@@ -133,6 +133,7 @@ import WinUI
             <StackPanel Spacing="4">
               <TextBlock Text="Addresses" Style="{StaticResource BodyStrongTextBlockStyle}"/>
               <TextBlock x:Name="Endpoints" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+              <TextBlock x:Name="PortNotice" TextWrapping="Wrap" Visibility="Collapsed"/>
             </StackPanel>
             <TextBox x:Name="Address" Header="Remote address (optional)"/>
             <TextBlock Text="Use an address that already reaches this PC. Noodle won’t open a port on your router."
@@ -147,6 +148,11 @@ import WinUI
         address.placeholderText = "example.com:\(port)"
         address.text = link.manualAddress
         (Xaml.find(dialog, "Endpoints") as TextBlock).text = link.endpoints.map(\.description).joined(separator: "\n")
+        if let notice = link.portNotice {
+            let shown: TextBlock = Xaml.find(dialog, "PortNotice")
+            shown.text = notice
+            shown.visibility = .visible
+        }
         let choices = link.uploadLimitChoices
         for bytes in choices { limit.items.append("\(bytes / 1_000_000) MB") }
         limit.selectedIndex = Int32(choices.firstIndex(of: link.uploadLimit) ?? 0)

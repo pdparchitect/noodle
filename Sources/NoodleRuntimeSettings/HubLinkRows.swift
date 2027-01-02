@@ -31,6 +31,11 @@ public struct HubLinkRows<Extra: View>: View {
         } else {
             status
         }
+        if let notice = link.portNotice {
+            Label(notice, systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         extra
         LabeledContent {
             HStack(spacing: 4) {

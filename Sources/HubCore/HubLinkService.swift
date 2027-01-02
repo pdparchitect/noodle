@@ -100,8 +100,12 @@ import ProductIdentity
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
     @ObservationIgnored private let port: UInt16
-    /// Keep an alternate port once paired devices have been told where to find this Hub.
+    /// The port the Hub moved to when its usual one was taken. Devices paired then may know only that one, so it stays open
+    /// beside the usual one after the way back, until each of them has been here since `returned`.
     @ObservationIgnored private var alternatePort: UInt16?
+    @ObservationIgnored private var returned: Date?
+    /// The usual port, while another program has it and the Hub listens elsewhere.
+    public private(set) var takenPort: UInt16?
     @ObservationIgnored private let localEndpoints: (UInt16) -> [LinkEndpoint]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listen: LinkListen
@@ -156,6 +160,7 @@ import ProductIdentity
         var uploadLimit: Int?
         var name: String?
         var alternatePort: UInt16?
+        var returned: Date?
     }
 
     public init(hubName: String, directory: URL, access: HubAccess, profiles: HarnessProfilesController,
@@ -223,6 +228,7 @@ import ProductIdentity
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
         alternatePort = settings?.alternatePort
+        returned = settings?.returned
         bots?.placeName = hubName
         noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
@@ -264,10 +270,14 @@ import ProductIdentity
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
             let identity = try identity.get()
-            let preferredPort = alternatePort ?? port
-            var candidate = preferredPort
+            forgetAlternatePort()
+            // The usual port first at each start, then the one it moved to before, then any. Addresses someone chose are never
+            // replaced by others: taken, they are an error.
+            var tries = [[port] + (alternatePort.map { [$0] } ?? []), [port], alternatePort.map { [$0] } ?? [], [0]].filter { !$0.isEmpty }
+            if alternatePort == nil { tries.remove(at: 1) }
             while true {
-                let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: candidate)])
+                let ports = tries.removeFirst()
+                let policy = networkPolicy ?? LinkNetwork(bindings: ports.map { .init(interface: "all", port: $0) })
                 let bindings = try policy.resolve(interfaces: interfaces())
                 let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
                     await self?.reply(to: request, from: key) ?? .response(Data())
@@ -275,17 +285,13 @@ import ProductIdentity
                 self.server = server
                 do {
                     try await server.start()
-                } catch LinkListenError.addressInUse where networkPolicy == nil && candidate != 0 {
+                } catch LinkListenError.addressInUse where networkPolicy == nil && !tries.isEmpty {
                     guard listenerGeneration == ticket else { return }
-                    candidate = 0
                     continue
                 }
                 guard listenerGeneration == ticket else { server.stop(); return }
-                let boundPort = server.port ?? candidate
-                if networkPolicy == nil, candidate != preferredPort, boundPort != 0 {
-                    alternatePort = boundPort
-                    saveSettings()
-                }
+                let boundPort = server.port ?? ports[0]
+                if networkPolicy == nil { noteListening(on: boundPort) }
                 state = .listening(port: boundPort)
                 watchNetwork()
                 publishAddresses()
@@ -299,6 +305,33 @@ import ProductIdentity
             return
         }
         await openRouterPort()
+    }
+
+    /// Keeps where the Hub moved to, or that it is back.
+    private func noteListening(on bound: UInt16) {
+        let before = (alternatePort, returned)
+        if port == 0 || bound == port {
+            takenPort = nil
+            if alternatePort != nil { returned = returned ?? now() }
+        } else {
+            (takenPort, alternatePort, returned) = (port, bound, nil)
+        }
+        if before != (alternatePort, returned) { saveSettings() }
+    }
+
+    /// Back on its usual port, the Hub needs the other one no longer once every device has heard where it is.
+    private func forgetAlternatePort() {
+        guard let returned, access.devices.allSatisfy({ ($0.lastSeen ?? .distantPast) > returned }) else { return }
+        (alternatePort, self.returned) = (nil, nil)
+        saveSettings()
+    }
+
+    /// What to tell whoever keeps the Hub while it listens on another port than its usual one.
+    public var portNotice: String? {
+        guard let takenPort, case .listening(let current) = state else { return nil }
+        let moved = "Another program had port \(takenPort) when the Hub started, so it uses port \(current) for now. It tries \(takenPort) again at each start."
+        guard !manualAddress.isEmpty else { return moved }
+        return moved + " If you opened a port on your router yourself, it still leads to \(takenPort). Open \(current) there too, or end the other program and start the Hub again."
     }
 
     public func stop() {
@@ -316,6 +349,7 @@ import ProductIdentity
         server = nil
         network?.stop()
         networkPath = nil
+        takenPort = nil
         state = .stopped
         publishAddresses()
     }
@@ -340,7 +374,7 @@ import ProductIdentity
     public var manualEndpoint: LinkEndpoint? { LinkEndpoint(text: manualAddress, defaultPort: listeningPort) }
 
     private var listeningPort: UInt16 {
-        if case .listening(let port) = state { port } else { alternatePort ?? port }
+        if case .listening(let port) = state { port } else { returned == nil ? alternatePort ?? port : port }
     }
 
     /// Noodle checks in every minute while it runs, so a device quiet for longer is gone.
@@ -1897,7 +1931,7 @@ import ProductIdentity
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                            addressLookup: addressLookup, alerts: alertsThroughPush ? true : nil, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                                                            addressLookup: addressLookup, alerts: alertsThroughPush ? true : nil, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort, returned: returned)),
                               to: directory.appendingPathComponent("link.json"))
     }
 }

@@ -9,6 +9,7 @@
 ### Fixed
 
 - A noodlet someone shared shows the picture its author gave it.
+- When another program has the Hub’s port, Settings now says so and which port the Hub uses meanwhile. At the next start, the Hub returns to its usual port if it’s free. Devices that only know the other port still find it.
 
 ## [0.87.0] - 2027-01-02
 
