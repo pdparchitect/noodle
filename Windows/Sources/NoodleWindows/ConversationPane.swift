@@ -708,7 +708,7 @@ import WinUI
         case .earlier: return earlierMessages(in: id)
         case .caption(_, let text): return carded(notice(text), notice: true)
         case .message(let message):
-            let item = message.isNotice ? carded(notice(message.body), notice: true) : carded(self.row(for: message, in: id), notice: false)
+            let item = message.isNotice ? carded(notice(message, in: id), notice: true) : carded(self.row(for: message, in: id), notice: false)
             guard message.id == highlighted else { return item }
             let wrapper = Xaml.load("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
@@ -1537,6 +1537,37 @@ import WinUI
             try await source.setReaction(replacement, present: true, on: message, in: id, part: part)
             try await source.setReaction(emoji, present: false, on: message, in: id, part: part)
         }
+    }
+
+    private func notice(_ message: ShownMessage, in id: String) -> UIElement {
+        let text = notice(message.body)
+        guard message.canKeepLonger else { return text }
+        let stack = StackPanel()
+        stack.spacing = 4
+        stack.children.append(text)
+        let button = Button()
+        button.content = "Keep Longer"
+        button.horizontalAlignment = .center
+        let menu = MenuFlyout()
+        let choices: [(String, LinkGroupArchiveSchedule)] = [
+            ("After 1 Day", .oneDay), ("After 1 Week", .oneWeek), ("Never Archive Automatically", .never)
+        ]
+        for (label, schedule) in choices {
+            let item = MenuFlyoutItem()
+            item.text = label
+            item.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.shown?.id == id else { return }
+                    self.perform { [source = self.source] in
+                        try await source.keepLonger(schedule, warning: message.id, in: id)
+                    }
+                }
+            }
+            menu.items.append(item)
+        }
+        button.flyout = menu
+        stack.children.append(button)
+        return stack
     }
 
     private func notice(_ text: String) -> UIElement {

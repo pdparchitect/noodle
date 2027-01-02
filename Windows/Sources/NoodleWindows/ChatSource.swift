@@ -48,6 +48,7 @@ import NoodleRuntime
     /// The reactions offered on a message; none where they cannot be changed.
     var reactions: [String] { get }
     /// Adds the person's reaction, or takes it back.
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws
     func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart?) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
@@ -79,6 +80,10 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        throw LinkError("This conversation is unavailable.")
+    }
+
     func toolHost(in id: String) -> (any ToolRequestHost)? { nil }
 
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
@@ -403,6 +408,7 @@ struct ShownMessage: Equatable {
     /// The private share its card shows.
     var share: ShownShare? = nil
     var toolRequest: ShownToolRequest? = nil
+    var canKeepLonger = false
 }
 
 /// A message's private share, as its bot lists it; nil inside once it is no longer listed.
@@ -647,6 +653,9 @@ struct ShownReaction: Equatable {
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
     func stop(_ id: String) async throws { try await owner(id).stop(id) }
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        try await owner(id).keepLonger(schedule, warning: warning, in: id)
+    }
     func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart?) async throws {
         try await owner(id).setReaction(emoji, present: present, on: message, in: id, part: part)
     }

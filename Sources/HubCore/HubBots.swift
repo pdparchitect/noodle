@@ -59,6 +59,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
     /// Whether this Hub holds its suspended bots itself. On the owner's own Mac, Noodle does, for every bot there.
     public var appliesSuspensions = false
+
+    /// Windows runs its personal workspace through HubBots. The Mac already
+    /// schedules its own groups in NoodleStore, so it leaves this off.
+    public var schedulesPersonalGroups = false
     /// Chooses a face for each of these names, none of those worn already, for the bots kept here that nobody chose an
     /// icon for: Noodle's drawn faces, `BotFaces.faces(for:avoiding:)`, set before `start` or `watch` by a host that has
     /// them. Nil leaves the bots their symbols: on Noodle Server, which has none, and in Noodle, which gives them itself.
@@ -876,11 +880,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return group(try repository.loadConversations().first { $0.id == conversation.id } ?? conversation)
     }
 
-    /// A personal Windows Hub has no archive timer yet. A paired device
-    /// can still have an earlier capability response when it sends an edit.
+    /// The Windows app and its paired devices rely on the same timer.
+    /// A paired device can still have stale status when it sends an edit.
     var schedulesGroupArchive: Bool {
         #if os(Windows)
-        !access.isPersonal
+        runsGroupClock
         #else
         true
         #endif
@@ -2463,8 +2467,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         noteLocations(among: agents)
     }
 
+    private var runsGroupClock: Bool { !access.isPersonal || schedulesPersonalGroups }
+
     private func checkGroupArchivesOnStart() {
-        guard !access.isPersonal, let agents = try? repository.loadAgents(),
+        guard runsGroupClock, let agents = try? repository.loadAgents(),
               let conversations = try? repository.loadConversations() else { return }
         checkGroupArchives(agents: agents, conversations: conversations)
     }
@@ -2472,7 +2478,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Use the same wall-clock check on startup, after sleep and as a participant finishes work.
     /// The personal Mac runs its own check. A device's copy never runs a second clock.
     private func checkGroupArchives(agents: [AgentRecord], conversations: [BotConversation]) {
-        guard !access.isPersonal, Date() >= retryGroupCheckAfter else { return }
+        guard runsGroupClock, Date() >= retryGroupCheckAfter else { return }
         do {
             let result = try repository.checkGroupArchives(keeps: { $0.guest == nil && $0.keptOn == nil }, isWorking: { group in
                 agents.contains { group.participantIDs.contains($0.id) && self.phase(of: $0) == .working }
@@ -2493,7 +2499,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             owners.forEach { onChange?($0, .groupsChanged) }
             onBotsEdited?()
-            wake(warned, among: agents)
+            if access.isPersonal {
+                let participants = agents.filter { warned.contains($0.id) && $0.archivedAt == nil && access.runsHere($0.id) }
+                if !participants.isEmpty { runtime.notify(participants, repository: repository) }
+            } else {
+                wake(warned, among: agents)
+            }
             try restartBots(restart)
         } catch {
             retryGroupCheckAfter = Date().addingTimeInterval(60)

@@ -138,6 +138,9 @@ import WinUI
         case .group(let group):
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
+            if group.archivedAt == nil, let date = group.archiveAt {
+                line("Subtitle", GroupArchiveChoice.detail(date))
+            }
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
             action("Edit…") { [self] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
             if let export { action("Export…") { export(group.id) } }
