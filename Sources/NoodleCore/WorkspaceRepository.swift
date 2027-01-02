@@ -773,8 +773,10 @@ public struct WorkspaceRepository: Sendable {
     /// untouched with why, so one bot never keeps the others from loading.
     public func loadAgentsSettingAside() throws -> (agents: [AgentRecord], setAside: [SetAsideAgent]) {
         try prepare()
-        let packages = try FileManager.default.contentsOfDirectory(at: agentsURL, includingPropertiesForKeys: nil,
-                                                                   options: [.skipsHiddenFiles])
+        // Named as `storage(for:)` names them: a listing may spell out a link on the way, such as /var, and the caches below
+        // would take the two for different files.
+        let packages = try FileManager.default.contentsOfDirectory(at: agentsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .map { agentsURL.appendingPathComponent($0.lastPathComponent, isDirectory: true) }
         var agents: [AgentRecord] = []
         var setAside: [SetAsideAgent] = []
         let root = rootURL.path, parent = agentsURL.path
