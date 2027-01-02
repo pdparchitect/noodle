@@ -264,7 +264,7 @@ private struct SidebarList: View {
         } else {
             conversationRow(conversation, underSuspended: underSuspended)
                 .tag(SidebarSelection.conversation(conversation.id))
-                .contextMenu { menu(for: conversation) }
+                .contextMenu { OpenedMenu { menu(for: conversation) } }
         }
     }
 
@@ -289,7 +289,7 @@ private struct SidebarList: View {
                 store.selectedConversationID = conversation.id
                 DispatchQueue.main.async(execute: focusComposer)
             }
-            .contextMenu { menu(for: conversation) }
+            .contextMenu { OpenedMenu { menu(for: conversation) } }
     }
 
     @ViewBuilder
@@ -369,6 +369,13 @@ private struct SidebarList: View {
             }
         }
     }
+}
+
+/// A menu's items, worked out when it opens: written straight into `contextMenu`, every row's are at each update.
+private struct OpenedMenu<Items: View>: View {
+    @ViewBuilder let items: () -> Items
+
+    var body: some View { items() }
 }
 
 /// What a sidebar row shows. The list works it out, so a message or a status change redraws only the rows it changes.
