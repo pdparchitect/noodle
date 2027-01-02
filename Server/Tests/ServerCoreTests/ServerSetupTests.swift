@@ -23,6 +23,7 @@ final class ServerSetupTests: XCTestCase {
     private final class Machine: SetupConversation, SetupSystem, @unchecked Sendable {
         var answers: [String]
         var allowPush = false
+        var allowAlerts = false
         var said: [String] = []
         var ran: [[String]] = []
         var programs: [String: String]
@@ -51,6 +52,7 @@ final class ServerSetupTests: XCTestCase {
         func ask(_ question: String, default value: String?) -> String {
             said.append(question)
             if question.hasPrefix("Wake sleeping phones") { return allowPush ? "y" : (value ?? "") }
+            if question.hasPrefix("Alert sleeping phones") { return allowAlerts ? "y" : (value ?? "") }
             if question.hasPrefix("Which interface or IP") { return "all" }
             let answer = answers.isEmpty ? "" : answers.removeFirst()
             return answer.isEmpty ? value ?? "" : answer
@@ -310,6 +312,21 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertFalse(machine.said.contains { $0.hasPrefix("Wake sleeping phones") })
         XCTAssertFalse(try ServerConfiguration(contentsOf: paths().configuration).callPush)
         #endif
+    }
+
+    /// Alerts are off unless asked for, and then turned on in the running server.
+    func testSetupTurnsAlertsOnOnlyWhenAsked() throws {
+        for asked in [false, true] {
+            let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"], packages: [])
+            machine.allowAlerts = asked
+            try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
+            let ran = machine.ran.map { $0.joined(separator: " ") }
+            let start = try XCTUnwrap(ran.firstIndex { $0.contains("systemctl enable --now noodled") })
+            let alerts = ran.firstIndex { $0.contains("noodlectl alerts on") }
+            XCTAssertEqual(alerts != nil, asked)
+            if let alerts { XCTAssertGreaterThan(alerts, start) }
+            try? FileManager.default.removeItem(at: paths().configuration)
+        }
     }
 
     func testAFreshMachineEndsWithARunningServerAndAnInvitation() throws {

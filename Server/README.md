@@ -286,6 +286,25 @@ With `push: false` or no setting, connected devices can still ring. If Push is u
 a sleeping phone may miss a call. Reconnecting during the 45-second ring period gives
 only the remaining time. Server does not send a late alert.
 
+## Alerts for sleeping phones
+
+An iPhone that is asleep can hear of a new reply, an approval or a question through Noodle Push. This is off until you
+turn it on:
+
+```
+sudo -u noodled noodlectl alerts on
+```
+
+It takes effect at once, and no bot is stopped. Each iPhone joins when Noodle next connects on it, with a version that
+supports this. `noodlectl alerts` says whether it's on, and `noodlectl alerts off` turns it off and forgets what the
+phones allowed.
+
+The alert itself says only "Something new from your bots". The phone then asks your server for the message and shows
+it. If it can't reach the server, those words stay. Muted groups and Mentions Only count here too.
+
+Noodle Push can see the server address, Hub and device identifiers, the Apple routing token and the time. It can also
+tell that two alerts are about the same chat, but not which one. It can't see who wrote or what.
+
 ## Signing in
 
 Sign the server in to each harness, and to each profile, as the `noodled` account:

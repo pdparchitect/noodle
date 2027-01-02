@@ -2100,6 +2100,26 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.replyPush" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "replyPush" : {
+        "_0" : {
+          "callKey" : "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+          "grant" : {
+            "alerts" : true,
+            "deviceKey" : "BFUPRxAD89+Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA/0tcAbP/oZarH7MnA2uOY=",
+            "exp" : 1701209600,
+            "hubKey" : "BG/wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW/AdxT9sCwx+7ni0DG/30lqW4igrmJzvccFEo=",
+            "sealed" : "AQID",
+            "sig" : "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWg=="
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.saveConnection" : {
     "fetchesPictures" : true,
     "request" : {
@@ -4302,6 +4322,44 @@
         "suspendsBots" : true,
         "userID" : "00000000-0000-0000-0000-0000000000C0",
         "userName" : "Ada"
+      }
+    }
+  },
+  "response.status.alerting" : {
+    "status" : {
+      "_0" : {
+        "browsesComputerFiles" : false,
+        "canPairDevices" : false,
+        "canShareBots" : false,
+        "endpoints" : [
+
+        ],
+        "explainsPauses" : false,
+        "harnesses" : [
+
+        ],
+        "hasLibrary" : false,
+        "hostsGroupMembers" : false,
+        "hubName" : "Hub",
+        "isAdmin" : false,
+        "keepsAnnotations" : false,
+        "mutesGroups" : false,
+        "notifiesMentions" : false,
+        "offersBrowsers" : true,
+        "offersComputers" : true,
+        "offersNoodlets" : true,
+        "opensComputerTerminals" : false,
+        "planName" : "",
+        "protocolVersion" : 1,
+        "repliesThroughPush" : true,
+        "replyPushExpiresAt" : 1700086400,
+        "ringsThroughPush" : false,
+        "showsActivity" : false,
+        "signsInToBrowsers" : false,
+        "stopsBots" : false,
+        "streamsNoodlets" : true,
+        "suspendsBots" : false,
+        "userName" : ""
       }
     }
   },

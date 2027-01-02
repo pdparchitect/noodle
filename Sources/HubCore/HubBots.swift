@@ -2869,16 +2869,27 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// How many of the bots' replies its owner has not read that notify them: every one, those naming them in Mentions
     /// only, none muted. What a device away hears of.
     public func notifyingUnread(in conversationID: UUID, for userID: UUID) throws -> Int {
-        guard let user = access.users.first(where: { $0.id == userID }),
-              let conversation = try repository.loadConversations().first(where: { $0.id == conversationID }) else {
-            return try unread(in: conversationID)
+        try notifyingReplies(in: conversationID, for: userID).count
+    }
+
+    /// Those replies, oldest first.
+    func notifyingReplies(in conversationID: UUID, for userID: UUID) throws -> [UUID] {
+        let mark = readMarks[conversationID] ?? .distantPast
+        var level = LinkNotifications.all, name = ""
+        if let user = access.users.first(where: { $0.id == userID }),
+           let conversation = try repository.loadConversations().first(where: { $0.id == conversationID }) {
+            level = notifications(of: conversation, for: user)
+            name = mentionName(of: user)
         }
-        let level = notifications(of: conversation, for: user)
-        guard level != .all else { return try unread(in: conversationID) }
-        let mark = readMarks[conversationID] ?? .distantPast, name = mentionName(of: user)
         return try repository.loadMessages(conversationID: conversationID).filter {
-            if case .agent = $0.author { $0.createdAt > mark && level.notifies($0.body, name: name) } else { false }
-        }.count
+            if case .agent = $0.author { $0.createdAt > mark && (level == .all || level.notifies($0.body, name: name)) } else { false }
+        }.map(\.id)
+    }
+
+    /// Every conversation devices see, with whom it is.
+    func conversationsByPerson() -> [(UUID, UUID)] {
+        guard let agents = try? repository.loadAgents(), let conversations = try? repository.loadConversations() else { return [] }
+        return owned(conversations, among: agents).map { ($0.0.id, $0.1) }
     }
 
     /// The name that mentions the user: as the Hub lists them, or on This Mac as a Hub the Mac account's full name.

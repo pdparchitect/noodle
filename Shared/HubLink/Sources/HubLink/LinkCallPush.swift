@@ -8,17 +8,27 @@ import PushWire
 extension HubPairing {
     /// The phone's VoIP or widget token for Noodle Push, signed with the key this device paired with this Hub. Each
     /// Hub gets a token sealed for its own key, so Hubs still cannot tell they share a device.
-    public func pushRegistration(token: Data, environment: PushAPNsEnvironment, widgets: Bool = false, now: Date = Date()) throws -> PushRegistration {
+    public func pushRegistration(token: Data, environment: PushAPNsEnvironment, widgets: Bool = false, alerts: Bool = false, now: Date = Date()) throws -> PushRegistration {
         try PushRegistration.signed(token: token, environment: environment, timestamp: Int64(now.timeIntervalSince1970),
-                                    widgets: widgets, by: identity().privateKey)
+                                    widgets: widgets, alerts: alerts, by: identity().privateKey)
     }
 
     /// Lets this Hub ring the phone or request widget refreshes through Noodle Push until `expiresAt`, with the token Push sealed for
     /// `pushRegistration`.
-    public func callGrant(sealed: Data, expiresAt: Date, widgets: Bool = false) throws -> CallGrant {
+    public func callGrant(sealed: Data, expiresAt: Date, widgets: Bool = false, alerts: Bool = false) throws -> CallGrant {
         guard let hub else { throw LinkError("This device has not joined a Noodle Hub.") }
         return try CallGrant.signed(sealed: sealed, hubKey: hub.key.x963, expiresAt: Int64(expiresAt.timeIntervalSince1970),
-                                    widgets: widgets, by: identity().privateKey)
+                                    widgets: widgets, alerts: alerts, by: identity().privateKey)
+    }
+
+    /// The note for Noodle Push that ends every grant this device gave this Hub, to sign before leaving it, as the key goes
+    /// with it; or, joined again under the same key, with `back` the one that lifts it. `sealed` is any token Push sealed
+    /// for this Hub. The device keeps the note until it ends and posts it again if the Hub still reaches it.
+    public func pushRevocation(sealed: Data, back: Bool = false, now: Date = Date()) throws -> PushRevocation {
+        guard let hub else { throw LinkError("This device has not joined a Noodle Hub.") }
+        return try PushRevocation.signed(sealed: sealed, hubKey: hub.key.x963,
+                                         expiresAt: back ? 0 : Int64(now.addingTimeInterval(LinkCallPush.grantLifetime).timeIntervalSince1970),
+                                         timestamp: Int64(now.timeIntervalSince1970), by: identity().privateKey)
     }
 
     private struct WidgetHub: Codable {
