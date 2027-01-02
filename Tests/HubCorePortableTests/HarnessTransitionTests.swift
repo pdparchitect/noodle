@@ -58,7 +58,8 @@ import XCTest
         func notify(immediately: Bool) -> UUID { notifications += 1; return UUID() }
         func promoteNotification(_ id: UUID) {}
         func heartbeat() {}
-        func wake() {}
+        var wakes = 0
+        func wake() { wakes += 1 }
         func organize() {}
     }
     @MainActor final class Factory {
@@ -418,6 +419,102 @@ import XCTest
         }
         XCTAssertFalse(ClaudeProtocol.isAuthenticationFailure(
             "You've hit your limit. For additional usage, run /login to switch to an API usage-billed account."))
+    }
+
+    /// Passes the time, then lets whatever that started finish.
+    private func reviewTasks(_ f: Fixture, after seconds: TimeInterval) async throws {
+        f.clock.date += seconds
+        f.runtime.checkTaskReviews(repository: f.repository)
+        // Tasks and wakes are read and written off the main thread.
+        for _ in 0..<15 {
+            try await Task.sleep(for: .milliseconds(10))
+            f.runtime.checkWakes(repository: f.repository)
+        }
+    }
+    private func idleBot(_ f: Fixture) async throws -> Process {
+        let process = try f.start()
+        process.canReceiveHeartbeat = true
+        try await reviewTasks(f, after: 0)
+        return process
+    }
+
+    func testAnIdleBotReviewsItsOldTasksAtMostOnceADay() async throws {
+        let f = try fixture(), process = try await idleBot(f), id = f.agent.id, made = f.clock.date
+        f.runtime.configureHeartbeats(enabled: false)
+        let old = try f.repository.addTask(agentID: id, title: "Find a venue", now: made)
+        let kept = try f.repository.addTask(agentID: id, title: "Watch the build", now: made)
+        try await reviewTasks(f, after: 86_400)
+        XCTAssertEqual(process.wakes, 0, "Nothing is old yet, so no turn is spent")
+        let fresh = try f.repository.addTask(agentID: id, title: "Book the train", now: f.clock.date)
+        try await reviewTasks(f, after: 86_400)
+        XCTAssertEqual(process.wakes, 1)
+        let notes = try f.repository.listWakes(agentID: id).due.map(\.note)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(notes[0].contains("- \(old.id): Find a venue (open, unchanged for 2 days)"), notes[0])
+        XCTAssertTrue(notes[0].contains(kept.id.uuidString))
+        XCTAssertFalse(notes[0].contains(fresh.id.uuidString))
+        _ = try f.repository.updateTask(agentID: id, id: old.id, state: .dropped, now: f.clock.date)
+        for _ in 1...4 { try await reviewTasks(f, after: 5 * 3600) }
+        XCTAssertEqual(process.wakes, 1, "One review a day")
+        try await reviewTasks(f, after: 5 * 3600)
+        XCTAssertEqual(process.wakes, 2)
+        let second = try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note)
+        XCTAssertTrue(second.contains(fresh.id.uuidString))
+        XCTAssertFalse(second.contains(kept.id.uuidString), "Looked at and kept, it waits as long as an old one again")
+        try await reviewTasks(f, after: 86_400)
+        XCTAssertTrue(try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note).contains(kept.id.uuidString))
+    }
+
+    func testABusyBotAndOneTurnedOffGetNoReview() async throws {
+        let f = try fixture(), process = try await idleBot(f)
+        _ = try f.repository.addTask(agentID: f.agent.id, title: "Find a venue", now: f.clock.date)
+        f.runtime.configureTaskReviews(everyDays: 0)
+        try await reviewTasks(f, after: 3 * 86_400)
+        XCTAssertEqual(process.wakes, 0)
+        f.runtime.configureTaskReviews(everyDays: 1)
+        process.canReceiveHeartbeat = false
+        try await reviewTasks(f, after: 600)
+        XCTAssertEqual(process.wakes, 0)
+        process.snapshot.phase = .working; process.launch.onSnapshot(process.snapshot)
+        process.snapshot.phase = .ready; process.launch.onSnapshot(process.snapshot)
+        process.canReceiveHeartbeat = true
+        try await reviewTasks(f, after: 600)
+        XCTAssertEqual(process.wakes, 0, "It answered someone ten minutes ago")
+        try await reviewTasks(f, after: 1800)
+        XCTAssertEqual(process.wakes, 1)
+    }
+
+    func testBotsReviewTheirTasksOneAtATime() async throws {
+        let f = try fixture(), first = try await idleBot(f)
+        let other = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        f.runtime.start(agent: other, repository: f.repository)
+        let second = try XCTUnwrap(f.factory.processes.last)
+        second.canReceiveHeartbeat = true
+        for id in [f.agent.id, other.id] { _ = try f.repository.addTask(agentID: id, title: "Find a venue", now: f.clock.date) }
+        try await reviewTasks(f, after: 2 * 86_400)
+        XCTAssertEqual(first.wakes + second.wakes, 1)
+        try await reviewTasks(f, after: 60)
+        XCTAssertEqual(first.wakes + second.wakes, 1)
+        try await reviewTasks(f, after: 5 * 60)
+        XCTAssertEqual([first.wakes, second.wakes], [1, 1])
+    }
+
+    func testAReviewSaysWhomATaskWaitsFor() throws {
+        let f = try fixture(), id = f.agent.id, made = f.clock.date
+        let ada = try f.repository.createAgent(named: "Ada").agent, bob = try f.repository.createAgent(named: "Bob").agent
+        for (title, author) in [("Pick a date", .user), ("Ask Ada", .agent(ada.id)), ("Ask Bob", .agent(bob.id))] as [(String, MessageAuthor)] {
+            let task = try f.repository.addTask(agentID: id, title: title, now: made)
+            _ = try f.repository.updateTask(agentID: id, id: task.id, state: .waiting, waitingOn: author, now: made)
+        }
+        _ = try f.repository.setAgentArchived(true, agentID: bob.id)
+        let review = try XCTUnwrap(f.repository.taskReview(of: [ada.id, id], reviewed: [:], now: made + 5 * 86_400))
+        XCTAssertEqual(review.agentID, id, "Ada has no tasks")
+        XCTAssertEqual(review.taskIDs.count, 3)
+        XCTAssertTrue(review.note.contains("Pick a date (waiting on your user, unchanged for 5 days)"), review.note)
+        XCTAssertTrue(review.note.contains("Ask Ada (waiting on Ada, unchanged for 5 days)"))
+        XCTAssertTrue(review.note.contains("Ask Bob (waiting on Bob, who is archived, unchanged for 5 days)"))
+        XCTAssertNil(f.repository.taskReview(of: [id], reviewed: Dictionary(uniqueKeysWithValues: review.taskIDs.map { ($0, made + 4 * 86_400) }),
+                                             now: made + 5 * 86_400))
     }
 
     func testPrimaryReturnDoesNotOverrideAPausedSafetyStop() throws {

@@ -85,6 +85,7 @@ import NoodleRuntime
         #endif
         // The file's heartbeat, whatever the runtime kept from before.
         runtime.configureHeartbeats(enabled: configuration.heartbeat != nil, intervalMinutes: configuration.heartbeat ?? 30)
+        runtime.configureTaskReviews(everyDays: configuration.taskReview ?? 0)
         runtime.remoteModels = RemoteModelAccountStore(repository: root)
         runtime.harnessProfiles = repository.harnessProfiles
         usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite"))

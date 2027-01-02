@@ -3586,6 +3586,7 @@ final class NoodleStore {
                 }
                 self.applySuspensions()
                 self.runtime.checkWakes(repository: self.repository)
+                self.runtime.checkTaskReviews(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 if !self.ringingCalls.isEmpty { self.dropCallsOfGoneBots() }
                 if self.connectsServices {

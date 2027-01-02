@@ -368,11 +368,13 @@ import XCTest
         let listen = LinkServer.listen
         #endif
         func hub(_ heartbeat: String) throws -> ServerHub {
-            try ServerHub(configuration: ServerConfiguration(yaml: "data: \(root.path)\nheartbeat: \(heartbeat)\n"), listen: listen)
+            try ServerHub(configuration: ServerConfiguration(yaml: "data: \(root.path)\nheartbeat: \(heartbeat)\ntask-review: \(heartbeat == "off" ? "off" : "3")\n"), listen: listen)
         }
         let every10 = try hub("10").runtime.heartbeatConfiguration
         XCTAssertTrue(every10.isEnabled)
         XCTAssertEqual(every10.intervalMinutes, 10)
+        XCTAssertEqual(try hub("10").runtime.taskReviewDays, 3)
+        XCTAssertEqual(try hub("off").runtime.taskReviewDays, 0)
         XCTAssertFalse(try hub("off").runtime.heartbeatConfiguration.isEnabled)
         XCTAssertTrue(try hub("45").runtime.heartbeatConfiguration.isEnabled, "a later file turns them back on")
     }

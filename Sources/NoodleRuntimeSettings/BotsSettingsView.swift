@@ -50,6 +50,19 @@ public struct BotsSettingsView: View {
                 .disabled(!store.runtime.heartbeatConfiguration.isEnabled)
             }
             Section {
+                Picker("Review old tasks", selection: Binding(
+                    get: { store.runtime.taskReviewDays },
+                    set: { store.runtime.configureTaskReviews(everyDays: $0) }
+                )) {
+                    ForEach(AgentTaskReview.dayOptions(with: store.runtime.taskReviewDays), id: \.self) { days in
+                        Text(AgentTaskReview.dayName(days)).tag(days)
+                    }
+                }
+                .pickerStyle(.menu)
+            } footer: {
+                Text("An idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold.")
+            }
+            Section {
                 if agents.isEmpty {
                     Text("No bots")
                         .foregroundStyle(.secondary)
