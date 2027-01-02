@@ -371,7 +371,7 @@ import Darwin
                 return (code, said.joined(separator: "\n"), asked)
             }.value
         }
-        func plan() -> UUID? { hub.access.users.first { $0.id == ada.id }?.plan }
+        func plan() -> Foundation.UUID? { hub.access.users.first { $0.id == ada.id }?.plan }
 
         var result = await run(["plan", "ada", "Guests"], answer: false)
         XCTAssertEqual(result.code, 1)
