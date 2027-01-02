@@ -272,7 +272,7 @@ import ProductIdentity
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
                                                                 status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
-                       pause: row.thread.bot.flatMap(Self.pause),
+                       pause: row.thread.bot.flatMap { Self.pause(of: $0) },
                        suspendedIndefinitely: row.thread.bot?.isSuspendedIndefinitely ?? row.thread.group.map {
                            SuspendedChats.allSuspended(in: $0, members: row.chats.members(of: $0))
                        } ?? false, mutedUnread: mutedUnread)
@@ -280,9 +280,10 @@ import ProductIdentity
 
     /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
     /// for the person's own bot when Kick can start it again, as its profile offers it.
-    private static func pause(of bot: LinkBot) -> ShownChat.Pause? {
+    static func pause(of bot: LinkBot, now: Date = Date()) -> ShownChat.Pause? {
         guard let pause = bot.pause else { return nil }
-        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: .attention,
+        let suspended = bot.suspendedUntil.map { $0 > now } ?? false
+        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: suspended ? .suspended : .attention,
                                kick: pause.kickable && bot.owner == nil ? bot.id : nil)
     }
 
@@ -328,7 +329,7 @@ import ProductIdentity
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false, canSharePrivately: thread.bot.map { $0.owner == nil } ?? false,
-                         pause: thread.bot.flatMap(Self.pause),
+                         pause: thread.bot.flatMap { Self.pause(of: $0) },
                          loadingHistory: !chats.isLoaded && chats.error == nil,
                          mentionable: bots.map { ShownMention(bot: $0.id, name: $0.draft.name, chat: Self.chat(of: $0, on: chats)) })
     }

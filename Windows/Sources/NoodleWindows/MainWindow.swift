@@ -1321,7 +1321,7 @@ import WinUI
             parent.content = "Suspended (\(suspended.count))"
             parent.selectsOnInvoked = false
             for row in suspended {
-                let child = item(for: row, movable: false)
+                let child = item(for: row, inSuspended: true)
                 if row.id == selection { selected = child }
                 parent.menuItems.append(child)
             }
@@ -1354,7 +1354,7 @@ import WinUI
         return item
     }
 
-    private func item(for chat: ChatRow, movable: Bool = true) -> NavigationViewItem {
+    private func item(for chat: ChatRow, inSuspended: Bool = false) -> NavigationViewItem {
         let item = ConversationItem(conversationID: chat.id)
         sidebarItems[chat.id] = item
         // The picture, the name, and on its right when anything was last said there.
@@ -1365,7 +1365,8 @@ import WinUI
         // Under the name: a found message's words, or the line the "…" menu's Line chooses.
         let line = match ? chat.title : chat.detail
         let snippet: TextBlock = Xaml.find(row, "Snippet")
-        if let pause = chat.pause, !match {
+        // Under Suspended, the heading says it already.
+        if let pause = chat.pause, !match, !inSuspended {
             // Why it doesn't answer, in place of that line, in grey for a suspension, orange for a limit that passes and
             // red for a problem, as on the Mac.
             snippet.text = pause.summary
@@ -1396,7 +1397,7 @@ import WinUI
         } else {
             picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         }
-        if movable, chat.isPinned, pinSpaceID != nil { allowMoving(item, row: row) }
+        if !inSuspended, chat.isPinned, pinSpaceID != nil { allowMoving(item, row: row) }
         if chat.isUnread { item.infoBadge = InfoBadge() }
         (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
         if source.canOrganize && (chat.listing != nil || !Self.opensOnItsOwn(chat.id)) && !chat.id.hasPrefix("match/") {

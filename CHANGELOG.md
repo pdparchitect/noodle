@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 - On Mac, Unsuspend, Kick and Sign In over a chat stay readable in a narrow window.
 - A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
 - Noodle stays responsive when you have many bots and chats. On Windows, the app no longer freezes after each message, and chats open faster.
+- On Windows, the status of a suspended bot on a Hub shows in gray instead of red.
 
 ## [0.125.0] - 2027-01-02
 

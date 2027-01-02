@@ -6,6 +6,7 @@ import HubClient
 import HubLink
 import NoodleBrand
 import NoodleCore
+import NoodleRuntime
 import Testing
 @testable import NoodleWindowsApp
 
@@ -65,6 +66,19 @@ struct DesktopSourceTests {
         #expect(sidebar.suspended.isEmpty)
         #expect(sidebar.visible.first?.rows.map(\.id) == rows.reversed().map(\.id))
         #expect(sidebar.visible.first?.rows.first(where: { $0.id == rows[1].id })?.isUnread == false)
+    }
+
+    /// Suspending a bot was its owner's choice, so a Hub's reads quietly, as one on this PC does.
+    @Test func aSuspendedBotOfAHubIsNoProblem() {
+        let now = Date()
+        func tone(_ until: Date?) -> PauseTone? {
+            HubSource.pause(of: LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Ada", provider: "codex"), createdAt: now,
+                                        pause: LinkBotPause(summary: "Paused"), suspendedUntil: until), now: now)?.tone
+        }
+        #expect(tone(.distantFuture) == .suspended)
+        #expect(tone(now.addingTimeInterval(60)) == .suspended)
+        #expect(tone(now.addingTimeInterval(-60)) == .attention)
+        #expect(tone(nil) == .attention)
     }
 
     @Test func onlyIndefinitelySuspendedMembersHideAGroup() {
