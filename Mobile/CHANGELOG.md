@@ -18,6 +18,7 @@
 
 - Open Chat and Call Agent could fail to open Noodle from Spotlight, Shortcuts or the Agent control.
 - Starting a voice message could briefly freeze the screen while the microphone got ready.
+- The bottom of a noodlet was cut off and left a black bar above the home indicator.
 - A category in Library now has Done too, so you can close Library without going back first.
 - Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
 
@@ -30,6 +31,7 @@
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
 - On iPhone and iPad, set a group to archive in a day. Rename it and check that the deadline stays the same. Pick a time a few minutes away, tap Keep Longer on the reminder and check that only the latest reminder offers it. Let the group archive, then bring it back and check that its messages remain and the setting reads Never.
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
+- Open a noodlet with buttons at the bottom. Check that they show in full, upright and sideways, with the buttons shown and hidden.
 - Open a noodlet someone shared with you that uses the internet. Choose Don’t Allow and check that the rest still works. Allow it in Settings and open it again.
 
 ## [0.77.0] - 2027-01-02

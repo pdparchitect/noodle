@@ -906,7 +906,9 @@ struct NoodletButtonsOverlay: ViewModifier {
                     }
                 }
             }
-            .ignoresSafeArea(.container, edges: .top)
+            // Down to the edge too: the page lies under the home indicator and insets itself, so clipping
+            // it to the safe area cut off its last row.
+            .ignoresSafeArea(.container, edges: .vertical)
         }
     }
 
