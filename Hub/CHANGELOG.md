@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Permission questions from noodlets on your Mac reach your other devices through the Hub the bot is shared on, once you turn that on in Noodle on the Mac. Only the bot’s owner sees them.
+
 ### Changed
 
 - Messages reach other devices faster when several people are chatting at once.

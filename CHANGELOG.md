@@ -10,6 +10,7 @@ All notable changes to Noodle are documented here, following
 
 - On Windows, choose when a group archives in New Group or Group Info. Click Keep Longer on the chat reminder to extend or cancel the deadline.
 - On Windows, choose Hide Suspended Bots in the list menu to move bots and groups you have suspended into a Suspended section. They come back when they have a new message, and search still finds them.
+- On Mac, when a noodlet asks for permission, you can also answer on an iPhone that reaches the bot only through a Hub you share it on. Turn it on for a Hub you trust in Settings. Nobody you share the bot with sees the question.
 
 ### Fixed
 

@@ -40,7 +40,7 @@ import XCTest
     let processes: () -> [StandInProcess]
 
     init(_ test: XCTestCase, applets: (any HubNoodletRunning)? = nil, push: (any CallPushTransport)? = nil,
-         separatePins: Bool = false) throws {
+         pushes: (any HubPushPublisher)? = nil, separatePins: Bool = false) throws {
         let root = root
         test.addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let suite = "TestHub.\(UUID())"
@@ -71,7 +71,7 @@ import XCTest
         link = HubLinkService(hubName: "Mac mini", directory: root.appendingPathComponent("Link"),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
                               bots: bots, connections: connections, port: 0, listen: listen, network: nil,
-                              networkPolicy: LinkNetwork(bindings: [.init(interface: "::1", port: 0)]), pushDelay: .zero, callPushes: push)
+                              networkPolicy: LinkNetwork(bindings: [.init(interface: "::1", port: 0)]), pushes: pushes, pushDelay: .zero, callPushes: push)
         test.addTeardownBlock { [link, runtime] in await MainActor.run { link.stop(); runtime.stopAll() } }
     }
 

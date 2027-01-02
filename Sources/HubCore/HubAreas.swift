@@ -109,8 +109,22 @@ extension HubNoodletRunning {
     public var streamOnly: Bool { false }
     public func currentNoodlets() async throws -> [AppletItem] { try await listedNoodlets() }
 
+    /// The owner's answer to a question one of their bots has open, which the runner checks is still open and unchanged.
+    public func answerPermission(bot: UUID, question: UUID, allow: Bool) async throws {
+        var request = AppletRequest(.permissionQuestions)
+        request.agentID = bot
+        request.permissionAnswer = .init(id: question, allow: allow)
+        _ = try await companion(request)
+    }
+
     /// A headless host does not present permission dialogs.
     public func observePermissionQuestions(_ changed: @escaping ([AppletPermissionQuestion]) -> Void) {}
+}
+
+extension LinkNoodletPermission {
+    public init(_ question: AppletPermissionQuestion) {
+        self.init(id: question.id, title: question.title, text: question.text, macOnly: question.macOnly)
+    }
 }
 
 /// Tells the Hub when the network it is on changes, so it can redraw its addresses and reopen the router's port.

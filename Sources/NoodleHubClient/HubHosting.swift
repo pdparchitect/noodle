@@ -58,6 +58,28 @@ import Observation
     @ObservationIgnored public var onMessages: (([UUID]) -> Void)?
     /// What a bot is doing here, for the people it is shared with.
     @ObservationIgnored public var phase: (UUID) -> AgentRuntimePhase? = { _ in nil }
+    /// The permission questions open here, of any bot.
+    @ObservationIgnored public var questions: () -> [LinkHostedQuestion] = { [] }
+    /// Carries out the owner's answer to one, if it is still open and the noodlet has not changed.
+    @ObservationIgnored public var answerQuestion: (LinkHostedDecision) async throws -> Void = { _ in
+        throw LinkError("This permission question is no longer open.")
+    }
+    /// Whether the user lets this Hub show them the questions of bots here and pass on their answers. Only the Hub says who
+    /// answered, so whoever runs it could read them and answer instead: off until the user turns it on, on this Mac, and
+    /// only for the Hub they turned it on for.
+    public var passesQuestions: Bool { trusted != nil && trusted == pairing.hub?.key }
+    private var trusted: LinkPublicKey?
+
+    public func setPassesQuestions(_ passes: Bool) throws {
+        let hub = passes ? pairing.hub?.key : nil
+        if let hub {
+            try JSONEncoder().encode(hub).write(to: trustedURL, options: .atomic)
+        } else if FileManager.default.fileExists(atPath: trustedURL.path) {
+            try FileManager.default.removeItem(at: trustedURL)
+        }
+        trusted = hub
+    }
+
     /// Runs when the bots shared from here, or whom with, changed.
     @ObservationIgnored public var onChange: (() -> Void)?
     /// Whether the Hub is being followed, which `run` waits for.
@@ -66,6 +88,7 @@ import Observation
             guard isConnected != oldValue else { return }
             // What the Hub showed while this Mac was away is told again.
             reported = [:]
+            reportedQuestions = nil
             if isConnected { needsFullSync = true }
         }
     }
@@ -73,6 +96,7 @@ import Observation
     @ObservationIgnored private let pairing: HubPairing
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let url: URL
+    @ObservationIgnored private let trustedURL: URL
     private var entries: [Entry] = []
     /// The person's messages the Hub still shows as not taken, by conversation.
     @ObservationIgnored private var waiting: [UUID: Set<UUID>] = [:]
@@ -81,6 +105,8 @@ import Observation
     @ObservationIgnored private var checkedFrom: [UUID: [Int64]] = [:]
     /// What each bot was last said to be doing.
     @ObservationIgnored private var reported: [UUID: LinkBotPhase] = [:]
+    /// The questions the Hub was last told of; nil until it was told since this Mac connected.
+    @ObservationIgnored private var reportedQuestions: [LinkHostedQuestion]?
     @ObservationIgnored private var needsFullSync = true
     /// This Mac's bots in its user's groups on the Hub, as `HubMirror` last copied them, which stay on the Hub when
     /// shared with nobody.
@@ -97,6 +123,8 @@ import Observation
         self.repository = repository
         url = directory.appendingPathComponent("hosted.json")
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))) ?? []
+        trustedURL = directory.appendingPathComponent("answers-questions.json")
+        trusted = try? JSONDecoder().decode(LinkPublicKey.self, from: Data(contentsOf: trustedURL))
     }
 
     public var hostedAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
@@ -171,6 +199,7 @@ import Observation
         for entry in entries { deleteCopies(of: entry) }
         entries = []
         try? FileManager.default.removeItem(at: url)
+        try? setPassesQuestions(false)
         onChange?()
     }
 
@@ -198,6 +227,7 @@ import Observation
             try await sendEffects()
             try await sendDelivered()
             try await sendPhases()
+            try await sendQuestions()
             error = nil
         } catch {
             needsFullSync = needsFullSync || full
@@ -339,6 +369,40 @@ import Observation
             _ = try await pairing.request(.host(.phase(botID: entry.agent, phase: phase)))
             reported[entry.agent] = phase
         }
+    }
+
+    /// The questions open now of the bots kept on the Hub, which shows them to this Mac's user alone.
+    private func openQuestions() -> [LinkHostedQuestion] {
+        guard passesQuestions else { return [] }
+        let kept = Set(entries.filter { !$0.archived }.map(\.agent))
+        return questions().filter { kept.contains($0.botID) }
+    }
+
+    private func sendQuestions() async throws {
+        let open = openQuestions()
+        // Turned off, it only takes back what the Hub was told.
+        guard pairing.status?.takesHostedQuestions == true, passesQuestions || reportedQuestions != nil,
+              reportedQuestions != open else { return }
+        _ = try await pairing.request(.host(.questions(open)))
+        reportedQuestions = open
+    }
+
+    /// The user's answer from another device. The question must still be the one they saw, and the Hub first confirms
+    /// that they still wait, so one that arrives late changes nothing.
+    public func decide(_ decision: LinkHostedDecision) async {
+        let deadline = ContinuousClock.now + .seconds(decision.secondsLeft)
+        let asked = LinkHostedQuestion(botID: decision.botID, question: decision.question)
+        var outcome = LinkDecisionOutcome.alreadyAnswered
+        if !passesQuestions {
+            outcome = .failed("Your Mac does not take answers through this Hub. Answer there, or turn it on in Noodle’s settings for this Hub.")
+        } else if !asked.question.macOnly, openQuestions().contains(asked) {
+            guard (try? await pairing.request(.host(.claimDecision(id: decision.id)))) != nil, ContinuousClock.now < deadline else { return }
+            do {
+                try await answerQuestion(decision)
+                outcome = .done
+            } catch { outcome = .failed(error.localizedDescription) }
+        }
+        _ = try? await pairing.request(.host(.decided(id: decision.id, outcome: outcome)))
     }
 
     // MARK: Messages
