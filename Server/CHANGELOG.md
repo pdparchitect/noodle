@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A noodlet someone shared shows the picture its author gave it.
+
 ## [0.31.0] - 2027-01-02
 
 ### Added

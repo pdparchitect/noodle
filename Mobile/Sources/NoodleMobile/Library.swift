@@ -517,7 +517,7 @@ private struct LibraryCard: View {
         .overlay(alignment: .topTrailing) {
             if let title = item.sharingAction {
                 Button(title, systemImage: "person.2.badge.plus") { actions.share(item) }
-                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).padding(6)
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).padding(6)
             }
         }
         .contextMenu { LibraryMenu(item: item, actions: actions, open: open) } preview: { LibraryPeek(item: item, picture: image) }

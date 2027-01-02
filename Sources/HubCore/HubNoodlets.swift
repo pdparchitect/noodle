@@ -357,6 +357,9 @@ struct HubSharedNoodlet {
     }
 
     func picture(of id: UUID, for user: HubUser) async throws -> Data? {
+        #if os(macOS) || os(Linux)
+        if let copy = shares.visible(id, to: user.id) { return shares.picture(of: copy) }
+        #endif
         guard !applets.streamOnly else { return nil }
         _ = try await item(id, of: user)
         var request = AppletRequest(.info)

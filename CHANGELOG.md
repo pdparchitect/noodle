@@ -10,6 +10,8 @@ All notable changes to Noodle are documented here, following
 
 - On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
 - On Mac, the sidebar shows that a bot is working on its selected row, too.
+- On Mac, the share button on a noodlet’s card is easy to see on any picture.
+- On Mac, sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.
 
 ## [0.126.0] - 2027-01-02
 

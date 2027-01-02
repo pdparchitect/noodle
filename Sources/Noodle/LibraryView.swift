@@ -384,7 +384,8 @@ struct LibraryCard: View {
                 Button { store.shareNoodlet(item) } label: {
                     Label(action, systemImage: "person.2.badge.plus").labelStyle(.iconOnly)
                 }
-                .buttonStyle(.bordered).buttonBorderShape(.circle).help(action).padding(8)
+                // Glass reads on any picture, dark ones too.
+                .buttonStyle(.glass).buttonBorderShape(.circle).help(action).padding(8)
             }
         }
         .contextMenu { LibraryMenu(item: item) }
