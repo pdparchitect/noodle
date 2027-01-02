@@ -1298,7 +1298,23 @@ import WinUI
             if let more = section.more { items.append(moreItem(more, name: section.title == "Approvals" ? "MoreApprovals" : "MoreTasks")) }
             if let elsewhere = section.elsewhere { items.append(moreItem(elsewhere, name: "OtherSpaces")) }
         }
-        // Archived bots and groups last, folded away until opened.
+        // Suspended ones, then archived ones last, each folded away until opened.
+        if !suspended.isEmpty {
+            let parent = NavigationViewItem()
+            parent.content = "Suspended (\(suspended.count))"
+            parent.selectsOnInvoked = false
+            parent.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE769;"/>"#) as? IconElement
+            for row in suspended {
+                let child = item(for: row, inSuspended: true)
+                if row.id == selection { selected = child }
+                parent.menuItems.append(child)
+            }
+            suspendedItem = parent
+            items.append(parent)
+            parent.isExpanded = suspendedWasOpen || suspended.contains { $0.id == selection }
+        } else {
+            suspendedItem = nil
+        }
         if !archived.isEmpty {
             let parent = NavigationViewItem()
             parent.content = "Archived"
@@ -1315,21 +1331,6 @@ import WinUI
             parent.isExpanded = archivedWasOpen || archived.contains { $0.id == selection }
         } else {
             archivedItem = nil
-        }
-        if !suspended.isEmpty {
-            let parent = NavigationViewItem()
-            parent.content = "Suspended (\(suspended.count))"
-            parent.selectsOnInvoked = false
-            for row in suspended {
-                let child = item(for: row, inSuspended: true)
-                if row.id == selection { selected = child }
-                parent.menuItems.append(child)
-            }
-            suspendedItem = parent
-            items.append(parent)
-            parent.isExpanded = suspendedWasOpen || suspended.contains { $0.id == selection }
-        } else {
-            suspendedItem = nil
         }
         // Settings or Usage stays on screen while the sidebar changes.
         if page != nil { return }
