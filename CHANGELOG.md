@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - On Windows, press Ctrl+Alt+Space in any app to find a bot or group. Open its chat over your work, or type @, its name and a message to send one without leaving the app. Change the keys or turn them off in Settings under Keybindings, which also says when another program uses them.
+- On Windows, see what a bot has been doing, line by line as it works: choose Activity in its profile, or right-click it and choose Show Activity. Works for bots on this PC and your own bots on a Hub.
 
 ### Fixed
 
