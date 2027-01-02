@@ -330,8 +330,19 @@ struct MessageBubble: View {
             VoiceCallCard(store: store, message: message, record: call)
         } else if isSystem {
             // Groups announce member changes; a bot's own conversation, only a change of harness.
-            ConversationNoticeView(text: message.body,
-                                   isDirect: store.conversation(withID: message.conversationID)?.kind == .direct)
+            VStack(spacing: 4) {
+                ConversationNoticeView(text: message.body,
+                                       isDirect: store.conversation(withID: message.conversationID)?.kind == .direct)
+                if store.archiveReminder(message) != nil {
+                    Menu("Keep Longer") {
+                        Button("After 1 Day") { store.keepLonger(message, schedule: .oneDay) }
+                        Button("After 1 Week") { store.keepLonger(message, schedule: .oneWeek) }
+                        Button("Never Archive Automatically") { store.keepLonger(message, schedule: .never) }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
         } else {
         HStack(alignment: .bottom, spacing: 8) {
             if isUser { Spacer(minLength: sideGap) }

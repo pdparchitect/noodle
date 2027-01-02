@@ -232,12 +232,75 @@ import XCTest
 
     /// While a noodlet is open its sound plays with the ring switch set to silent, alongside what
     /// else is playing; afterwards the app goes back to the switch, still alongside it.
-    func testANoodletIsHeardWithTheRingSwitchSilent() {
+    func testANoodletIsHeardWithTheRingSwitchSilent() async {
         let session = AVAudioSession.sharedInstance()
-        NoodletSound.start()
+        let sound = NoodletSound()
+        sound.start()
+        await AppAudio.drain()
         XCTAssertEqual(session.category, .playback)
         XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
-        NoodletSound.stop()
+        sound.stop()
+        await AppAudio.drain()
         XCTAssertEqual(session.category, .ambient)
+    }
+}
+
+@MainActor final class PhoneInternetPromptTests: XCTestCase {
+    func testOnlyReceivedCopiesUseTheSavedDecisionForThisPerson() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prompt = PhoneInternetPrompt(defaults: defaults)
+        let hub = Data([1]), person = UUID(), id = UUID()
+        let scope = NoodletInternetConsent.Scope(hub: hub, person: person, id: id)
+        let store = NoodletInternetConsent(defaults: defaults)
+        store.set(.allow, for: scope, title: "Map")
+        XCTAssertNil(prompt.access(.unrestricted, id: id, title: "Map", sender: nil) {})
+        XCTAssertEqual(prompt.access(.unresolved, id: id, title: "Map", sender: nil) {}?.allowed, false)
+        XCTAssertEqual(prompt.access(.received(hub: hub, person: person), id: id, title: "Map", sender: "Ada") {}?.allowed, true)
+        XCTAssertEqual(prompt.access(.received(hub: hub, person: UUID()), id: id, title: "Map", sender: "Ada") {}?.allowed, false)
+        XCTAssertFalse(prompt.presented)
+        store.set(.offline, for: scope, title: "Map")
+        XCTAssertEqual(prompt.access(.received(hub: hub, person: person), id: id, title: "Map", sender: "Ada") {}?.allowed, false)
+        prompt.cancel()
+        XCTAssertNil(prompt.scope)
+        XCTAssertFalse(prompt.active)
+    }
+}
+
+extension PhoneInternetPromptTests {
+    func testSameTitleUsesSenderAndDistinctCopyChoices() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = NoodletInternetConsent(defaults: defaults)
+        let key = Data([1]), person = UUID()
+        let one = NoodletInternetConsent.Scope(hub: key, person: person, id: UUID())
+        let two = NoodletInternetConsent.Scope(hub: key, person: person, id: UUID())
+        for id in [one, two] { store.set(.offline, for: id, title: "Map") }
+        let rows = store.all.map { PhoneInternetRow(entry: $0, sender: "Ada", hubName: "Home") }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.map { $0.detail(in: rows) }).count, 2)
+        for row in rows {
+            XCTAssertTrue(row.detail(in: rows).contains("Ada"))
+            XCTAssertEqual(row.detail(in: rows), row.detail(in: Array(rows.reversed())))
+        }
+        let other = PhoneInternetRow(entry: try XCTUnwrap(store.all.first), sender: "Lee", hubName: "Home")
+        XCTAssertEqual(other.detail(in: rows + [other]), "Shared by Lee · Home")
+        store.set(.allow, for: one, title: "Map")
+        XCTAssertEqual(store.decision(for: one), .allow)
+        XCTAssertEqual(store.decision(for: two), .offline)
+    }
+
+    func testOpeningAccountAndDeviceGrantBeforeListingArrives() throws {
+        let scope = NoodletInternetConsent.Scope(hub: Data([1]), person: UUID(), id: UUID())
+        let account = PhoneInternetAccount(hub: scope.hub, person: scope.person)
+        XCTAssertTrue(account.matches(scope))
+        XCTAssertFalse(PhoneInternetAccount(hub: Data([2]), person: scope.person).matches(scope))
+        XCTAssertFalse(PhoneInternetAccount(hub: scope.hub, person: UUID()).matches(scope))
+        XCTAssertEqual(try account.grantPerson(listedShare: false, owner: UUID()), scope.person)
+        XCTAssertEqual(try account.grantPerson(listedShare: true, owner: nil), scope.person)
+        XCTAssertNil(try account.grantPerson(listedShare: false, owner: nil))
+        XCTAssertThrowsError(try PhoneInternetAccount(hub: scope.hub, person: nil).grantPerson(listedShare: false, owner: UUID()))
     }
 }

@@ -40,6 +40,9 @@ extension HubChats {
     }
 
     func revokeSharedCopy(_ id: UUID) {
+        if let hub = pairing.hub?.key.x963, let person = pairing.status?.userID {
+            NoodletInternetConsent().revoke(.init(hub: hub, person: person, id: id))
+        }
         if let person = pairing.status?.userID { NoodletGrants(person: person).revoke(id) }
         let cache = NoodletCache(root: noodletCache)
         let local = saveRoot.map { root in
@@ -56,6 +59,9 @@ extension HubChats {
     }
 
     func forgetSaves() {
+        if let hub = pairing.hub?.key.x963, let person = pairing.status?.userID {
+            NoodletInternetConsent().revoke(hub: hub, person: person)
+        }
         library.forgetShares()
         let all = localStores.values, directory = pairing.directory.appendingPathComponent("Noodlet Saves")
         localStores.removeAll()

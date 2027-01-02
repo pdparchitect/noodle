@@ -252,8 +252,15 @@ import Observation
             var draft = LinkGroupDraft(name: conversation.displayName, publicDescription: conversation.publicDescription ?? "",
                                        botIDs: try await remoteBots(conversation.participantIDs), keptAs: conversation.id)
             if let lead = conversation.lead { draft.leadID = try await remoteBots([lead]).first }
+            // The Mac keeps the timer. The Hub needs only the resolved date to tell its bots.
+            if schedulesGroupArchive { draft.keptArchiveAt = conversation.archiveAt }
             if let entry, entry.sentDraft == draft { continue }
-            guard case .group(let group) = try await pairing.request(entry.map { .updateGroup(id: $0.remote, draft) } ?? .createGroup(draft)) else {
+            // Clearing is a command. Keep it out of the snapshot compared with the next Hub listing.
+            var outgoing = draft
+            if schedulesGroupArchive, entry != nil, conversation.archiveAt == nil {
+                outgoing.keptArchiveCleared = true
+            }
+            guard case .group(let group) = try await pairing.request(entry.map { .updateGroup(id: $0.remote, outgoing) } ?? .createGroup(outgoing)) else {
                 throw LinkError("The Hub sent an unexpected answer.")
             }
             if entry == nil {
@@ -734,10 +741,22 @@ import Observation
     /// Whether the Hub's groups may hold this Mac's own bots beside the Hub's, as its last status said.
     public var hostsGroupMembers: Bool { pairing.status?.hostsGroupMembers == true }
 
+    /// An older Hub would accept the edit but silently lose the time limit.
+    public var schedulesGroupArchive: Bool { pairing.status?.schedulesGroupArchive == true }
+
+    private func checkSchedule(_ schedule: LinkGroupArchiveSchedule?) throws {
+        if schedule != nil && !schedulesGroupArchive {
+            throw LinkError("Update Noodle Hub to archive groups automatically.")
+        }
+    }
+
     /// Makes a group on the Hub of bots kept there, by their local stand-ins, and of this Mac's own bots, which run here
     /// and take part from here; and its local copy.
-    public func createGroup(named name: String, publicDescription: String, agentIDs: [UUID]) async throws -> BotConversation {
-        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: try await remoteBots(agentIDs))
+    public func createGroup(named name: String, publicDescription: String, agentIDs: [UUID],
+                            archiveSchedule: LinkGroupArchiveSchedule? = nil) async throws -> BotConversation {
+        try checkSchedule(archiveSchedule)
+        var draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: try await remoteBots(agentIDs))
+        draft.archiveSchedule = archiveSchedule
         guard case .group(let group) = try await pairing.request(.createGroup(draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
@@ -748,12 +767,32 @@ import Observation
     }
 
     public func updateGroup(_ conversation: UUID, named name: String, publicDescription: String, agentIDs: [UUID],
-                            lead: UUID?) async throws {
-        guard let entry = groups.first(where: { $0.conversation == conversation }) else { throw LinkError("This group is not on the Hub.") }
+                            lead: UUID?, archiveSchedule: LinkGroupArchiveSchedule? = nil) async throws {
+        try checkSchedule(archiveSchedule)
+        guard let entry = groups.first(where: { $0.conversation == conversation && $0.keptHere != true }) else { throw LinkError("This group is not on the Hub.") }
         let bots = try await remoteBots(agentIDs)
         var leadID: UUID?
         if let lead { leadID = try await remoteBots([lead]).first }
-        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: bots, leadID: leadID)
+        var draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: bots, leadID: leadID)
+        draft.archiveSchedule = archiveSchedule
+        try await saveGroup(draft, for: entry)
+    }
+
+    /// Keep the Hub's current membership and lead when extending from a reminder.
+    public func keepLonger(_ conversation: UUID, warning: UUID, schedule: LinkGroupArchiveSchedule) async throws {
+        try checkSchedule(schedule)
+        guard let entry = groups.first(where: { $0.conversation == conversation && $0.keptHere != true }),
+              case .groups(let listed) = try await pairing.request(.groups),
+              let group = listed.first(where: { $0.id == entry.remote }), group.archivedAt == nil,
+              group.archiveAt != nil, group.archiveWarningID == warning else {
+            throw LinkError("This group’s time limit has changed. Check Group Info.")
+        }
+        var draft = group.draft
+        draft.archiveSchedule = schedule
+        try await saveGroup(draft, for: entry)
+    }
+
+    private func saveGroup(_ draft: LinkGroupDraft, for entry: GroupEntry) async throws {
         guard case .group(let group) = try await pairing.request(.updateGroup(id: entry.remote, draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
@@ -1512,6 +1551,7 @@ import Observation
             }
             copy.share = message.share
             copy.toolRequest = mirroredRequest(message, in: thread)
+            if author == .system { copy.quietArchiveNotice = message.quietArchiveNotice }
             // A new mirror gets existing badges without manufacturing new reaction events.
             if !message.reactions.isEmpty {
                 copy.reactions = mirroredReactions(message.reactions, in: copy).map {
@@ -1521,7 +1561,7 @@ import Observation
             copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
-            if copy.author == .user || copy.author == .system { arrived.append(copy) }
+            if copy.author == .user || (copy.author == .system && message.quietArchiveNotice != true) { arrived.append(copy) }
         }
         if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
         if !delivered.isEmpty {
@@ -2121,15 +2161,22 @@ import Observation
     /// Makes the local copy of a group on the Hub, of its bots' stand-ins here.
     /// `filling` for a group made elsewhere, whose earlier messages this copy takes as they are.
     private func adopt(_ group: LinkGroup, filling: Bool = false) throws -> BotConversation {
-        let conversation = try repository.createGroup(named: group.draft.name, publicDescription: group.draft.publicDescription,
+        var conversation = try repository.createGroup(named: group.draft.name, publicDescription: group.draft.publicDescription,
                                                       participantIDs: localAgents(group.draft.botIDs),
                                                       existingAgents: try repository.loadAgents(),
                                                       leadID: group.draft.leadID.flatMap { localAgents([$0]).first })
         groups.append(GroupEntry(remote: group.id, conversation: conversation.id, synced: 0, reactionCursor: group.reactionCursor, pinnedAt: group.pinnedAt,
                                  notifications: group.notifications, filling: filling ? true : nil))
         saveGroups()
-        guard let archivedAt = group.archivedAt else { return conversation }
-        return try repository.setConversationArchived(true, conversationID: conversation.id, now: archivedAt)
+        // The Hub already chose the deadline and wrote its notice. Its message
+        // IDs survive mirroring, so only that notice can offer Keep Longer.
+        if group.archiveAt != nil || group.archivedAt != nil {
+            conversation.archivedAt = group.archivedAt
+            conversation.archiveAt = group.archiveAt
+            conversation.archiveWarningID = group.archiveWarningID
+            try repository.updateConversation(conversation)
+        }
+        return conversation
     }
 
     /// Copies a group's name, description, bots, lead and whether it is archived. The notices Group Info leaves come from the
@@ -2139,14 +2186,17 @@ import Observation
         let bots = localAgents(group.draft.botIDs).sorted { $0.uuidString < $1.uuidString }
         let description = group.draft.publicDescription.isEmpty ? nil : group.draft.publicDescription
         let lead = group.draft.leadID.flatMap { localAgents([$0]).first }
-        let archivedChanged = (conversation.archivedAt != nil) != (group.archivedAt != nil)
+        let archivedChanged = conversation.archivedAt != group.archivedAt || conversation.archiveAt != group.archiveAt
+            || conversation.archiveWarningID != group.archiveWarningID
         guard conversation.displayName != group.draft.name || conversation.publicDescription != description
                 || conversation.participantIDs != bots || conversation.lead != lead || archivedChanged else { return false }
         conversation.displayName = group.draft.name
         conversation.publicDescription = description
         conversation.participantIDs = bots
         conversation.leadID = lead
-        if archivedChanged { conversation.archivedAt = group.archivedAt }
+        conversation.archivedAt = group.archivedAt
+        conversation.archiveAt = group.archiveAt
+        conversation.archiveWarningID = group.archiveWarningID
         try repository.updateConversation(conversation)
         return true
     }

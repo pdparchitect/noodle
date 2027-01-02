@@ -2,11 +2,22 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppIntents
+import Observation
 import SwiftUI
 import WidgetKit
 
-// The Agent control, for Control Center and the Action Button. It opens the app by the link a widget uses, so the app
-// does the calling. The Shortcuts actions are the app's own.
+/// Foreground intents may arrive before the app has a window or has loaded its Hubs.
+/// Keep the same destination as a widget tap, including whether to call.
+@MainActor @Observable final class AgentOpening {
+    static let shared = AgentOpening()
+    var link: WidgetLink?
+
+    func open(_ bot: WidgetBot, action: AgentAction) {
+        link = action == .call ? WidgetLink(calling: bot) : WidgetLink(bot)
+    }
+
+    func pending(ready: Bool) -> WidgetLink? { ready ? link : nil }
+}
 
 enum AgentAction: String, AppEnum {
     case call, chat
@@ -50,10 +61,13 @@ struct AgentControlAction: AppIntent {
         self.action = action
     }
 
-    func perform() async throws -> some IntentResult & OpensIntent {
+    static var supportedModes: IntentModes { .foreground(.immediate) }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
         guard let bot else { throw $bot.needsValueError() }
-        let shelved = try Shelf.bot(bot)
-        return .result(opensIntent: OpenURLIntent((action == .call ? WidgetLink(calling: shelved) : WidgetLink(shelved)).url))
+        AgentOpening.shared.open(try Shelf.bot(bot), action: action)
+        return .result()
     }
 }
 

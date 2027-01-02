@@ -180,6 +180,7 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Where noodlectl reaches the running server, which answers only its own account and root.
     public var socket: URL
     public var network: LinkNetwork
+    public var callPush = false
     /// The first listener's port, also useful for development fixtures using ephemeral ports.
     public var port: UInt16 {
         get { network.bindings.first?.port ?? LinkEndpoint.defaultPort }
@@ -221,11 +222,18 @@ public struct ServerConfiguration: Equatable, Sendable {
         if root.mapping?.contains(where: { ["port", "address"].contains($0.key.string ?? "") }) == true {
             throw ServerConfigurationError("Move top-level port and address settings into network.bindings and network.addresses; network is now explicit.")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "applets", "browsers", "harnesses", "plans"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "calls", "heartbeat", "limits", "computers", "applets", "browsers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
         network = try settings["network"].map(Self.network) ?? .localOnly
+        if let calls = settings["calls"] {
+            let values = try Self.settings(calls, at: "calls", known: ["push"])
+            if let push = values["push"] { callPush = try Self.flag(push, at: "calls.push") }
+            #if !os(Linux)
+            if callPush { throw ServerConfigurationError("calls.push requires Linux.") }
+            #endif
+        }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
         computers = try settings["computers"].map { node in

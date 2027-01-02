@@ -125,6 +125,7 @@ import ProductIdentity
     @ObservationIgnored private let pushDelay: Duration
     /// Rings devices that gave a grant through Noodle Push, beside ringing in-app; nil where it is not offered.
     @ObservationIgnored private let callPusher: CallPusher?
+    @ObservationIgnored private let widgetPusher: CallPusher?
     @ObservationIgnored private var widgetUpdates: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var widgetDue: [UUID: Date] = [:]
     @ObservationIgnored private var lastWidgetPush: [UUID: Date] = [:]
@@ -157,7 +158,8 @@ import ProductIdentity
                 makeRouter: @escaping @Sendable (LinkNetwork.Resolved) -> any RouterPortMapper = { SystemRouterPortMapper(localAddress: $0.host) },
                 localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:),
                 now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
-                callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil) {
+                callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil,
+                allowAddressLookup: Bool = true, allowWidgetPush: Bool = true) {
         macName = hubName
         self.directory = directory
         self.access = access
@@ -184,19 +186,22 @@ import ProductIdentity
         self.now = now
         self.pushes = pushes
         self.pushDelay = pushDelay
-        if pushes == nil { Self.pushLog.notice("Devices away are not notified: this build is not signed for iCloud") }
+        if pushes == nil { Self.pushLog.notice("Unread reply notifications through iCloud are unavailable") }
         let identityFile = directory.appendingPathComponent("hub.key")
         identity = Result { try LinkIdentity.loadOrCreate(at: identityFile) }.mapError {
             LinkError("Could not load the Hub identity at \(identityFile.path) and its authentication key. \($0.localizedDescription)")
         }
+        let pusher: CallPusher?
         if let signer = try? identity.get().privateKey, let callPushes {
-            callPusher = CallPusher(key: signer, transport: callPushes, now: now, log: callPushLog)
+            pusher = CallPusher(key: signer, transport: callPushes, now: now, log: callPushLog)
         } else {
-            callPusher = nil
+            pusher = nil
         }
+        callPusher = bots?.voiceCallsEnabled == true ? pusher : nil
+        widgetPusher = allowWidgetPush ? pusher : nil
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
-        addressTransport = callPushes
-        addressLookup = callPushes != nil && (settings?.addressLookup ?? true)
+        addressTransport = allowAddressLookup ? callPushes : nil
+        addressLookup = allowAddressLookup && callPushes != nil && (settings?.addressLookup ?? true)
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
@@ -211,8 +216,8 @@ import ProductIdentity
                 if self?.bots?.applets?.streamOnly == true { self?.closeRefused() }
             }
             self?.schedulePushes(for: event, of: user)
-            if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }
+        bots?.onNewRing = { [weak self] user, call in self?.ringThroughPush(call, of: user) }
         bots?.onClosed = { [weak self] conversation, user in self?.close(conversation, for: user) }
         bots?.onHostChange = { [weak self] device, event in self?.push(event, toDevice: device) }
         bots?.isHostConnected = { [weak self] device in
@@ -384,9 +389,11 @@ import ProductIdentity
                     // The device may send audio before the call is ready; until then it goes nowhere.
                     let heard = CallFrames()
                     stream.onFrame { heard.receive($0) }
-                    Task { @MainActor in
+                    let connecting = Task { @MainActor in
                         do {
-                            let call = try await bots.startCall(start, for: user, send: { event in
+                            let call = try await bots.startCall(start, for: user, connected: { [weak self] in
+                                !stream.isClosed && (try? self?.user(key).id) == user.id
+                            }, send: { event in
                                 stream.send(event.encoded)
                                 if case .ended = event { stream.close() }
                             }, sendAudio: { stream.send($0) })
@@ -397,6 +404,7 @@ import ProductIdentity
                             stream.close()
                         }
                     }
+                    stream.onClose { connecting.cancel() }
                 }
             } catch {
                 return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
@@ -713,7 +721,7 @@ import ProductIdentity
     /// A request may arrive or be answered in botsChanged. Let that jump the queue.
     /// Other changes batch for two minutes. Further events never postpone a pending push.
     private func scheduleWidgets(for event: LinkEvent, of user: UUID) {
-        guard let callPusher, let owner = access.users.first(where: { $0.id == user }), !owner.isSuspended,
+        guard let widgetPusher, let owner = access.users.first(where: { $0.id == user }), !owner.isSuspended,
               access.devices.contains(where: { $0.user == user && $0.widgetGrant != nil }) else { return }
         let delay: TimeInterval
         switch event {
@@ -739,7 +747,7 @@ import ProductIdentity
                       self.access.user(for: current)?.isSuspended == false, !self.isFollowing(current),
                       let grant = current.widgetGrant, grant.expiresAt > Int64(self.now().timeIntervalSince1970) else { continue }
                 self.lastWidgetPush[user] = self.now()
-                let result = await callPusher.refreshWidgets(grant)
+                let result = await widgetPusher.refreshWidgets(grant)
                 if CallPusher.dropsGrant(result), let device = self.access.device(for: phone.key), device.widgetGrant == grant {
                     self.access.setWidgetAccess(device.widgetKey, grant: nil, for: device)
                 }
@@ -846,8 +854,11 @@ import ProductIdentity
         for device in granted {
             guard let push = device.callPush else { continue }
             Task { [weak self] in
-                let result = await callPusher.ring(call, botName: name, with: push)
-                if CallPusher.dropsGrant(result) { self?.access.dropCallPush(push, for: device) }
+                guard let self, let current = try? self.paired(device.key), current.id == device.id,
+                      current.user == user, current.callPush == push, push.expiresAt > self.now(),
+                      let pending = self.bots?.ringingCalls(for: user, now: self.now()).first(where: { $0.id == call.id }) else { return }
+                let result = await callPusher.ring(pending, botName: name, with: push)
+                if CallPusher.dropsGrant(result) { self.access.dropCallPush(push, for: device) }
             }
         }
     }
@@ -855,6 +866,7 @@ import ProductIdentity
     /// Someone can no longer open a conversation: what they watch of it live closes, and their
     /// devices away stop showing its unread replies.
     private func close(_ conversation: UUID, for user: UUID) {
+        bots?.closeCall(in: conversation, for: user)
         noodlets?.accessChanged()
         for view in views where view.user == user {
             if case .card(conversation, _) = view.source { view.stream.close() }
@@ -1006,7 +1018,7 @@ import ProductIdentity
             try hubBots().deleteGroup(id, for: try user(key), on: try paired(key))
             return .done
         case .archive(let change):
-            try hubBots().setArchived(change.archived, id: change.id, for: try user(key))
+            try hubBots().setArchived(change.archived, id: change.id, for: try user(key), on: try paired(key))
             return .done
         case .suspend(let change):
             try hubBots().setSuspended(until: change.until, id: change.id, for: try user(key))
@@ -1142,7 +1154,7 @@ import ProductIdentity
             }
             // Reading is independent of push. A Hub without a configured transport neither
             // keeps the grant nor contacts Push, even if the phone supplied one.
-            access.setWidgetAccess(reader, grant: callPusher == nil ? nil : grant, for: device)
+            access.setWidgetAccess(reader, grant: widgetPusher == nil ? nil : grant, for: device)
             updateGate()
             return .done
         case .widgetBots:
@@ -1157,7 +1169,7 @@ import ProductIdentity
             return .widgetBots(rows)
         case .callPush(let push):
             let device = try paired(key)
-            guard callPusher != nil, bots != nil else { throw LinkError(LinkProtocol.unknownRequest) }
+            guard bots != nil, callPusher != nil || (push.grant == nil && device.callPush != nil) else { throw LinkError(LinkProtocol.unknownRequest) }
             let kept = try push.checked(device: device.key, hub: self.key, now: now())
             access.setCallPush(kept.map { HubCallPush(grant: $0.grant, callKey: $0.callKey) }, for: device)
             Self.pushLog.notice("A device \(kept == nil ? "stopped ringing" : "rings", privacy: .public) through Noodle Push while away")
@@ -1645,7 +1657,7 @@ import ProductIdentity
             return LinkHarness(provider: harness.provider.rawValue, providerName: harness.provider.displayName,
                                profile: harness.profile, profileName: profileName, models: models,
                                restrictsModels: allowed != nil,
-                               voices: harness.provider.voices.map {
+                               voices: bots?.voiceCallsEnabled == false ? [] : harness.provider.voices.map {
                                    LinkCallVoice(id: $0.id, name: $0.name, presentation: $0.presentation == .feminine ? .feminine : .masculine)
                                })
         }
@@ -1660,7 +1672,7 @@ import ProductIdentity
                           isAdmin: !access.isPersonal && user?.isAdmin == true, canShareBots: !access.isPersonal && bots != nil,
                           userID: user?.id, avatar: user?.avatar, imageModel: bots?.imageModel, keepsAnnotations: bots != nil,
                           signsInToBrowsers: browsers != nil, ringsThroughPush: callPusher != nil && bots != nil,
-                          callPushExpiresAt: device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
+                          callPushExpiresAt: callPusher == nil ? nil : device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
@@ -1674,7 +1686,9 @@ import ProductIdentity
         #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
-        result.widgetPushExpiresAt = device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
+        result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
+        if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
+        result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
         return result
     }
 

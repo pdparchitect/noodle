@@ -28,6 +28,17 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/noodled"
 install -m 755 "$binary" "$stage/noodled/noodled"
 strip "$stage/noodled/noodled"
+# Use Ubuntu Go for the helper, even when the guest tools have their own compiler.
+(
+    export GOROOT=/usr/lib/go-1.26 PATH="/usr/lib/go-1.26/bin:$PATH" GOTOOLCHAIN=local
+    export GOMODCACHE="$stage/modules"
+    # Module source directories are read-only, even in this private staging area.
+    trap 'go clean -modcache' EXIT
+    "$root/Server/webrtc-helper/build.sh" --download
+    "$root/Server/webrtc-helper/build.sh" "$stage/noodled"
+)
+chmod 755 "$stage/noodled/webrtc-helper"
+chmod 644 "$stage/noodled/webrtc-helper.NOTICE"
 install -m 755 "$(dirname "$binary")/noodlectl" "$stage/noodled/noodlectl"
 strip "$stage/noodled/noodlectl"
 bash "$root/scripts/package-server-completions.sh" "$stage/noodled/noodlectl"

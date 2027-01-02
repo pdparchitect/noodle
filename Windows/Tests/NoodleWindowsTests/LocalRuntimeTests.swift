@@ -473,6 +473,31 @@ struct LocalRuntimeTests {
         #expect(conversations.allSatisfy { source.chat($0.uuidString)?.messages.map(\.body) == ["Hello"] })
     }
 
+    @Test func personalHubRejectsSchedulesButAllowsOrdinaryGroupEdits() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        var draft = LinkGroupDraft(name: "Temporary", botIDs: [ada.agent.id], archiveSchedule: .oneDay)
+        await #expect(throws: LinkError.self) { try await runtime.createGroup(draft) }
+        #expect(runtime.groups.isEmpty)
+        draft.archiveSchedule = nil
+        let group = try await runtime.createGroup(draft)
+        draft.name = "Renamed"
+        draft.archiveSchedule = .oneWeek
+        await #expect(throws: LinkError.self) { try await runtime.updateGroup(group, to: draft) }
+        #expect(runtime.groups.first?.draft.name == "Temporary")
+        draft.archiveSchedule = nil
+        try await runtime.updateGroup(group, to: draft)
+        #expect(runtime.groups.first?.draft.name == "Renamed")
+        #expect(runtime.groups.first?.archiveAt == nil)
+        draft.name = "Kept"
+        draft.archiveSchedule = .never
+        try await runtime.updateGroup(group, to: draft)
+        #expect(runtime.groups.first?.draft.name == "Kept")
+    }
+
     /// New Group waits for a bot, as on the Mac: it is offered once this PC or a joined Hub has one.
     @Test func newGroupIsOfferedOnceThereIsABot() throws {
         let manager = FileManager.default

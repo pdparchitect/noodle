@@ -5,6 +5,7 @@ import Foundation
 import HubCore
 import HubLink
 import NoodleCore
+@testable import NoodleRuntime
 import XCTest
 
 /// A group on the Hub with the Hub's bots and a bot that runs on its owner's Mac, over loopback QUIC.
@@ -60,6 +61,207 @@ import XCTest
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTFail("Never \(what)", file: file, line: line)
+    }
+
+    func testHubResolvesArchiveCommandsOnlyForTheOwnerAndDoesNotEchoThem() async throws {
+        let f = try await fixture()
+        guard case .status(let status) = try await f.mac.request(.status) else { return XCTFail("no status") }
+        XCTAssertEqual(status.schedulesGroupArchive, true)
+        let began = Date()
+        let made = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred], archiveSchedule: .oneDay), from: f.mac)
+        let deadline = try XCTUnwrap(made.archiveAt)
+        XCTAssertGreaterThan(deadline, began.addingTimeInterval(86_398))
+        XCTAssertLessThanOrEqual(deadline, Date().addingTimeInterval(86_400))
+        XCTAssertNil(made.draft.archiveSchedule)
+        XCTAssertNil(made.draft.keptArchiveAt)
+        XCTAssertNil(made.archiveWarningID)
+        var draft = made.draft
+        draft.name = "Renamed"
+        guard case .group(let renamed) = try await f.mac.request(.updateGroup(id: made.id, draft)) else {
+            return XCTFail("no group")
+        }
+        XCTAssertEqual(renamed.archiveAt, deadline)
+        draft.keptArchiveAt = deadline
+        XCTAssertThrowsError(try f.hub.bots.updateGroup(made.id, with: draft, for: f.ada))
+        draft.keptArchiveAt = nil
+        draft.archiveSchedule = .never
+        let other = try f.hub.access.addUser(named: "Lin")
+        XCTAssertThrowsError(try f.hub.bots.updateGroup(made.id, with: draft, for: other))
+        XCTAssertThrowsError(try f.hub.bots.updateGroup(made.id, with: draft, for: f.ada, byAdmin: true))
+        guard case .group(let cancelled) = try await f.mac.request(.updateGroup(id: made.id, draft)) else {
+            return XCTFail("no group")
+        }
+        XCTAssertNil(cancelled.archiveAt)
+        XCTAssertNil(cancelled.draft.archiveSchedule)
+        XCTAssertEqual(wakes(f, of: f.alfred), 0, "Setting and cancelling a limit are quiet")
+        draft.botIDs.append(f.jeeves)
+        draft.archiveSchedule = .oneWeek
+        _ = try await f.mac.request(.updateGroup(id: made.id, draft))
+        XCTAssertGreaterThan(wakes(f, of: f.alfred), 0, "Adding a member still wakes the group")
+    }
+
+    func testMacDeadlineIsMirroredOnceWithoutAClockAndClearedExplicitly() async throws {
+        let f = try await fixture()
+        let past = Date(timeIntervalSince1970: 1_700_000_000)
+        let draft = LinkGroupDraft(name: "Kept", botIDs: [f.alfred], keptAs: UUID(), keptArchiveAt: past)
+        let made = try await group(draft, from: f.mac)
+        XCTAssertEqual(made.draft, draft)
+        XCTAssertEqual(made.archiveAt, past)
+        XCTAssertNil(made.archiveWarningID)
+        _ = try await f.mac.request(.importToKeptGroup(id: made.id, messages: []))
+        f.hub.bots.stopWatching()
+        f.hub.bots.watch()
+        f.hub.bots.checkForChanges()
+        var changes = 0
+        let prior = f.hub.bots.onChange
+        f.hub.bots.onChange = { user, event in
+            if case .groupsChanged = event { changes += 1 }
+            prior?(user, event)
+        }
+        defer { f.hub.bots.onChange = prior }
+        let again = try await group(draft, from: f.mac)
+        XCTAssertEqual(again.id, made.id)
+        XCTAssertNil(again.archivedAt)
+        var edit = draft
+        edit.keptArchiveAt = nil
+        guard case .group(let preserved) = try await f.mac.request(.updateGroup(id: made.id, edit)) else {
+            return XCTFail("no group")
+        }
+        XCTAssertEqual(preserved.draft, draft)
+        XCTAssertEqual(changes, 0)
+        edit.archiveSchedule = .oneWeek
+        do {
+            _ = try await f.mac.request(.updateGroup(id: made.id, edit))
+            XCTFail("A mirror accepted a schedule")
+        } catch {}
+        edit.archiveSchedule = nil
+        edit.keptArchiveCleared = true
+        let phone = try await f.hub.device("Phone", of: f.ada)
+        do {
+            _ = try await phone.request(.updateGroup(id: made.id, edit))
+            XCTFail("Another device cleared the keeper's deadline")
+        } catch {}
+        XCTAssertEqual(wakes(f, of: f.alfred), 0)
+        guard case .group(let cleared) = try await f.mac.request(.updateGroup(id: made.id, edit)) else {
+            return XCTFail("no group")
+        }
+        XCTAssertNil(cleared.archiveAt)
+        XCTAssertNil(cleared.draft.keptArchiveAt)
+        XCTAssertNil(cleared.draft.keptArchiveCleared)
+        _ = try await f.mac.request(.updateGroup(id: made.id, edit))
+        XCTAssertEqual(changes, 1)
+        let notices = try f.hub.repository.loadMessages(conversationID: made.id).filter { $0.author == .system }
+        XCTAssertEqual(notices.filter { $0.body.contains("archive automatically") }.count, 2)
+        XCTAssertEqual(wakes(f, of: f.alfred), 0, "Mirroring a cancellation is quiet")
+    }
+
+    func testStartWarnsOnceAndRechecksAtTheEndOfWork() async throws {
+        let f = try await fixture()
+        let made = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred]), from: f.mac)
+        let repository = f.hub.repository
+        f.hub.bots.stopWatching()
+        try repository.setGroupArchiveSchedule(.oneDay, conversationID: made.id, now: Date().addingTimeInterval(-85_000))
+        f.hub.bots.watch()
+        let listing = try XCTUnwrap(f.hub.bots.groups(for: f.ada).first)
+        let warning = try XCTUnwrap(listing.archiveWarningID)
+        XCTAssertEqual(wakes(f, of: f.alfred), 1, "The reminder wakes members")
+        XCTAssertEqual(try repository.loadMessages(conversationID: made.id).last?.id, warning)
+        f.hub.bots.checkForChanges()
+        XCTAssertEqual(try repository.loadMessages(conversationID: made.id).last?.id, warning)
+        let process = try XCTUnwrap(f.hub.processes().last { $0.launch.agent.id == f.alfred })
+        process.snapshot.phase = .working
+        process.launch.onSnapshot(process.snapshot)
+        try repository.setGroupArchiveSchedule(.oneDay, conversationID: made.id, now: Date().addingTimeInterval(-86_460))
+        f.hub.bots.checkForChanges()
+        XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archivedAt)
+        process.snapshot.phase = .ready
+        process.launch.onSnapshot(process.snapshot)
+        f.hub.bots.checkForChanges()
+        let archived = try XCTUnwrap(f.hub.bots.groups(for: f.ada).first)
+        XCTAssertNotNil(archived.archivedAt)
+        XCTAssertNil(archived.archiveAt)
+        XCTAssertNil(archived.archiveWarningID)
+        try f.hub.bots.setArchived(false, id: made.id, for: f.ada)
+        f.hub.bots.checkForChanges()
+        XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archivedAt)
+    }
+
+    func testArchiveReadFailureBacksOffEvenWhenWorkFinishesOrTheListChanges() async throws {
+        let f = try await fixture()
+        let made = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred]), from: f.mac)
+        let repository = f.hub.repository
+        let agent = try XCTUnwrap(repository.loadAgents().first { $0.id == f.alfred })
+        f.hub.runtime.start(agent: agent, repository: repository)
+        let process = try XCTUnwrap(f.hub.processes().last { $0.launch.agent.id == f.alfred })
+        process.snapshot.phase = .working
+        process.launch.onSnapshot(process.snapshot)
+        try repository.setGroupArchiveSchedule(.oneDay, conversationID: made.id, now: Date().addingTimeInterval(-85_000))
+        let file = repository.conversationDirectory(id: made.id).appendingPathComponent("messages.json")
+        let saved = try Data(contentsOf: file)
+        try Data("broken".utf8).write(to: file, options: .atomic)
+        f.hub.bots.checkForChanges()
+        try saved.write(to: file, options: .atomic)
+        process.snapshot.phase = .ready
+        process.launch.onSnapshot(process.snapshot)
+        f.hub.bots.checkForChanges()
+        XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archiveWarningID)
+        try repository.setGroupArchiveSchedule(.oneDay, conversationID: made.id, now: Date().addingTimeInterval(-85_100))
+        f.hub.bots.checkForChanges()
+        XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archiveWarningID)
+        XCTAssertEqual(wakes(f, of: f.alfred), 0)
+    }
+
+    func testQuietOnlyRecoveryLeavesNoticesUnreadButRecoversMessagesAndReactions() async throws {
+        let f = try await fixture()
+        let repository = f.hub.repository
+        let group = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred], archiveSchedule: .oneDay), from: f.mac)
+        func needsRecovery() -> Bool {
+            AgentRuntimeCoordinator.needsUnreadRecovery(for: f.alfred, repository: repository)
+        }
+        XCTAssertFalse(needsRecovery())
+        let notice = try XCTUnwrap(repository.latestMessages(for: f.alfred, consuming: false).first)
+        XCTAssertEqual(notice.message.quietArchiveNotice, true)
+        _ = try repository.setReaction(conversationID: group.id, messageID: notice.message.id,
+                                       author: .user, emoji: "👍", present: true)
+        XCTAssertTrue(needsRecovery(), "A reaction to a quiet line still counts")
+        XCTAssertEqual(try repository.latestMessages(for: f.alfred).count, 2)
+        XCTAssertFalse(needsRecovery())
+        try repository.setGroupArchiveSchedule(.never, conversationID: group.id)
+        XCTAssertFalse(needsRecovery())
+        _ = try repository.sendUserMessage(conversationID: group.id, body: "Still there?")
+        XCTAssertTrue(needsRecovery(), "A quiet line cannot hide the next message")
+        let unread = try repository.latestMessages(for: f.alfred)
+        XCTAssertEqual(unread.count, 2)
+        XCTAssertEqual(unread.last?.message.body, "Still there?")
+        XCTAssertFalse(needsRecovery())
+    }
+
+    func testQuietKeptCopyDoesNotTriggerRecovery() async throws {
+        let f = try await fixture()
+        let draft = LinkGroupDraft(name: "Kept", botIDs: [f.alfred], keptAs: UUID(), keptArchiveAt: Date().addingTimeInterval(7200))
+        let made = try await group(draft, from: f.mac)
+        var edit = made.draft
+        edit.keptArchiveAt = nil
+        edit.keptArchiveCleared = true
+        _ = try await f.mac.request(.updateGroup(id: made.id, edit))
+        XCTAssertFalse(AgentRuntimeCoordinator.needsUnreadRecovery(for: f.alfred, repository: f.hub.repository))
+        let unread = try f.hub.repository.latestMessages(for: f.alfred)
+        XCTAssertEqual(unread.map { $0.message.quietArchiveNotice }, [true, true])
+    }
+
+    func testOverdueHubGroupWaitsForHostedMember() async throws {
+        let f = try await fixture()
+        let theo = try await publishTheo(f)
+        let made = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred, theo]), from: f.mac)
+        let events = try await f.mac.subscribe()
+        let following = Task { for try await _ in events {} }
+        defer { following.cancel() }
+        _ = try await f.mac.request(.host(.phase(botID: theo, phase: .working)))
+        try f.hub.repository.setGroupArchiveSchedule(.oneDay, conversationID: made.id, now: Date().addingTimeInterval(-86_460))
+        f.hub.bots.checkForChanges()
+        XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archivedAt)
+        _ = try await f.mac.request(.host(.phase(botID: theo, phase: .ready)))
+        XCTAssertNotNil(try f.hub.bots.groups(for: f.ada).first?.archivedAt)
     }
 
     /// Theo, whom Ada's Mac runs, joins her group beside the Hub's bots, and her devices see who it is and where it runs.

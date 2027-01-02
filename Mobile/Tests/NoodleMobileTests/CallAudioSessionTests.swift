@@ -9,57 +9,66 @@ import XCTest
 /// These tests prove that other app audio changes the shared session; an actual
 /// iPhone is still needed to establish the resulting routing and audible symptoms.
 @MainActor final class CallAudioSessionTests: XCTestCase {
-    func testOpeningANoodletPreservesTheCallRecordingCategory() throws {
-        try withCallCategory { session in
-            NoodletSound.start()
+    func testOpeningANoodletPreservesTheCallRecordingCategory() async throws {
+        try await withCallCategory { session in
+            let sound = NoodletSound()
+            sound.start()
+            await AppAudio.drain()
+            sound.stop()
+            await AppAudio.drain()
             XCTAssertEqual(session.category, .playAndRecord, "A noodlet must not remove the active call's recording capability")
         }
     }
 
-    func testClosingANoodletPreservesTheCallRecordingCategory() throws {
-        try withCallCategory { session in
-            NoodletSound.stop()
+    func testClosingANoodletPreservesTheCallRecordingCategory() async throws {
+        try await withCallCategory { session in
+            NoodletSound().stop()
+            await AppAudio.drain()
             XCTAssertEqual(session.category, .playAndRecord, "Closing a noodlet must not replace the call's audio session")
         }
     }
 
-    func testEvenFailedVoiceMessagePlaybackPreservesTheCallRecordingCategory() throws {
-        try withCallCategory { session in
+    func testEvenFailedVoiceMessagePlaybackPreservesTheCallRecordingCategory() async throws {
+        try await withCallCategory { session in
             let playback = VoicePlayback()
             let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).missing-audio")
-            playback.toggle(url: missing)
+            await playback.toggle(url: missing)
             XCTAssertNotNil(playback.error, "The missing recording must fail without playing any audio")
             XCTAssertEqual(session.category, .playAndRecord, "Playback must not switch a call to an output-only category")
         }
     }
 
     /// iOS's own default stops other apps' music for anything the app plays, a silent background video too.
-    func testMusicGoesOnWhileNothingIsHeard() throws {
-        try withCallCategory { session in
+    func testMusicGoesOnWhileNothingIsHeard() async throws {
+        try await withCallCategory { session in
             AppAudio.rest()
+            await AppAudio.drain()
             XCTAssertEqual(session.category, .ambient)
         }
     }
 
-    func testEndingACallGoesBackToPlayingAlongsideMusic() throws {
-        try withCallCategory { session in
-            EngineCallAudio().close()
+    func testEndingACallGoesBackToPlayingAlongsideMusic() async throws {
+        try await withCallCategory { session in
+            let lease = AppAudio.acquire(.call)
+            try await lease.run { try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default) }
+            lease.release()
+            await AppAudio.drain()
             XCTAssertEqual(session.category, .ambient)
         }
     }
 
-    func testOnlyTheVoiceMessagesOwnAudioIsGivenBack() throws {
-        try withCallCategory { session in
-            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
-            XCTAssertEqual(session.category, .playAndRecord, "A call that began since keeps its audio")
-            try session.setCategory(.playback, mode: .spokenAudio)
-            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
-            XCTAssertEqual(session.category, .ambient)
-            XCTAssertEqual(session.mode, .default)
+    func testPlayingThroughACallDoesNotDeactivateIt() async throws {
+        try await withCallCategory { session in
+            let message = AppAudio.acquire(.voiceMessage)
+            _ = try await message.startVoiceMessage { 0 }
+            message.release()
+            await AppAudio.drain()
+            XCTAssertEqual(session.category, .playAndRecord)
         }
     }
 
-    private func withCallCategory(_ body: (AVAudioSession) throws -> Void) throws {
+    private func withCallCategory(_ body: @MainActor (AVAudioSession) async throws -> Void) async throws {
+        await AppAudio.drain()
         let session = AVAudioSession.sharedInstance()
         let category = session.category, mode = session.mode, options = session.categoryOptions
         defer {
@@ -68,6 +77,6 @@ import XCTest
         }
         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         XCTAssertEqual(session.category, .playAndRecord)
-        try body(session)
+        try await body(session)
     }
 }

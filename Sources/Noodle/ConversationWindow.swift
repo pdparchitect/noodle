@@ -81,6 +81,12 @@ struct ConversationWindowView: View {
                 }
             }
 
+            if DesktopCircles.eligible(conversationID, store: store) {
+                ToolbarItem(placement: .primaryAction) {
+                    DesktopCircleControl(store: store, conversationID: conversationID)
+                }
+            }
+
             ToolbarItem(placement: .primaryAction) {
                 if conversation != nil {
                     Button { store.returnConversationToMainWindow(conversationID) } label: {

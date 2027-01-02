@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import HubLink
 import SwiftUI
 import XCTest
 import NoodleCore
@@ -112,6 +113,87 @@ import NoodleToolConnections
         press(try await control("Close bot profile", in: other))
         try await wait { other.window?.isVisible != true }
         window.close()
+    }
+
+    func testSameRemoteBotIDOnTwoHubsUsesSeparateLocalMemberships() throws {
+        let f = try fixture()
+        let first = try f.group([f.a.id], name: "First"), second = try f.group([f.b.id], name: "Second")
+        let remote = UUID()
+        for (agent, direct) in [(f.a.id, f.directA.id), (f.b.id, f.directB.id)] {
+            let folder = f.repository.rootURL.appendingPathComponent("Hubs/\(UUID())", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let hub: [String: Any] = ["name": "Studio", "key": LinkIdentity().publicKey.x963.base64EncodedString(),
+                                      "endpoints": [], "userName": "Ada"]
+            let entry: [String: Any] = ["remote": remote.uuidString, "remoteConversation": UUID().uuidString,
+                                        "agent": agent.uuidString, "conversation": direct.uuidString, "synced": 0]
+            try JSONSerialization.data(withJSONObject: hub).write(to: folder.appendingPathComponent("hub.json"))
+            try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
+        }
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        defer { store.stopMonitoring() }
+        let a = try XCTUnwrap(store.hubMirror(forAgent: f.a.id)), b = try XCTUnwrap(store.hubMirror(forAgent: f.b.id))
+        XCTAssertFalse(a === b)
+        XCTAssertEqual(store.profileGroups(of: f.a.id).map(\.id), [first.id])
+        XCTAssertEqual(store.profileGroups(of: f.b.id).map(\.id), [second.id])
+        XCTAssertTrue(store.profileGroups(of: remote).isEmpty)
+        var opened: [UUID] = []
+        store.conversationWindows.restoreWindows { opened.append($0) }
+        store.openProfileGroup(second.id, of: f.a.id)
+        XCTAssertTrue(opened.isEmpty)
+    }
+
+    func testSharingABotDoesNotExposeAnotherPersonsChatOrAnotherDevicesGroupCopy() throws {
+        let f = try fixture(), mine = try f.group(name: "Mine")
+        var theirs = try f.group(name: "Theirs"), copy = try f.group(name: "Copy")
+        theirs.guest = ConversationGuest(id: UUID(), name: "Visitor")
+        copy.keptOn = KeptGroup(device: UUID(), conversation: UUID())
+        try f.repository.updateConversation(theirs)
+        try f.repository.updateConversation(copy)
+        f.store.refreshTranscripts()
+        XCTAssertEqual(f.store.profileGroups(of: f.a.id).map(\.id), [mine.id])
+    }
+
+    func testGroupChoiceLeavesTheStartingChatAndChecksMembershipAgain() throws {
+        let f = try fixture()
+        let project = try f.group(name: "Project"), newer = try f.group(name: "Newer")
+        let archived = try f.group(name: "Archived")
+        _ = try f.group([f.b.id], name: "Grace only")
+        XCTAssertTrue(f.store.setArchived(true, conversationID: archived.id))
+        _ = try f.repository.sendUserMessage(conversationID: project.id, body: "Latest", now: Date().addingTimeInterval(30))
+        f.store.refreshTranscripts()
+        XCTAssertEqual(f.store.profileGroups(of: f.a.id).map(\.id), [project.id, newer.id])
+        f.store.selectedConversationID = f.directA.id
+        f.store.setDraft("Keep this", for: f.directA.id)
+        var opened: [UUID] = []
+        f.store.conversationWindows.restoreWindows { opened.append($0) }
+        f.store.openProfileGroup(project.id, of: f.a.id)
+        XCTAssertEqual(opened, [project.id])
+        XCTAssertEqual(f.store.selectedConversationID, f.directA.id)
+        XCTAssertEqual(f.store.draft(for: f.directA.id), "Keep this")
+        XCTAssertTrue(f.store.updateGroup(project, named: "Project", publicDescription: "", participantIDs: [f.b.id]))
+        f.store.openProfileGroup(project.id, of: f.a.id)
+        f.store.openProfileGroup(archived.id, of: f.a.id)
+        f.store.openProfileGroup(f.directA.id, of: f.a.id)
+        XCTAssertEqual(opened, [project.id])
+    }
+
+    func testThreeInlineGroupsBecomeAListWithBackWhenAFourthJoins() async throws {
+        let f = try fixture()
+        let project = try f.group(name: "Project")
+        _ = try f.group(name: "Travel")
+        _ = try f.group(name: "Garden")
+        var opened: [UUID] = []
+        let card = host(AgentProfileSheet(agent: f.a, edit: {}, openGroup: { opened.append($0) }).environment(f.store))
+        press(try await control("Open group Project", in: card))
+        XCTAssertEqual(opened, [project.id])
+        let fourth = try f.group(name: "Design")
+        let groups = try await control("Groups (4)", in: card)
+        XCTAssertFalse(hasControl("Open group Project", in: card))
+        press(groups)
+        press(try await control("Back to bot profile", in: card))
+        press(try await control("Groups (4)", in: card))
+        press(try await control("Open group Design", in: card))
+        XCTAssertEqual(opened, [project.id, fourth.id])
     }
 
     func testGroupProfilesOpenFromSettingsAndFromTheConversation() async throws {

@@ -18,6 +18,86 @@ import XCTest
 /// and is refused what the server does not keep, over the link it really uses: msquic on Linux, and on
 /// a Mac the listener Noodle Hub uses.
 @MainActor final class ServerHubTests: XCTestCase {
+    #if os(Linux)
+    private actor CallRelay: CallPushTransport {
+        var paths: [String] = []
+
+        func post(_ body: Data, to url: URL, timeout: TimeInterval) async throws -> (status: Int, body: Data) {
+            paths.append(url.path)
+            return (200, Data())
+        }
+    }
+
+    func testCallsRequireMediaAndIsolationAndOnlyPushRequiresOptIn() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("calls-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: base) }
+        for (media, sandboxProblem, optIn) in [(false, nil, true), (true, "blocked", true),
+                                              (true, nil, false), (true, nil, true)] as [(Bool, String?, Bool)] {
+            let root = base.appendingPathComponent(UUID().uuidString)
+            let relay = CallRelay()
+            var configuration = try ServerConfiguration(yaml: "data: \(root.path)\n")
+            configuration.port = 0
+            let hub = try ServerHub(configuration: configuration,
+                                    listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")),
+                                    mediaAvailable: media, sandboxProblem: sandboxProblem, callPushes: optIn ? relay : nil)
+            defer { hub.stop() }
+            let enabled = media && sandboxProblem == nil
+            XCTAssertEqual(hub.bots.makeCallPeer != nil, enabled)
+            XCTAssertEqual(hub.bots.makeCallAudio != nil, enabled)
+            XCTAssertFalse(hub.link.addressLookup)
+            let owner = try hub.add("Ada")
+            let agent = try hub.repository.createAgent(named: "Kai", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+            hub.access.setOwner(owner, ofBot: agent.id)
+            XCTAssertEqual(try hub.bots.bots(for: owner).first?.canCall, enabled)
+
+            // Start only the local link. Never start a harness or the media peer.
+            await hub.link.start()
+            guard case .listening = hub.link.state else { return XCTFail("Could not listen") }
+            let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "Phone")
+            await phone.join(try hub.link.invite(owner).url().absoluteString)
+            let status = try XCTUnwrap(phone.status)
+            XCTAssertEqual(status.ringsThroughPush, enabled && optIn)
+            XCTAssertNil(status.addressLookup)
+            XCTAssertTrue(status.supportsWidgets)
+            XCTAssertFalse(status.supportsWidgetPush)
+            if !enabled { XCTAssertTrue(status.harnesses.allSatisfy { $0.voices.isEmpty }) }
+            do { _ = try await phone.request(.addressReader); XCTFail("Unexpected address publication") } catch {}
+
+            let expires = Date().addingTimeInterval(600)
+            let widget = try phone.callGrant(sealed: Data([1]), expiresAt: expires, widgets: true)
+            try await phone.setWidgetAccess(enabled: true, grant: widget, directory: root.appendingPathComponent("Widget"))
+            XCTAssertNotNil(hub.access.devices.first?.widgetKey)
+            XCTAssertNil(hub.access.devices.first?.widgetGrant)
+            let grant = try phone.callGrant(sealed: Data([2]), expiresAt: expires)
+            let push = LinkCallPush(grant: grant, callKey: Data(repeating: 3, count: 32))
+            if enabled && optIn {
+                _ = try await phone.request(.callPush(push))
+                XCTAssertEqual(hub.access.devices.first?.callPush?.grant, grant)
+            } else {
+                do { _ = try await phone.request(.callPush(push)); XCTFail("Unexpected call grant") } catch {}
+                XCTAssertNil(hub.access.devices.first?.callPush)
+            }
+            if enabled {
+                let request = try hub.repository.requestCall(agentID: agent.id, reason: "Fixture")
+                hub.bots.ringCall(of: agent.id)
+                XCTAssertEqual(hub.bots.ringingCalls(for: owner.id).map(\.id), [request.id])
+                if optIn {
+                    for _ in 0..<100 {
+                        if await !relay.paths.isEmpty { break }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    _ = try await phone.request(.callPush(.init(grant: nil, callKey: nil)))
+                    XCTAssertNil(hub.access.devices.first?.callPush)
+                }
+                hub.bots.stopRinging(request.id)
+                _ = try hub.repository.endCall(agentID: agent.id, id: request.id)
+            }
+            let paths = await relay.paths
+            XCTAssertEqual(paths, enabled && optIn ? ["/v1/ring"] : [])
+        }
+    }
+    #endif
+
     #if os(macOS) || os(Linux)
     /// Each bot runs in its owner's group, held to their plan's limits as the file says when it starts.
     func testEachBotRunsInItsOwnersGroupWithTheirPlansLimits() throws {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import HubLink
-import CryptoKit
+import ImageIO
 import NoodletRuntime
 import ProductIdentity
 import SwiftUI
@@ -10,11 +10,12 @@ import WidgetKit
 
 /// Keeps the Home Screen widgets' bots current while the app runs. Widgets reload only when what they show changes.
 @MainActor final class BotWidgetPublisher {
-    static let shared = BotWidgetPublisher(shelf: .configured())
+    static let shared = BotWidgetPublisher()
 
-    /// What the widgets show, before the pictures are drawn, so it is cheap to compare whenever the list changes.
-    struct Source: Equatable {
-        struct Bot: Equatable {
+    lazy var observer = WidgetObserver(publisher: self)
+
+    struct Source: Equatable, Sendable {
+        struct Bot: Equatable, Sendable {
             var hub: String
             var hubName: String
             var conversationID: UUID
@@ -31,194 +32,197 @@ import WidgetKit
         var pins: [String: [String]] = [:]
         var artwork: [Art] = []
 
-        struct Art: Equatable {
+        struct Art: Equatable, Sendable {
             let item: WidgetNoodlet
             let library: HubLibrary
             let manifest: Data
             let cache: URL
-            let hasPicture: Bool
+            let pictureRevision: String?
+            let previewFolder: String
 
             static func == (a: Self, b: Self) -> Bool { a.item == b.item && a.library === b.library && a.cache == b.cache }
+
+            var cachedPicture: URL? {
+                guard let pictureRevision else { return nil }
+                let folder = NoodletPreview.folder.appendingPathComponent(previewFolder, isDirectory: true)
+                return NoodletPreview.cachedFile(item.uuid, revision: pictureRevision, kind: "png", in: folder)
+            }
         }
         var connected: [String: [LinkWidgetBot]] = [:]
     }
 
-    /// The bots as the list shows them: All in its order, each Hub's space with the Hub's pins, then the spaces the
-    /// person made. Groups and archived bots are left out.
-    static func source(chats: [HubChats], spaces: [CustomSpace]) -> Source {
-        func bots(_ threads: [(HubChats, HubThread)]) -> [Source.Bot] {
-            threads.compactMap { hub, thread in
-                thread.bot.map { Source.Bot(hub: CurrentHub.space(of: hub.pairing), hubName: hub.pairing.hubName,
-                                            conversationID: $0.conversationID, face: BotFace($0), canCall: $0.canCall) }
-            }
-        }
-        let all = bots(HubChats.sorted(chats.flatMap { hub in hub.listedThreads.map { (hub, $0) } }))
-        let hubs = chats.map { hub in
-            WidgetSpace(id: CurrentHub.space(of: hub.pairing), name: hub.pairing.hubName,
-                        bots: bots(HubChats.sorted(hub.listedThreads.map { (hub, $0) }, pins: hub.hubPins)).map(\.id))
-        }
-        let made = spaces.map { space in
-            WidgetSpace(id: space.id.uuidString, name: space.name, bots: bots(HubChats.threads(in: space, of: chats)).map(\.id))
-        }
-        var source = Source(bots: all, spaces: hubs + made)
-        for hub in chats {
-            let key = CurrentHub.space(of: hub.pairing)
-            source.folders[key] = CurrentHub.name(of: hub.pairing)
-            // A cold launch with an offline Hub is not news. Keep its previous update time.
-            if hub.isConnected {
-                source.connected[key] = hub.listedThreads.compactMap { thread in
-                    guard let bot = thread.bot else { return nil }
-                    return LinkWidgetBot(bot: bot, latest: hub.latestMessage(of: thread)?.createdAt, unread: hub.isUnread(thread))
-                }
-            }
-        }
-        let library = HubChats.library(of: chats).filter { $0.listing.kind == .noodlet }
-        var membership: [CustomSpace.Member: [String]] = [:]
-        for id in [WidgetSpace.allID] + source.spaces.map(\.id) {
-            let shown = HubChats.spaces(id, of: chats, custom: spaces)
-            source.pins[id] = HubChats.pins(in: shown, of: chats).compactMap { pin in
-                pin.hub.map { WidgetBot.id(hub: $0, conversationID: pin.id) }
-            }
-            let botIDs = HubChats.threads(in: shown, of: chats).flatMap { _, thread in
-                thread.group?.draft.botIDs ?? thread.bot.map { [$0.id] } ?? []
-            }
-            for item in shown.library(library.map(\.listing), bots: Set(botIDs)) {
-                membership[item.pin, default: []].append(id)
-            }
-        }
-        let manifests = Dictionary(chats.map { hub in
-            (ObjectIdentifier(hub), Dictionary(hub.library.noodlets.map { ($0.id, $0) }) { a, _ in a })
-        }) { a, _ in a }
-        source.artwork = library.compactMap { entry in
-            let listing = entry.listing
-            guard listing.kind == .noodlet, let key = listing.hub,
-                  let kept = manifests[ObjectIdentifier(entry.chats)]?[listing.id], kept.streamOnly != true else { return nil }
-            let digest = SHA256.hash(data: kept.manifest + Data((key + listing.id.uuidString + (kept.pictureRevision ?? "")).utf8))
-            let art = digest.map { String(format: "%02x", $0) }.joined()
-            let item = WidgetNoodlet(hub: key, uuid: listing.id, title: listing.title, category: listing.category,
-                                     isPrivate: listing.isPrivate, spaces: membership[entry.id] ?? [], artwork: art)
-            return Source.Art(item: item, library: entry.chats.library, manifest: kept.manifest,
-                              cache: entry.chats.noodletCache,
-                              hasPicture: kept.pictureRevision != nil)
-        }
-        return source
-    }
+    nonisolated static let pictureSize: CGFloat = 64
 
-    /// Big enough for a small widget's picture.
-    static let pictureSize: CGFloat = 64
-
-    private let shelf: BotWidgetShelf?
-    private var published: Source?
-    private var drawing: Task<Void, Never>?
-    private var items: [WidgetNoodlet] = []
-    /// Drawn once per avatar, as the widgets' image budget is small.
-    private var pictures: [String: (face: BotFace, png: Data?)] = [:]
+    private let output: WidgetOutput
+    private var writing: Task<Bool, Never>?
+    private var hasWidgets = false
     private var lastReload = Date.distantPast
     private var pendingReload: Task<Void, Never>?
 
-    init(shelf: BotWidgetShelf?) { self.shelf = shelf }
+    private init() { output = WidgetOutput() }
+    init(shelf: BotWidgetShelf?) { output = WidgetOutput(shelf: shelf) }
 
-    func publish(_ source: Source) {
-        guard let shelf, source != published else { return }
-        // Once a launch whatever changed, so widgets drawn by an earlier version redraw.
+    func cancel() {
+        writing?.cancel()
+        hasWidgets = false
+    }
+
+    func publish(_ source: Source, hasWidgets: Bool = true, background: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        writing?.cancel()
+        self.hasWidgets = hasWidgets
+        let job = Task { [output] in await output.publish(source, hasWidgets: hasWidgets) }
+        writing = job
+        let changed = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+        if changed || (background && pendingReload != nil) { reloadWidgets(immediately: background) }
+    }
+
+    /// A preview downloaded for Library can fill a widget without another list change.
+    func previewReady(_ file: URL, in library: HubLibrary, id: UUID) {
+        guard hasWidgets, !library.streamsOnly(id) else { return }
+        Task {
+            // A Library download can finish just after preparation checked that entry.
+            _ = await writing?.value
+            guard hasWidgets else { return }
+            if await output.previewReady(file, in: library, id: id) { reloadWidgets() }
+        }
+    }
+
+    private func reloadWidgets(immediately: Bool = false) {
+        let wait = 5 - Date().timeIntervalSince(lastReload)
+        if immediately || wait <= 0 {
+            pendingReload?.cancel()
+            pendingReload = nil
+            lastReload = Date()
+            WidgetCenter.shared.reloadAllTimelines()
+        } else if pendingReload == nil {
+            pendingReload = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                if !Task.isCancelled { self?.reloadWidgets(immediately: true) }
+            }
+        }
+    }
+}
+
+/// Serializes file writes, including late Library previews. Only rendering a SwiftUI view
+/// needs the main actor. Each such hop is followed by a cancellation check before committing.
+private actor WidgetOutput {
+    typealias Source = BotWidgetPublisher.Source
+    private let configured: @Sendable () -> BotWidgetShelf?
+    private lazy var shelf = configured()
+    private var published: Source?
+    private var hasWidgets = false
+    private var pictures: [String: (face: BotFace, png: Data?)] = [:]
+    private var items: [WidgetNoodlet] = []
+
+    init() { configured = { .configured() } }
+    init(shelf: BotWidgetShelf?) { configured = { shelf } }
+
+    func publish(_ source: Source, hasWidgets: Bool) async -> Bool {
+        guard !Task.isCancelled, let shelf, source != published || hasWidgets != self.hasWidgets else { return false }
         let launching = published == nil
-        let bots = source.bots.map { bot in
-            WidgetBot(hub: bot.hub, conversationID: bot.conversationID, name: bot.face.name, hubName: bot.hubName,
-                      image: picture(of: bot), callable: bot.canCall)
+        var bots = [WidgetBot]()
+        for bot in source.bots {
+            guard !Task.isCancelled else { return false }
+            if pictures[bot.id]?.face != bot.face {
+                if let data = bot.face.picture { _ = DecodedImages.picture(data) }
+                let image = await Self.avatar(bot.face)
+                guard !Task.isCancelled else { return false }
+                pictures[bot.id] = (bot.face, image.flatMap { UIImage(cgImage: $0).pngData() })
+            }
+            bots.append(WidgetBot(hub: bot.hub, conversationID: bot.conversationID, name: bot.face.name,
+                                  hubName: bot.hubName, image: pictures[bot.id]?.png, callable: bot.canCall))
         }
         let shown = Set(bots.map(\.id))
         pictures = pictures.filter { shown.contains($0.key) }
+        let artworkChanged = source.artwork != published?.artwork || hasWidgets != self.hasWidgets
         do {
-            if source.artwork != published?.artwork {
-                drawing?.cancel()
-                items = prepare(source.artwork, shelf: shelf)
-            }
+            let games = artworkChanged ? try await prepare(source.artwork, shelf: shelf, draw: hasWidgets) : items
+            try Task.checkCancellation()
             let changed = try shelf.save(WidgetShelf(bots: bots, spaces: source.spaces, folders: source.folders,
-                                                     pins: source.pins, games: items))
+                                                     pins: source.pins, games: games))
             let updates = source.connected.filter { published?.connected[$0.key] != $0.value }
             for (key, rows) in updates {
                 guard let name = source.folders[key], let folder = shelf.folder(name) else { continue }
                 try shelf.publish(rows, in: folder, now: Date())
             }
+            // Never remove a picture while a previously committed shelf still points to it.
+            if artworkChanged { prune(source.artwork, shelf: shelf) }
+            items = games
             published = source
-            if changed || launching || !updates.isEmpty { reloadWidgets() }
+            self.hasWidgets = hasWidgets
+            return changed || launching || !updates.isEmpty || (hasWidgets && artworkChanged)
+        } catch is CancellationError {
+            return false
         } catch {
             ReplyNotification.log.error("The widgets' bots could not be saved: \(error.localizedDescription)")
+            return false
         }
     }
 
-    /// The avatar as the app draws it, for a widget can only show a finished picture faithfully.
-    private func picture(of bot: Source.Bot) -> Data? {
-        if let kept = pictures[bot.id], kept.face == bot.face { return kept.png }
-        let renderer = ImageRenderer(content: AgentAvatar(face: bot.face, size: Self.pictureSize))
+    @MainActor private static func avatar(_ face: BotFace) -> CGImage? {
+        let renderer = ImageRenderer(content: AgentAvatar(face: face, size: BotWidgetPublisher.pictureSize))
         renderer.scale = 3
-        let png = renderer.uiImage?.pngData()
-        pictures[bot.id] = (bot.face, png)
-        return png
+        return renderer.cgImage
     }
 
-    /// At most one reload every few seconds, as iOS limits how often a widget redraws.
-    private func reloadWidgets() {
-        guard pendingReload == nil else { return }
-        let wait = max(0, 5 - Date().timeIntervalSince(lastReload))
-        pendingReload = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
-            WidgetCenter.shared.reloadAllTimelines()
-            self?.lastReload = Date()
-            self?.pendingReload = nil
-        }
-    }
-}
-
-extension BotWidgetPublisher {
-    /// Publishing widgets never starts a download. Pick up a still as soon
-    /// as the Library has it, even if the list itself did not change.
-    func previewReady(_ file: URL, in library: HubLibrary, id: UUID) {
-        guard !library.streamsOnly(id), let shelf, let entry = published?.artwork.first(where: { $0.library === library && $0.item.uuid == id }) else { return }
-        let cover = shelf.art.appendingPathComponent(entry.item.artwork + ".jpg")
-        guard !FileManager.default.fileExists(atPath: cover.path), !Task.isCancelled,
-              let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary), min(image.width, image.height) >= 300 else { return }
-        try? UIImage(cgImage: image).jpegData(compressionQuality: 0.88)?.write(to: cover, options: .atomic)
-        reloadWidgets()
-    }
-
-    private func prepare(_ entries: [Source.Art], shelf: BotWidgetShelf) -> [WidgetNoodlet] {
+    private func prepare(_ entries: [Source.Art], shelf: BotWidgetShelf, draw: Bool) async throws -> [WidgetNoodlet] {
         let files = FileManager.default
-        try? files.createDirectory(at: shelf.art, withIntermediateDirectories: true)
+        if draw && !entries.isEmpty { try? files.createDirectory(at: shelf.art, withIntermediateDirectories: true) }
+        var games = [WidgetNoodlet]()
+        for entry in entries {
+            try Task.checkCancellation()
+            var item = entry.item
+            defer { games.append(item) }
+            guard let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: entry.manifest) else { continue }
+            item.detail = manifest.summary
+            item.tint = await MainActor.run {
+                let color = NoodletIcon.colour(of: manifest).resolve(in: EnvironmentValues())
+                return [Double(color.red), Double(color.green), Double(color.blue)]
+            }
+            guard draw else { continue }
+            try Task.checkCancellation()
+            let icon = shelf.art.appendingPathComponent(item.artwork + ".png")
+            if !files.fileExists(atPath: icon.path) {
+                let package = NoodletCache(root: entry.cache).revisions(item.uuid).first
+                let picture = package.flatMap(NoodletIcon.picture(in:))
+                let image = await MainActor.run {
+                    ImageRenderer(content: NoodletIcon(manifest, picture: picture, size: 256)).cgImage
+                }
+                try Task.checkCancellation()
+                if let image, let png = UIImage(cgImage: image).pngData() {
+                    try? png.write(to: icon, options: .atomic)
+                }
+            }
+            if let file = entry.cachedPicture { _ = cover(file, entry: entry, shelf: shelf) }
+        }
+        return games
+    }
+
+    private func prune(_ entries: [Source.Art], shelf: BotWidgetShelf) {
+        let files = FileManager.default
         let keep = Set(entries.map { $0.item.artwork })
         for url in (try? files.contentsOfDirectory(at: shelf.art, includingPropertiesForKeys: nil)) ?? []
             where !keep.contains(url.deletingPathExtension().lastPathComponent) {
             try? files.removeItem(at: url)
         }
-        drawing = Task {
-            for entry in entries {
-                guard !Task.isCancelled else { return }
-                let icon = shelf.art.appendingPathComponent(entry.item.artwork + ".png")
-                if !files.fileExists(atPath: icon.path),
-                   let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: entry.manifest),
-                   let image = NoodletIcon.image(manifest, package: NoodletCache(root: entry.cache).revisions(entry.item.uuid).first, pixels: 256) {
-                    try? UIImage(cgImage: image).pngData()?.write(to: icon, options: .atomic)
-                    reloadWidgets()
-                }
-                await Task.yield()
-            }
-            for entry in entries where entry.hasPicture {
-                guard !Task.isCancelled else { return }
-                guard let file = await entry.library.pictureFile(of: entry.item.uuid, allowDownload: false) else { continue }
-                previewReady(file, in: entry.library, id: entry.item.uuid)
-            }
-        }
-        return entries.map { entry in
-            var item = entry.item
-            if let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: entry.manifest) {
-                item.detail = manifest.summary
-                let color = NoodletIcon.colour(of: manifest).resolve(in: EnvironmentValues())
-                item.tint = [Double(color.red), Double(color.green), Double(color.blue)]
-            }
-            return item
-        }
+    }
+
+    func previewReady(_ file: URL, in library: HubLibrary, id: UUID) -> Bool {
+        guard hasWidgets, let shelf,
+              let entry = published?.artwork.first(where: { $0.library === library && $0.item.uuid == id }),
+              file == entry.cachedPicture else { return false }
+        return cover(file, entry: entry, shelf: shelf)
+    }
+
+    private func cover(_ file: URL, entry: Source.Art, shelf: BotWidgetShelf) -> Bool {
+        let cover = shelf.art.appendingPathComponent(entry.item.artwork + ".jpg")
+        guard !FileManager.default.fileExists(atPath: cover.path), !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary), min(image.width, image.height) >= 300,
+              let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.88) else { return false }
+        do { try data.write(to: cover, options: .atomic); return true } catch { return false }
     }
 }

@@ -31,6 +31,39 @@ import WebKit
         return folder.appendingPathComponent(safeName(name))
     }
 
+    static func canConfirmLink(_ request: URLRequest) -> Bool {
+        guard let url = request.url, let host = url.host, !host.isEmpty,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil else { return false }
+        return request.httpMethod == "GET"
+    }
+
+    /// A click opens one address in the browser. It never grants the page Internet access.
+    static func confirmLink(_ url: URL, over web: WKWebView, answer: @escaping @MainActor (Bool) -> Void) -> (() -> Void)? {
+        let title = "Open this link outside the noodlet?"
+        let detail = "The site will receive this address. This won’t change the noodlet’s Internet permission.\n\n" + url.absoluteString
+        #if os(macOS)
+        guard let window = seenWindow(of: web), window.attachedSheet == nil else { return nil }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Open Link")
+        alert.beginSheetModal(for: window) { response in answer(response == .alertSecondButtonReturn) }
+        return { alert.window.sheetParent?.endSheet(alert.window, returnCode: .cancel) }
+        #else
+        guard let window = web.window, window.windowScene?.activationState == .foregroundActive,
+              var top = window.rootViewController else { return nil }
+        while let next = top.presentedViewController { top = next }
+        guard !(top is UIAlertController), !top.isBeingDismissed else { return nil }
+        let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer(false) })
+        alert.addAction(UIAlertAction(title: "Open Link", style: .default) { _ in answer(true) })
+        top.present(alert, animated: true)
+        return { alert.dismiss(animated: false) }
+        #endif
+    }
+
     /// Opens a web link in the person's browser, only while they can see the noodlet.
     static func openExternally(_ url: URL, over web: WKWebView) -> Bool {
         #if os(macOS)
@@ -136,7 +169,7 @@ import WebKit
     public static func page(_ id: UUID, from root: URL, store: any NoodletStore, cached: NoodletCache.Copy? = nil,
                             dataStore: WKWebsiteDataStore = .nonPersistent(),
                             features: [String] = features, grants: NoodletGrants = NoodletGrants(),
-                            haptics: NoodletHaptics? = nil, log: @escaping (String, String) -> Void,
+                            internet: NoodletInternetAccess? = nil, haptics: NoodletHaptics? = nil, log: @escaping (String, String) -> Void,
                             configure: (WKWebViewConfiguration, NoodletManifest) -> Void = { _, _ in },
                             ask: (NoodletManifest) async -> Bool) async throws -> (page: NoodletPage, host: NoodletDeviceHost) {
         let manifest: NoodletManifest
@@ -152,6 +185,7 @@ import WebKit
         }
         let page = NoodletPage(root: root, manifest: manifest, store: store, dataStore: dataStore, features: features,
                                localNetwork: manifest.permissions?.contains("local-network") == true,
+                               internet: internet,
                                // Beside the revisions this device keeps, as it outlives each of them.
                                cache: WebNetwork.cache(at: root.deletingLastPathComponent().appendingPathComponent(".web")),
                                haptics: haptics, log: log) { configure($0, manifest) }

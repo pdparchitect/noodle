@@ -129,7 +129,7 @@ case "run":
     #endif
     Task { @MainActor in
         do {
-            let hub = try ServerHub(configuration: configuration, listen: listen, groups: groups)
+            let hub = try ServerHub(configuration: configuration, listen: listen, groups: groups, allowCallPush: configuration.callPush)
             try await hub.start()
             guard case .listening(let port) = hub.link.state else {
                 print("noodled could not start: \(hub.link.state)")

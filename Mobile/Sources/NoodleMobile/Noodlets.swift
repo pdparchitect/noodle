@@ -96,6 +96,8 @@ struct NoodletScreen: View {
     @Environment(\.closeNoodlet) private var closeNoodlet
     @State private var readied: NoodletOpening?
     @State private var place: NoodletManifest.Placement?
+    @State private var mayStreamOpening = false
+    @State private var openingAccount: PhoneInternetAccount?
     @State private var failure: String?
 
     private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
@@ -145,9 +147,9 @@ struct NoodletScreen: View {
                                   gameManifest: gameManifest, showsControls: controls)
             }
         case .device?:
-            if let readied {
-                NoodletDeviceScreen(chats: chats, item: item, opening: readied, showsControls: controls,
-                                    runOnHub: !shared && readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
+            if let readied, let openingAccount {
+                NoodletDeviceScreen(chats: chats, item: item, opening: readied, account: openingAccount, showsControls: controls,
+                                    runOnHub: mayStreamOpening && !shared && readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
                     .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
                         if !available { close() }
                     }
@@ -169,6 +171,7 @@ struct NoodletScreen: View {
     private func ready() async {
         guard !streamOnly else { return }
         let directShare = shared
+        let account = PhoneInternetAccount(chats)
         do {
             let cache = NoodletCache(root: chats.noodletCache)
             let pairing = chats.pairing, source = item.source
@@ -182,9 +185,16 @@ struct NoodletScreen: View {
             if opening.installed != nil || directShare, !chats.library.noodlets.contains(where: { $0.id == opening.id }) {
                 throw AppletError("This noodlet is no longer available.")
             }
+            let grant = await opening.openingGrant
+            try Task.checkCancellation()
+            guard account == PhoneInternetAccount(chats) else { close(); return }
+            openingAccount = account
+            let origin = chats.library.internetProvenance(for: opening.id, source: source, grant: grant)
+            mayStreamOpening = origin == .unrestricted && grant?.shareOwnerID == nil
+                && chats.library.share(of: opening.id) == nil && !directShare
             readied = opening
             if let requested { places.choose(requested, for: opening.id) }
-            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: !directShare && chats.streamsNoodlets)
+            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: mayStreamOpening && chats.streamsNoodlets)
         } catch let error as LinkError where !directShare && error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
@@ -267,6 +277,7 @@ struct NoodletDeviceScreen: View {
     let chats: HubChats
     let item: LiveItem
     let opening: NoodletOpening
+    let account: PhoneInternetAccount
     @Binding var showsControls: Bool
     private var manifest: NoodletManifest { opening.manifest }
     private var title: String { manifest.title }
@@ -288,6 +299,7 @@ struct NoodletDeviceScreen: View {
     @State private var download: Task<Void, Never>?
     @State private var packageReady = false
     @State private var attempt = 0
+    @State private var internet = PhoneInternetPrompt()
     @State private var pageStopped = false
     @State private var reloading = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
@@ -302,6 +314,7 @@ struct NoodletDeviceScreen: View {
         LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
     @Environment(\.scenePhase) private var scenePhase
+    @State private var sound = NoodletSound()
     @State private var feedback = PlayerFeedback()
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
@@ -487,6 +500,30 @@ struct NoodletDeviceScreen: View {
             Button("Allow") { answer(true) }
             Button("Don’t Allow", role: .cancel) { answer(false) }
         }
+        .alert(internet.question, isPresented: Binding(get: { internet.presented }, set: { visible in
+            if !visible { internet.dismissIfUnanswered() }
+        })) {
+            Button(NoodletInternetConsent.restrictedLabel) { internet.answer(.offline) }.keyboardShortcut(.defaultAction)
+            Button("Allow") { internet.answer(.allow) }
+        } message: {
+            Text(NoodletInternetConsent.warning)
+        }
+        .onChange(of: PhoneInternetAccount(chats), initial: true) { _, current in
+            if current != account {
+                answer(false)
+                download?.cancel()
+                internet.cancel()
+                page?.stop()
+                close()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoodletInternetConsent.changed)) { notice in
+            guard let scope = notice.object as? NoodletInternetConsent.Scope, internet.scope == scope else { return }
+            if internet.requesting, notice.userInfo?["prompt"] as? Bool == true { return }
+            internet.cancel()
+            page?.stop()
+            close()
+        }
         .externalScreen(enabled: Binding(get: { manifest.controls != nil && !onPhone && !small && !separate }, set: { onPhone = !$0 }),
                         available: $tvAvailable) {
             if let page { MovableView(view: page.web) }
@@ -521,7 +558,7 @@ struct NoodletDeviceScreen: View {
         .onChange(of: Playback(small: small, call: player?.call == true, ready: revealed), initial: true) { previous, state in
             guard state.ready, let page else { return }
             player?.page = page.web
-            if previous.call && !state.call { NoodletSound.start() }
+            if previous.call && !state.call { sound.start() }
             state.apply(to: page.web, manifest: page.manifest)
         }
         .onAppear { gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close) }
@@ -543,7 +580,9 @@ struct NoodletDeviceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
+            internet.cancel()
             feedback.leave()
+            sound.stop()
             answer(false)
             download?.cancel()
             hardware.detach()
@@ -553,7 +592,6 @@ struct NoodletDeviceScreen: View {
             lease = nil
             guard player?.owns(owner) != false else { return }
             if player?.page === page?.web { player?.page = nil; player?.onTV = false }
-            NoodletSound.stop()
             ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
@@ -561,7 +599,7 @@ struct NoodletDeviceScreen: View {
 
     private var feedbackVisibility: PlayerFeedback.Visibility {
         .init(active: scenePhase == .active, ready: revealed && page != nil, small: small, separate: separate,
-              call: player?.call == true, menu: gameMenu.selected != nil || connectingTV || asking != nil)
+              call: player?.call == true, menu: gameMenu.selected != nil || connectingTV || asking != nil || internet.presented)
     }
 
     /// Over the top of the previous revision while it plays, saying how the new one is coming.
@@ -587,6 +625,7 @@ struct NoodletDeviceScreen: View {
 
     private func start() async {
         do {
+            guard account == PhoneInternetAccount(chats) else { close(); return }
             let opened = Date()
             let cache = NoodletCache(root: chats.noodletCache)
             let opening = opening
@@ -626,13 +665,41 @@ struct NoodletDeviceScreen: View {
             try Task.checkCancellation()
             lease = NoodletDownload.Lease(root)
             packageReady = true
+            let grant = await opening.openingGrant
+            try Task.checkCancellation()
+            guard account == PhoneInternetAccount(chats) else { close(); return }
+            let person = try account.grantPerson(listedShare: chats.library.share(of: opening.id) != nil,
+                                                 owner: grant?.shareOwnerID)
+            let provenance = chats.library.internetProvenance(for: opening.id, source: item.source, grant: grant)
+            let access = internet.access(provenance, id: opening.id, title: title,
+                                         sender: chats.library.share(of: opening.id)?.ownerName) {
+                // A blocked request was already discarded. Reopen with a new immutable policy.
+                self.page?.failed = nil
+                self.page?.stop()
+                self.page = nil
+                self.host = nil
+                hardware.detach()
+                lender.stop()
+                download?.cancel()
+                packageReady = false
+                readsControllers = false
+                failure = nil
+                attempt += 1
+            }
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
                 opening.id, from: root, store: store, cached: opening.installed,
-                grants: NoodletGrants(person: chats.library.share(of: opening.id) == nil ? nil : chats.pairing.status?.userID),
-                haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
+                grants: NoodletGrants(person: person),
+                internet: access, haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
+            guard !Task.isCancelled, internet.active else { page.stop(); return }
+            guard account == PhoneInternetAccount(chats) else {
+                page.stop()
+                internet.cancel()
+                close()
+                return
+            }
             // Let WebKit follow the document instead of pinning the overscroll
             // color to the manifest. The manifest still supplies the loading color.
             if !manifest.isGame { page.web.underPageBackgroundColor = nil }
@@ -651,12 +718,13 @@ struct NoodletDeviceScreen: View {
                 self.page = nil
             }
             self.page = page
-            NoodletSound.start()
+            sound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
             // Subscribe before loading so even changes during startup are buffered.
             let changes = chats.pairing.noodletChanges(for: opening.id, excluding: store.pageID)
             try await page.load()
+            guard !Task.isCancelled, !page.stopped else { return }
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             if !small { page.web.becomeFirstResponder() }
             await NoodletDownload.cleanup(cache, id: opening.id, playing: root, before: opened)
@@ -673,6 +741,8 @@ struct NoodletDeviceScreen: View {
                 await page.dataChanged(path: change.path, personal: change.personal)
             }
         } catch {
+            guard !Task.isCancelled else { return }
+            internet.cancel()
             download?.cancel()
             lease = nil
             page?.stop()
@@ -767,18 +837,38 @@ final class ControllerReader: NSObject, WKScriptMessageHandler {
 
 /// A noodlet's sound, heard while it is open even with the ring switch set to silent, as a game
 /// is, and alongside whatever else is playing.
-@MainActor enum NoodletSound {
-    static func start() {
-        // Calls and voice recordings own the shared session until they finish.
-        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
-        try? AVAudioSession.sharedInstance().setActive(true)
+@MainActor final class NoodletSound {
+    private let audio: AppAudio.Coordinator
+    private let activate: @Sendable () throws -> Void
+    private var lease: AppAudio.Lease?
+
+    init(audio: AppAudio.Coordinator = AppAudio.shared, activate: @escaping @Sendable () throws -> Void = {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, options: .mixWithOthers)
+        try session.setActive(true)
+    }) {
+        self.audio = audio
+        self.activate = activate
     }
 
-    static func stop() {
-        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        AppAudio.rest()
+    @discardableResult
+    func start(ready: (@MainActor () -> Void)? = nil) -> Task<Void, Never>? {
+        let next = audio.acquire(.noodlet)
+        lease?.release()
+        lease = next
+        next.enqueue { [activate] in try? activate() }
+        // The system picture needs a configured session before asking to start.
+        guard let ready else { return nil }
+        return Task { [weak self] in
+            // A call may have taken over while the system set up playback.
+            guard (try? await next.run { true }) == true, self?.lease === next else { return }
+            ready()
+        }
+    }
+
+    func stop() {
+        lease?.release()
+        lease = nil
     }
 }
 
@@ -837,9 +927,8 @@ struct DownloadedNoodlet: Identifiable, Sendable {
 
     /// Where every Hub keeps its noodlets, each in a folder of its own; the system clears it when
     /// space runs low.
-    static var root: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Noodlets")
-    }
+    static let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Noodlets", isDirectory: true)
 
     /// Largest first.
     static func all(in root: URL = root) -> [DownloadedNoodlet] {

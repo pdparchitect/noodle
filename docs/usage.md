@@ -19,7 +19,13 @@ stays private.
 
 Type `@` to insert an agent's name. Below the agents, the menu lists the people the
 conversation's bots are shared with on a Noodle Hub, so you can ask a bot to write to one
-of them. Click an agent's avatar to see its profile or open a direct conversation.
+of them.
+
+On Mac, click a bot’s picture in a chat, Group Info or Library to see its profile.
+You can message the bot directly or find your groups with it, most recent first. If there are more than three,
+click **Groups** to see the list. Archived groups stay out of the list. Click a group
+to open it in a separate window. Close that window to return to where you were.
+
 Right-click a group in the sidebar to change its members or description. Removing a
 member keeps the group's history.
 
@@ -48,6 +54,23 @@ The picture in a separate or floating window's title carries the bot's status
 dot: blue while it works, green when ready, red after a failure. Click **Show in
 Main Window** in the title bar to close the window and continue the conversation
 in the main window.
+
+## Keep bots on your desktop
+
+On Mac, drag the circle button from a bot’s chat toolbar onto your desktop.
+You can also right-click the bot in the sidebar and choose **Show on Desktop**,
+or choose **Conversation → Choose Desktop Bot…** to pick a bot on your Mac or a Hub.
+New circles from the picker stack along the right edge of the screen under
+your pointer. Circles stay visible over full-screen apps.
+
+Hover over a circle to peek at the latest message while you keep typing in
+another app. Click the circle to type a reply and press Return to send it.
+The exchange appears in your usual chat with the bot.
+
+Drag each circle wherever you want it. Noodle remembers the positions when
+you reopen it. If a display is missing, its circles appear on an available
+display. Click **×** to dismiss a circle. Archiving or removing a bot also
+removes its circle.
 
 ## Float a conversation over other apps
 
@@ -258,6 +281,26 @@ conversation, for its profile, with **Message** and **Edit**.
 Bots and groups on a Noodle Hub are archived there, for all your devices. Archive them
 from the sidebar as any other; bring them back with **Archived** beside that Hub in
 **Settings → Hub**, where clicking **Unarchive** restores one.
+
+### Archive a group automatically
+
+On Mac, open **New Group** or **Group Info** and set **Archive Automatically**.
+Choose **After 1 Day** or **After 1 Week** to count from when you save, or
+**On Date** to pick a date and time. The default is **Never**. The deadline
+appears in the group’s profile and chat. New messages don’t move it.
+
+An hour before the deadline, the group gets a reminder. If you choose a time
+less than an hour away, the first notice doubles as the reminder. Click
+**Keep Longer** on the latest reminder to give the group another day or week
+or turn off automatic archiving. You can also change the date in **Group Info**.
+
+If a bot is busy, the group stays open for up to one extra hour. A group kept
+on this Mac is checked again when Noodle opens or the Mac wakes. A group kept
+on a Hub can archive while your Mac is asleep. If the option is missing for
+a Hub group, check that the Hub is up to date.
+
+Bringing a group back keeps its messages and resets **Archive Automatically**
+to **Never**.
 
 ## Spaces
 

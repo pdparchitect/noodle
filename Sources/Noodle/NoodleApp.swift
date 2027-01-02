@@ -310,6 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    func applicationWillHide(_ notification: Notification) {
+        NoodleStore.active?.flushDrafts()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         NoodleStore.active?.stopMonitoring()
     }
@@ -425,6 +429,7 @@ struct RootView: View {
             store.offerFirstBotSetup()
             store.conversationWindows.openMainWindow = { openWindow(id: "main") }
             await store.thisMac.restore()
+            DesktopCircles.shared.install(store: store)
             store.conversationWindows.restoreWindows { id in
                 // A conversation left floating comes back as a panel, not a scene window.
                 if FloatingConversations.shared.contains(id) { store.floatConversation(id) }
@@ -622,6 +627,7 @@ struct RootView: View {
             ToolbarSpacer(.flexible)
             ToolbarItem { MainToolbarPauseControl(state: toolbarState, kickRequest: $kickRequest) }
             ToolbarItem { MainToolbarCallControl(state: toolbarState) }
+            ToolbarItem { MainToolbarDesktopCircle(state: toolbarState) }
             ToolbarItem { MainToolbarCompanionsMenu(state: toolbarState) }
 
         }
@@ -708,6 +714,7 @@ struct RootView: View {
         var pausedConversationID: UUID?
         var call = Call.none
         var companionsConversationID: UUID?
+        var circleConversationID: UUID?
     }
 
     /// Set only when it differs: observers are told of every assignment, even of the same value.
@@ -741,8 +748,18 @@ private struct MainToolbarStateUpdater: View {
         } else if let agent = store.voiceCallTarget(for: conversation) {
             shown.call = .available(agent.displayName, now: store.canCallNow(in: conversation))
         }
+        if DesktopCircles.eligible(conversation.id, store: store) { shown.circleConversationID = conversation.id }
         if !store.companions(in: conversation).isEmpty { shown.companionsConversationID = conversation.id }
         return shown
+    }
+}
+
+private struct MainToolbarDesktopCircle: View {
+    @Environment(NoodleStore.self) private var store
+    let state: MainToolbarState
+
+    var body: some View {
+        if let id = state.shown.circleConversationID { DesktopCircleControl(store: store, conversationID: id) }
     }
 }
 

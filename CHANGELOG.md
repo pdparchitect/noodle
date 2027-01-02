@@ -6,6 +6,25 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.125.0] - 2027-01-02
+
+### Added
+
+- Open shared noodlets in a Windows window and save progress on the Hub. Choose whether each shared copy can use the internet and change your choice in Settings under Permissions.
+- On Mac, drag a bot from its chat onto your desktop or use the picker to line up bots on the right edge of your screen. Hover over its circle to peek at the latest message or click to reply. Noodle remembers where you put each circle.
+- On Mac and Windows, open a bot’s profile to see your groups with that bot, most recent first. On Mac, you can also open the profile from Group Info or Library.
+- On Mac, choose when a group archives in New Group or Group Info. Click Keep Longer on the chat reminder to extend or cancel the deadline.
+
+### Changed
+
+- On Mac, a noodlet someone shared with you asks before it uses the internet for the first time. Change your choice in Settings under Permissions.
+- On Windows, pictures and files from a Hub open right away and load in their own window. Done stops the download and Try Again restarts it if it fails.
+
+### Fixed
+
+- On Windows, the app no longer pauses for each new message or status when you have many chats.
+- Unsent messages are removed when you leave their Hub, and 90 days after their chat is gone.
+
 ## [0.124.0] - 2027-01-02
 
 ### Added

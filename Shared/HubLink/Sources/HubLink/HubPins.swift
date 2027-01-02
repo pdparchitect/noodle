@@ -14,7 +14,11 @@ import HubWire
 
 extension HubPins {
     /// In order.
-    public var pins: [UUID] { pinDates.sorted { $0.value < $1.value }.map(\.key) }
+    public var pins: [UUID] { Self.pinOrder(pinDates) }
+
+    public nonisolated static func pinOrder(_ dates: [UUID: Date]) -> [UUID] {
+        dates.sorted { $0.value < $1.value }.map(\.key)
+    }
 
     /// Pins or unpins for every device. It shows here at once, and goes back when the Hub refuses.
     public func setPinned(_ pinned: Bool, _ id: UUID) async throws {

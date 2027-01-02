@@ -12,7 +12,13 @@ import NoodletFormat
         try await files(item) { try await pairing.request($0) }
     }
 
-    private nonisolated static let damaged = LinkError("The noodlet files were incomplete or changed. Try sharing again.")
+    typealias Opened = (files: [String: Data], session: LinkNoodletSession, manifest: NoodletManifest)
+
+    static func openShared(_ item: LinkKeptNoodlet, on pairing: HubPairing) async throws -> Opened {
+        try await openShared(item) { try await pairing.request($0) }
+    }
+
+    private nonisolated static let damaged = LinkError("The noodlet files were incomplete or changed. Try again.")
 
     private nonisolated static func manifest(_ bytes: Data) throws -> NoodletManifest {
         let value = try JSONDecoder().decode(NoodletManifest.self, from: bytes)
@@ -23,6 +29,17 @@ import NoodletFormat
 
     nonisolated static func files(_ item: LinkKeptNoodlet, request: @escaping LinkNoodletSession.Request) async throws -> [String: Data] {
         guard item.share == nil, item.streamOnly != true else { throw LinkError("Only your own downloadable noodlets can be shared.") }
+        return try await read(item, request: request).files
+    }
+
+    nonisolated static func openShared(_ item: LinkKeptNoodlet, request: @escaping LinkNoodletSession.Request) async throws -> Opened {
+        guard item.share != nil, item.streamOnly != true else { throw LinkError("Only downloadable shared copies can open here.") }
+        return try await read(item, request: request)
+    }
+
+    // A shared copy opens by its own Library ID. The original on the sender's Hub
+    // is a different package and must never supply files or the running page's grant.
+    private nonisolated static func read(_ item: LinkKeptNoodlet, request: @escaping LinkNoodletSession.Request) async throws -> Opened {
         _ = try manifest(item.manifest)
         let source = LinkSource.own(.noodlet(item.id))
         var revision: String?
@@ -32,21 +49,23 @@ import NoodletFormat
             try Task.checkCancellation()
             let session = try await LinkNoodletSession.open(source, request: request)
             let opening = await session.noodlet
-            guard opening.noodletID == item.id, revision == nil || revision == opening.revision else { throw damaged }
+            guard opening.noodletID == item.id,
+                  opening.shareOwnerID == nil || opening.shareOwnerID == item.share?.ownerID,
+                  revision == nil || revision == opening.revision else { throw damaged }
             revision = opening.revision
             let current = try manifest(opening.manifest)
             guard (1...LinkNoodletShare.maximumBytes).contains(opening.byteCount) else {
-                throw LinkError("Send up to 48 MiB of files in one noodlet.")
+                throw LinkError("A shared noodlet can contain up to 48 MiB of files.")
             }
             if let digest = opening.indexDigest {
                 let index = try await index(session, opening, digest: digest)
                 let files = try await download(index, from: session)
                 guard let bytes = files["noodlet.json"], try manifest(bytes) == current, files[current.entry] != nil else { throw damaged }
-                return files
+                return (files, session, current)
             }
             // Windows cannot unpack the Apple archive. Wait only for an explicitly pending
             // index, opening a fresh grant each time as the mobile player does.
-            guard opening.indexPending == true else { throw LinkError("Update the source Hub and Applet to share this noodlet.") }
+            guard opening.indexPending == true else { throw LinkError("Update the Hub and Applet to download this noodlet.") }
             guard ContinuousClock.now + delay <= deadline else { throw LinkError("The Hub is preparing this noodlet. Try again shortly.") }
             try await Task.sleep(for: delay)
             delay = min(delay * 2, .seconds(1))
@@ -64,7 +83,7 @@ import NoodletFormat
             data.append(page.data)
         } while data.count != total
         let index = try NoodletIndex.verified(data, digest: digest, revision: opening.revision, byteCount: opening.byteCount)
-        guard index.files.count <= 4096 else { throw LinkError("Send up to 4,096 files in one noodlet.") }
+        guard index.files.count <= 4096 else { throw LinkError("A shared noodlet can contain up to 4,096 files.") }
         guard let metadata = index.files.first(where: { $0.path == "noodlet.json" }), metadata.byteCount <= 65536,
               index.files.allSatisfy({ !$0.path.split(separator: "/").contains(where: { $0.hasPrefix(".") }) }) else { throw damaged }
         return index

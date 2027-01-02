@@ -17,6 +17,14 @@ let resources = Context.packageDirectory + "/Bindings/Noodle.res"
 let developmentHooks: [SwiftSetting] = [.define("NOODLE_DEV_HOOKS", .when(configuration: .debug))]
     + (Context.environment["NOODLE_DEV_HOOKS"] == "1" ? [.define("NOODLE_DEV_HOOKS")] : [])
 
+// The same NuGet SDK used by generate-bindings.ps1. Link its loader into the app.
+let webViewSDK = Context.packageDirectory + "/Bindings/Packages/Microsoft.Web.WebView2.1.0.3179.45/build/native"
+#if arch(arm64)
+let webViewArch = "arm64"
+#else
+let webViewArch = "x64"
+#endif
+
 let package = Package(
     name: "Windows",
     products: [
@@ -46,6 +54,11 @@ let package = Package(
         .target(name: "CVoiceCapture", linkerSettings: [.linkedLibrary("ole32")]),
         // Only the codec identifiers are linked. Media Foundation itself is optional on Windows N.
         .target(name: "CLiveVideo", linkerSettings: [.linkedLibrary("mfuuid"), .linkedLibrary("wmcodecdspuuid"), .linkedLibrary("ole32")]),
+        .target(name: "CNoodletPlayer",
+                cxxSettings: [.unsafeFlags(["-I", webViewSDK + "/include", "-std=c++17"])],
+                linkerSettings: [.unsafeFlags([webViewSDK + "/" + webViewArch + "/WebView2LoaderStatic.lib"]),
+                                 .linkedLibrary("ole32"), .linkedLibrary("user32"), .linkedLibrary("version"),
+                                 .linkedLibrary("shlwapi"), .linkedLibrary("advapi32"), .linkedLibrary("shell32")]),
         .target(name: "CTerminalCanvas", linkerSettings: [.linkedLibrary("gdi32")]),
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
         .target(name: "WindowsFoundation", dependencies: ["CWinRT"], path: "\(bindings)/WindowsFoundation",
@@ -58,7 +71,7 @@ let package = Package(
         .target(
             name: "NoodleWindowsApp",
             dependencies: [
-                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas", "CXInput", "CVoiceCapture",
+                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas", "CNoodletPlayer", "CXInput", "CVoiceCapture",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "Crypto", package: "swift-crypto"),
@@ -69,6 +82,7 @@ let package = Package(
                 .product(name: "HubLink", package: "HubLink"),
                 .product(name: "HubClient", package: "HubLink"),
                 .product(name: "NoodletFormat", package: "Protocol"),
+                .product(name: "NoodletWeb", package: "Protocol"),
                 .product(name: "ProductIdentity", package: "Product"),
                 .product(name: "ProgressText", package: "ProgressText"),
                 .product(name: "NoodleWallpaperCore", package: "Wallpaper"),

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.44.2] - 2027-01-02
+
+### Changed
+
+- Play shows the categories without the names of the shoulder buttons. The buttons still switch between them.
+- Updated the noodlet code shared with the other apps.
+
 ## [0.44.1] - 2027-01-02
 
 ### Fixed

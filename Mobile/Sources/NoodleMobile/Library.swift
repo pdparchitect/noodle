@@ -12,6 +12,11 @@ struct LibraryItem: Identifiable {
 
     var id: CustomSpace.Member { listing.pin }
 
+    static func ordered(_ a: LibraryListing, _ b: LibraryListing) -> Bool {
+        let (left, right) = (a.openedAt ?? .distantPast, b.openedAt ?? .distantPast)
+        return left == right ? a.title.localizedStandardCompare(b.title) == .orderedAscending : left > right
+    }
+
     var controllerNote: String? { listing.gameWithoutController ? ControllerNote.text : nil }
 
     @MainActor var controllerSupportBot: LinkBot? {
@@ -90,10 +95,7 @@ extension HubChats {
     static func library(of hubs: [HubChats]) -> [LibraryItem] {
         hubs.flatMap { hub in
             hub.library.listings(computers: hub.computers, browsers: hub.browsers) { $0 }.map { LibraryItem(chats: hub, listing: $0) }
-        }.sorted {
-            let (left, right) = ($0.listing.openedAt ?? .distantPast, $1.listing.openedAt ?? .distantPast)
-            return left == right ? $0.listing.title.localizedStandardCompare($1.listing.title) == .orderedAscending : left > right
-        }
+        }.sorted { LibraryItem.ordered($0.listing, $1.listing) }
     }
 
     /// What the shown space holds of it, as on the Mac.
@@ -146,6 +148,7 @@ enum HomePin<Row>: Identifiable {
 struct LibraryActions {
     let askForControllerSupport: (LibraryItem, UUID) -> Void
     var destinations: [HubChats] = []
+    var openChat: ((HubChats, UUID) -> Void)?
     var share: (LibraryItem) -> Void = { _ in }
     var isPinned: (CustomSpace.Member) -> Bool = { _ in false }
     var setPinned: (Bool, CustomSpace.Member) -> Void = { _, _ in }
@@ -332,21 +335,29 @@ struct LibraryScreen: View {
     private var actions: LibraryActions {
         var result = originalActions
         result.share = { sharing = $0 }
+        if let opener {
+            result.openChat = { hub, thread in
+                dismiss()
+                opener.fromSheet(hub, thread, .library(path.last, search))
+            }
+        }
         return result
     }
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
+    @Environment(\.openThread) private var opener
+    @State private var search: String
     @Environment(\.floatingPlayer) private var player
     @State private var opening: LibraryItem?
     /// The row whose page is open.
     @State private var path: [LibrarySection]
 
     /// Opens on the page of `section`, or on all rows.
-    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil) {
+    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil, search: String = "") {
         self.title = title
         self.items = items
         self.hubs = hubs
         self.originalActions = actions
+        _search = State(initialValue: search)
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
 
@@ -371,12 +382,11 @@ struct LibraryScreen: View {
             .searchField(text: $search)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
-            }
+            .toolbar { done }
             .navigationDestination(for: LibrarySection.self) { section in
                 LibraryGrid(items: shelves.first { $0.section == section }?.items ?? [], actions: actions) { opening = $0 }
                     .navigationTitle(section.title)
+                    .toolbar { done }
             }
         }
         .sheet(item: $sharing) { item in item.sharingSheet(hubs: originalActions.destinations) { sharing = nil } }
@@ -384,8 +394,14 @@ struct LibraryScreen: View {
         .onChange(of: opening?.id) {
             guard let item = opening else { return }
             dismiss()
-            player?.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: items) }
+            let back = opener.map { opener in { [section = path.last, search] in opener.library(section, search) } }
+            player?.open(item.chats, item.live, back: back) { LibraryItemScreen(item: item, beside: items) }
         }
+    }
+
+    /// Closes Library from a category too, which may be the page it opened on.
+    private var done: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
     }
 
     private var rows: some View {
@@ -444,6 +460,7 @@ private struct LibraryCard: View {
     let actions: LibraryActions
     let open: () -> Void
     @State private var picture: Data?
+    @State private var profile: LinkBot?
 
     private var image: UIImage? { item.streamOnly ? nil : picture.flatMap { DecodedImages.picture($0) } }
 
@@ -467,7 +484,9 @@ private struct LibraryCard: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    HStack(spacing: -6) { ForEach(bots.prefix(3)) { AgentAvatar(face: BotFace($0), size: 20) } }
+                    if !bots.isEmpty {
+                        Color.clear.frame(width: CGFloat(min(3, bots.count)) * 28, height: 24)
+                    }
                 }
                 .padding(10)
             }
@@ -481,6 +500,20 @@ private struct LibraryCard: View {
         .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", "),
                              item.controllerNote ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 0) {
+                ForEach(bots.prefix(3)) { bot in
+                    Button { profile = bot } label: {
+                        AgentAvatar(face: BotFace(bot), size: 24)
+                            .frame(width: 28, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show profile for \(bot.name)")
+                }
+            }
+            .padding(.trailing, 8)
+        }
+        .modifier(AgentProfileSheet(chats: item.chats, profile: $profile, open: { actions.openChat?(item.chats, $0) }))
         .overlay(alignment: .topTrailing) {
             if let title = item.sharingAction {
                 Button(title, systemImage: "person.2.badge.plus") { actions.share(item) }

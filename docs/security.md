@@ -217,6 +217,14 @@ can reach the internet, but your Mac and other devices on your network, such as
 a TV or a router, only when it asks and you agree. Removing a bot from a conversation stops its
 requests to shared noodlets, though one already running may still finish.
 
+For a copy shared by another person, Noodle remembers your internet choice on this
+device until you change it in Settings. Choosing **Don’t Allow** blocks ordinary web
+requests and leaves Hub saves working, but WebRTC connections may still be possible
+on Mac and iPhone.
+
+<!-- Recheck both platforms when WebKit implements the WebRTC policy. -->
+[Track WebKit support for the WebRTC policy](https://bugs.webkit.org/show_bug.cgi?id=255651)
+
 A noodlet from a Noodle Hub can run on your phone or Mac instead of on the Hub;
 one that uses the camera, microphone, screen, local network or Bluetooth always does, so it
 gets yours and never the Hub's. Only you, and the people you share a bot with,

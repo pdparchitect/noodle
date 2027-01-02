@@ -17,7 +17,7 @@ import Testing
 
         func wait(at location: SourceLocation = #_sourceLocation) async throws {
             let deadline = Task {
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: .seconds(120))
                 channel.continuation.finish()
             }
             defer { deadline.cancel() }

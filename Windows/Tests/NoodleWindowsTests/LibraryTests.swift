@@ -221,8 +221,8 @@ import Testing
         mine.share = .init(ownerID: user, ownerName: "Ada", sourceID: original.id, isOwner: true)
         var theirs = LinkKeptNoodlet(id: UUID(), manifest: manifest)
         theirs.share = .init(ownerID: UUID(), ownerName: "Eve", sourceID: UUID(), isOwner: false)
-        try JSONEncoder().encode([original, mine, theirs, liveOnly]).write(to: folder.appendingPathComponent("noodlets.json"))
         for streams in [false, true] {
+            try JSONEncoder().encode([original, mine, theirs, liveOnly]).write(to: folder.appendingPathComponent("noodlets.json"))
             var status = LinkStatus(hubName: "Studio", userName: "Ada", planName: "", harnesses: [], endpoints: [],
                                     userID: user, hasLibrary: true, streamsNoodlets: streams)
             status.acceptsNoodlets = true
@@ -231,7 +231,8 @@ import Testing
             let items = library.listings(computers: [])
             let source = try #require(items.first { $0.id == original.id })
             let actions = try #require(library.actions(for: source, kept: original))
-            #expect(actions.canOpen == streams)
+            #expect(actions.opening == (streams ? .stream : nil))
+            #expect(!library.permitsSharedCopy(original.id))
             #expect(actions.sharing == .share)
             #expect(actions.primary == (streams ? "Open" : "Share with People…"))
             #expect(!library.isShared(source.linkItem))
@@ -240,13 +241,22 @@ import Testing
                 let listing = try #require(items.first { $0.id == copy.id })
                 let actions = try #require(library.actions(for: listing, kept: copy))
                 #expect(library.isShared(listing.linkItem))
-                #expect(!actions.canOpen)
-                #expect(actions.primary == (copy.id == mine.id ? "Manage sharing" : "Details"))
+                #expect(library.permitsSharedCopy(copy.id))
+                #expect(actions.opening == .sharedCopy)
+                #expect(actions.primary == "Open")
+                #expect(actions.sharing == (copy.id == mine.id ? .manage : .details))
+                var restricted = copy
+                restricted.streamOnly = true
+                #expect(library.actions(for: listing, kept: restricted)?.canOpen == false)
                 let credit = copy.id == mine.id ? "Shared by Ada" : "Shared by Eve"
                 #expect(listing.detail == credit)
                 #expect(listing.row(pinned: true).detail == credit)
                 #expect(PaletteItem.listing(listing, bots: [], open: { _ in }).detail == credit)
             }
+            library.cache.forgetShares()
+            #expect(!library.permitsSharedCopy(mine.id))
+            #expect(!library.permitsSharedCopy(theirs.id))
+            #expect(library.listings(computers: []).contains { $0.id == original.id })
         }
     }
 

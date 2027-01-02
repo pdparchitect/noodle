@@ -72,7 +72,7 @@ public struct KeyBinding: Codable, Hashable, Sendable {
 
 public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiable {
     case newBot, newGroup, searchConversations, commandPalette, recordVoice, call, capture, annotateSelection, annotateRegion, saveAnnotation
-    case chooseConversation, chooseConversationWithContext, showUsage, stopBot, showTasks, showLibrary
+    case chooseConversation, chooseConversationWithContext, chooseDesktopBot, showUsage, stopBot, showTasks, showLibrary
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -88,6 +88,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .saveAnnotation: "Save Annotation Comment"
         case .chooseConversation: "Choose Conversation"
         case .chooseConversationWithContext: "Choose Conversation with Context"
+        case .chooseDesktopBot: "Choose Desktop Bot"
         case .showUsage: "Usage"
         case .stopBot: "Stop Bot"
         case .showTasks: "Tasks"
@@ -108,6 +109,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .saveAnnotation: "Save a new annotation or an unsent comment edit."
         case .chooseConversation: "From any app, pick a bot or group to float over your work."
         case .chooseConversationWithContext: "Pick a bot or group with the field you are typing in and its window attached."
+        case .chooseDesktopBot: "Choose a bot to keep on your desktop as a circle."
         case .showUsage: "Show token usage, cost and disk space for every bot."
         case .stopBot: "End the turn the bot in the current chat is working on."
         case .showTasks: "Show every bot's tasks in one window."
@@ -128,6 +130,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .saveAnnotation: KeyBinding("\r")
         case .chooseConversation: KeyBinding(" ", modifiers: [.control, .option])
         case .chooseConversationWithContext: .doubleTap(.command)
+        case .chooseDesktopBot: .doubleTap(.option)
         case .showUsage: KeyBinding("u", modifiers: [.command, .shift])
         case .stopBot: KeyBinding(".")
         case .showTasks: KeyBinding("t", modifiers: [.command, .option])
@@ -166,7 +169,7 @@ public struct ShortcutDefinition: Hashable, Sendable, Identifiable {
 extension NoodleShortcut {
     public var definition: ShortcutDefinition {
         ShortcutDefinition(id: rawValue, title: title, summary: summary, defaultBinding: defaultBinding,
-                           allowsDoubleTap: self == .chooseConversation || self == .chooseConversationWithContext)
+                           allowsDoubleTap: self == .chooseConversation || self == .chooseConversationWithContext || self == .chooseDesktopBot)
     }
 
     /// Noodle's shortcuts.
@@ -187,6 +190,7 @@ extension ShortcutDefinition {
     public static var saveAnnotation: Self { NoodleShortcut.saveAnnotation.definition }
     public static var chooseConversation: Self { NoodleShortcut.chooseConversation.definition }
     public static var chooseConversationWithContext: Self { NoodleShortcut.chooseConversationWithContext.definition }
+    public static var chooseDesktopBot: Self { NoodleShortcut.chooseDesktopBot.definition }
     public static var showUsage: Self { NoodleShortcut.showUsage.definition }
     public static var stopBot: Self { NoodleShortcut.stopBot.definition }
     public static var showTasks: Self { NoodleShortcut.showTasks.definition }

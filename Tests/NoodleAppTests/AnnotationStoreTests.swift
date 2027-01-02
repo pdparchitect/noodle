@@ -72,6 +72,7 @@ import XCTest
         let f = try fixture(), missing = try note(f), kept = try note(f)
         let id = f.directA.id
         f.store.setDraft("Keep my text", for: id)
+        f.store.stopMonitoring()
         try FileManager.default.removeItem(at: f.store.attachmentFileURL(missing))
         let reopened = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
         defer { reopened.stopMonitoring() }

@@ -17,8 +17,6 @@ import Testing
         hardware.available = { controller }
         var inputs: [HardwareGamepad.MenuInput] = [], keys: [GamepadKeyChange] = []
         hardware.attach(Gamepad(buttons: ["a", "b", "x", "y", "l", "r"].map { Gamepad.Button(key: $0) })) { keys.append($0) }
-        #expect(hardware.shoulderSymbols?.left == pad.leftShoulder.sfSymbolsName)
-        #expect(hardware.shoulderSymbols?.right == pad.rightShoulder.sfSymbolsName)
         hardware.menu = { inputs.append($0) }
         for button in [pad.leftShoulder, pad.rightShoulder] {
             button.setValue(1)
@@ -36,7 +34,6 @@ import Testing
         #expect(keys.map(\.pressed) == [true, false, true, false])
         #expect(inputs.count == 2)
         hardware.detach()
-        #expect(hardware.shoulderSymbols == nil)
     }
 
     @Test func theViewButtonAsksForTheMenu() async throws {

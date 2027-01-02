@@ -27,12 +27,13 @@ import WinUI
     func takeMissingNotice(_ id: String) -> Bool { missing.remove(id) != nil }
     private let location: (String) -> URL?
     private var loaded: Set<URL> = []
-    private var dirty: [URL: String] = [:]
-    private var pending: Task<Void, Never>?
+    private let writer = ConversationDrafts.Writer()
+    private var locations: [URL: String] = [:]
     var changed: ((String, Bool) -> Void)?
 
     init(location: @escaping (String) -> URL? = { _ in nil }) {
         self.location = location
+        writer.failed = { ProductLog(.app, .link).warning("Could not save a conversation draft.") }
     }
 
     private func read(_ id: String) -> Entry {
@@ -40,37 +41,48 @@ import WinUI
               let result = try? ConversationDrafts.Saved.load(from: file) else { return entries[id] ?? Entry() }
         let entry = Entry(draft: result.saved.draft, files: result.saved.files)
         entries[id] = entry
-        if result.missing { missing.insert(id); dirty[file] = id; flush() }
+        locations[file] = id
+        if result.missing { missing.insert(id); save(id, immediately: true) }
         return entry
     }
 
     /// Coalesce typing, but commit file changes and clears immediately. Quit and updates flush pending edits.
     private func save(_ id: String, immediately: Bool) {
         guard let file = location(id) else { return }
-        dirty[file] = id
-        if immediately { flush(); return }
-        guard pending == nil else { return }
-        pending = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            self?.flush()
+        locations[file] = id
+        var entry = entries[id] ?? Entry()
+        for (_, earlier) in sending[id, default: []].reversed() {
+            entry = combined(earlier, with: entry)
         }
+        writer.save(.init(draft: entry.draft, files: entry.files), to: file, immediately: immediately)
     }
 
-    func flush() {
-        pending?.cancel()
-        pending = nil
-        for (file, id) in dirty {
-            do {
-                var entry = entries[id] ?? Entry()
-                for (_, earlier) in sending[id, default: []].reversed() {
-                    entry = combined(earlier, with: entry)
+    func flush() { writer.flush() }
+
+    func prune(in directory: URL, present: Set<Foundation.UUID>) {
+        do {
+            let removed = try ConversationDrafts.prune(in: directory, present: present)
+            for uuid in removed {
+                let file = directory.appendingPathComponent("\(uuid).json")
+                if let id = locations.removeValue(forKey: file) {
+                    entries[id] = nil
+                    missing.remove(id)
+                    loaded.remove(file)
                 }
-                try ConversationDrafts.Saved(draft: entry.draft, files: entry.files).write(to: file)
-                dirty[file] = nil
-            } catch {
-                ProductLog(.app, .link).warning("Could not save a conversation draft.")
             }
+        } catch { ProductLog(.app, .link).warning("Could not clean up conversation drafts.") }
+    }
+
+    func forget(in directory: URL) throws {
+        writer.discard(in: directory)
+        for (file, id) in locations where file.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path {
+            entries[id] = nil
+            sending[id] = nil
+            missing.remove(id)
+            locations[file] = nil
+            loaded.remove(file)
         }
+        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
     }
 
     subscript(id: String) -> Entry {
@@ -98,18 +110,20 @@ import WinUI
         do {
             try await source.send(VoiceMessage.messageBody, files: files, recording: upload, to: id, interrupt: false)
         } catch {
-            restore(queued, in: id)
+            restore(queued, in: id, ifSending: token)
             throw error
         }
     }
 
     func beginSend(_ entry: Entry, in id: String) -> Foundation.UUID {
+        flush()
         let token = Foundation.UUID()
         sending[id, default: []].append((token, entry))
         return token
     }
 
     func finishSend(_ token: Foundation.UUID, in id: String) {
+        guard sending[id]?.contains(where: { $0.0 == token }) == true else { return }
         sending[id]?.removeAll { $0.0 == token }
         if sending[id]?.isEmpty == true { sending[id] = nil }
         save(id, immediately: true)
@@ -122,7 +136,9 @@ import WinUI
         return entry
     }
 
-    func restore(_ entry: Entry, in id: String) {
+    func restore(_ entry: Entry, in id: String, ifSending token: Foundation.UUID? = nil) {
+        // Leaving a Hub discards its outstanding sends, including a late failure.
+        if let token, sending[id]?.contains(where: { $0.0 == token }) != true { return }
         self[id] = combined(entry, with: self[id])
     }
 
@@ -1228,7 +1244,7 @@ import WinUI
                 try await source.send(entry.draft.text, files: entry.files, to: chat.id, interrupt: interrupt)
             } catch {
                 // Not taken, as when a file was moved away: the words and files come back to be sent again.
-                drafts.restore(entry, in: chat.id)
+                drafts.restore(entry, in: chat.id, ifSending: token)
                 throw error
             }
         }

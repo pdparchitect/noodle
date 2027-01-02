@@ -43,3 +43,8 @@ HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
+
+Server/webrtc-helper uses Go and third-party modules under MIT and BSD-style
+licenses. The Go notice is in Server/webrtc-helper/Go-LICENSE. Distribute
+webrtc-helper.NOTICE alongside the helper. The build collects the notices
+from the verified source of the modules linked into each binary.

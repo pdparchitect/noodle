@@ -53,7 +53,7 @@ struct NoodleMobileApp: App {
                 if before == 0, after == 1 { welcoming = hubs.hubs.first }
                 // With the last Hub left the list is gone, and with it what the widgets show.
                 if after == 0 {
-                    BotWidgetPublisher.shared.publish(.init())
+                    BotWidgetPublisher.shared.observer.clear()
                     Task { await AppBadge.show(0) }
                 }
             }
@@ -65,7 +65,7 @@ struct NoodleMobileApp: App {
                         delegate.opening = NotificationRoute(topic: PushTopic.topic(for: hub), conversation: target.id, noodlet: target.id)
                     }
                 } else if let link = WidgetLink(url: url) {
-                    if let route = CurrentHub.route(to: link, in: hubs.hubs) { delegate.opening = route }
+                    AgentOpening.shared.link = link
                 } else {
                     hubs.offer(url.absoluteString)
                 }
@@ -87,6 +87,8 @@ struct NoodleMobileApp: App {
             .task { await hubs.stayConnected() }
             .onChange(of: phase, initial: true) { old, next in
                 hubs.setForeground(next == .active)
+                if next == .active { BotWidgetPublisher.shared.observer.foreground() }
+                if next == .background { BotWidgetPublisher.shared.observer.flush() }
                 if old == .background { for hub in hubs.hubs { hub.resume() } }
             }
             .task { await CallPushes.shared.keepGrants(hubs) }

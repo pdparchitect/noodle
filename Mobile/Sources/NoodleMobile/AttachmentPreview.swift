@@ -3,6 +3,7 @@
 
 import HubLink
 import NoodleDocument
+import NoodlePatch
 import NoodleWallpaperCore
 import PDFKit
 import QuickLook
@@ -14,6 +15,8 @@ extension EnvironmentValues {
     /// Opens a message's files in the preview that comments on them, presented by the conversation
     /// rather than the file tapped. Nil while the Hub would drop comments, when files open in Quick Look.
     @Entry var previewAttachments: (@MainActor (AttachmentPreviewRequest) -> Void)?
+    /// A remote file opens even when the Hub does not support comments.
+    @Entry var downloadAttachment: (@MainActor (AttachmentDownload) -> Void)?
 }
 
 /// The files of a message to preview, from the one tapped.
@@ -28,6 +31,24 @@ struct AttachmentPreviewRequest: Identifiable {
     let start: Int
     /// Who sent the files and when, under their name.
     var subtitle: String?
+
+    /// Keep the message order and the tapped file, including when it was shown outside its message.
+    static func gallery(opening attachment: LinkAttachment, at url: URL, among group: [LinkAttachment],
+                        subtitle: String?, comments: Bool, cached: (LinkAttachment) -> URL?) -> Self {
+        let selected = Item(attachment: attachment, url: url)
+        if comments && (attachment.annotation != nil || document(attachment) != nil) {
+            return Self(items: [selected], start: 0, subtitle: subtitle)
+        }
+        let items = LinkAttachment.previewGallery(opening: attachment, among: group).compactMap { other -> Item? in
+            if other.id == attachment.id { return selected }
+            if comments && other.annotation != nil { return nil }
+            return cached(other).map { Item(attachment: other, url: $0) }
+        }
+        guard let index = items.firstIndex(where: { $0.attachment.id == attachment.id }) else {
+            return Self(items: [selected], start: 0, subtitle: subtitle)
+        }
+        return Self(items: items, start: index, subtitle: subtitle)
+    }
 
     /// The note tapped, which opens as what it says rather than as its file. An old one kept as a PDF opens as one.
     var note: LinkAnnotation? {
@@ -51,6 +72,166 @@ struct AttachmentPreviewRequest: Identifiable {
         let type = UTType(mimeType: item.attachment.mediaType) ?? UTType(filenameExtension: item.url.pathExtension)
         let size = (try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
         return type?.conforms(to: .text) == true && size <= 512 * 1024
+    }
+}
+
+/// The card and its preview can share a transfer (a patch needs the file to draw its card).
+/// Done cancels the task doing the actual reads. A late result cannot replace a newer attempt.
+@MainActor @Observable final class AttachmentTransfer {
+    enum Phase: Equatable { case idle, loading(Int), ready(URL), failed, cancelled }
+    private(set) var phase = Phase.idle
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    var file: URL? {
+        if case .ready(let url) = phase { return url }
+        return nil
+    }
+
+    @discardableResult
+    func start(_ read: @escaping @MainActor (@MainActor (Int) -> Void) async throws -> URL) -> Task<Void, Never> {
+        if let task { return task }
+        phase = .loading(0)
+        let attempt = Task {
+            defer { if !Task.isCancelled { task = nil } }
+            do {
+                try Task.checkCancellation()
+                let url = try await read { bytes in
+                    if !Task.isCancelled { self.phase = .loading(bytes) }
+                }
+                try Task.checkCancellation()
+                phase = .ready(url)
+            } catch {
+                if !Task.isCancelled { phase = .failed }
+            }
+        }
+        task = attempt
+        return attempt
+    }
+
+    func cancel() {
+        guard let task else { return }
+        task.cancel()
+        self.task = nil
+        phase = .cancelled
+    }
+}
+
+struct AttachmentDownload: Identifiable {
+    let id = UUID()
+    let attachment: LinkAttachment
+    let group: [LinkAttachment]
+    let thumbnail: UIImage?
+    let subtitle: String?
+    let transfer: AttachmentTransfer
+}
+
+/// Keep the same sheet from the tap through a retry or the completed preview.
+struct AttachmentDownloadScreen: View {
+    let request: AttachmentDownload
+    let chats: HubChats
+    let thread: HubThread
+    let annotating: Annotating?
+    @Environment(\.dismiss) private var dismiss
+    @State private var preview: AttachmentPreviewRequest?
+    @State private var patch: PatchReviewRequest?
+    @State private var others: [Task<Void, Never>] = []
+
+    private var attachment: LinkAttachment { request.attachment }
+
+    var body: some View {
+        Group {
+            if let patch {
+                PatchReviewScreen(request: patch, viewed: chats.viewedPatchFiles(attachment, in: thread), annotating: annotating,
+                                  notes: { chats.annotations(on: attachment, in: thread) }) {
+                    chats.saveViewedPatchFiles($0, for: attachment, in: thread)
+                }
+            } else if let preview {
+                if let annotating {
+                    if let note = preview.note {
+                        AnnotationSheet(note: note, file: preview.items[0].url, subtitle: preview.subtitle)
+                    } else {
+                        AttachmentPreviewScreen(request: preview, annotating: annotating)
+                    }
+                } else {
+                    NavigationStack {
+                        QuickLookContent(urls: preview.items.map(\.url), start: preview.start, content: PreviewContent())
+                            .toolbar { done }
+                    }
+                }
+            } else {
+                pending
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private var done: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Done") { stop(); dismiss() }.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private var pending: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                if let image = request.thumbnail {
+                    Image(uiImage: image).resizable().scaledToFit().accessibilityHidden(true)
+                } else {
+                    Image(systemName: AttachmentView.symbol(for: attachment.mediaType))
+                        .font(.largeTitle).foregroundStyle(.secondary)
+                }
+                if request.transfer.phase == .failed {
+                    Text("Couldn’t download this file.")
+                    Button("Try Again", action: start).buttonStyle(.borderedProminent)
+                } else if case .loading(let bytes) = request.transfer.phase, attachment.byteCount > 0 {
+                    ProgressView(value: Double(bytes), total: Double(attachment.byteCount)) {
+                        Text("Downloading")
+                    } currentValueLabel: {
+                        Text(Int64(bytes), format: .byteCount(style: .file))
+                    }.frame(maxWidth: 360)
+                } else {
+                    ProgressView("Opening")
+                }
+            }
+            .padding()
+            .navigationTitle(attachment.filename)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { done }
+        }
+        .onAppear(perform: start)
+        .task(id: request.transfer.file) {
+            guard let url = request.transfer.file else { return }
+            if attachment.isPatchFile, let parsed = await PatchCache.patch(at: url) {
+                guard !Task.isCancelled else { return }
+                patch = PatchReviewRequest(attachment: attachment, patch: parsed, file: url)
+            } else {
+                preview = .gallery(opening: attachment, at: url, among: request.group,
+                                   subtitle: request.subtitle, comments: annotating != nil) {
+                    chats.downloadedFile(for: $0, in: thread)
+                }
+            }
+        }
+    }
+
+    private func start() {
+        request.transfer.start { progress in
+            try await chats.previewFile(attachment, in: thread, progress: progress)
+        }
+        // As before, let siblings that finish in time join the gallery without delaying the tapped file.
+        if others.isEmpty, attachment.annotation == nil, AttachmentPreviewRequest.document(attachment) == nil,
+           !attachment.isPatchFile {
+            for other in LinkAttachment.previewGallery(opening: attachment, among: request.group)
+                where other.id != attachment.id && other.annotation == nil && !other.isPatchFile &&
+                    AttachmentPreviewRequest.document(other) != .shader && chats.downloadedFile(for: other, in: thread) == nil {
+                others.append(Task { _ = try? await chats.previewFile(other, in: thread, progress: { _ in }) })
+            }
+        }
+    }
+
+    private func stop() {
+        request.transfer.cancel()
+        for task in others { task.cancel() }
+        others.removeAll()
     }
 }
 

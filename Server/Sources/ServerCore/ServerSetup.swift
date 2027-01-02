@@ -249,7 +249,13 @@ public struct ServerSetup {
             admin = conversation.ask("Your name, as the server's admin:", default: nil).trimmingCharacters(in: .whitespaces)
         }
 
-        let text = Self.yaml(name: name, address: address, harnesses: harnesses, interface: interface)
+        #if os(Linux)
+        let callPush = harnesses.contains { $0.0 == .codex } && conversation.confirm(
+            "Wake sleeping phones for calls through Noodle Push, which sees the server address, device identifiers and call timing but cannot read caller details or hear audio?", default: false)
+        #else
+        let callPush = false
+        #endif
+        let text = Self.yaml(name: name, address: address, harnesses: harnesses, interface: interface, callPush: callPush)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
@@ -267,7 +273,7 @@ public struct ServerSetup {
     }
 
     /// A first file: the harnesses found, and one plan lending all of them, which the admin is put on.
-    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String?)], interface: String = "127.0.0.1") -> String {
+    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String?)], interface: String = "127.0.0.1", callPush: Bool = false) -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
                      "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
                      "name: \(quoted(name))",
@@ -279,6 +285,7 @@ public struct ServerSetup {
                 ?? LinkEndpoint(host: address, port: LinkEndpoint.defaultPort)
             lines += ["  addresses:", "    - host: \(quoted(endpoint.host))", "      port: \(endpoint.port)"]
         }
+        if callPush { lines += ["", "calls:", "  push: true"] }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue):" + ($0.1.map { " " + quoted($0) } ?? "") }
         lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]", ""]
         return lines.joined(separator: "\n")
@@ -291,7 +298,59 @@ public struct ServerSetup {
 
     // MARK: Installing and starting
 
+    #if os(Linux)
+    /// Keep standalone installs working. Never pair a new daemon with a stale helper
+    /// from an incomplete upgrade, or follow a link in place of a shipped file.
+    private func installCallHelper() throws {
+        let download = paths.running.deletingLastPathComponent()
+        let bin = paths.installed.deletingLastPathComponent()
+        let files = [("webrtc-helper.NOTICE", "644"), ("webrtc-helper", "755")]
+        let manager = FileManager.default
+        func present(_ folder: URL, _ name: String) -> Bool {
+            var info = stat()
+            return lstat(folder.appendingPathComponent(name).path, &info) == 0
+        }
+        let incomplete = SetupError("Use the complete Linux download with webrtc-helper and webrtc-helper.NOTICE beside noodled.")
+        guard files.contains(where: { present(download, $0.0) }) else {
+            if files.contains(where: { present(bin, $0.0) }) { throw incomplete }
+            return
+        }
+        for (name, _) in files {
+            let source = download.appendingPathComponent(name)
+            let attributes = try? manager.attributesOfItem(atPath: source.path)
+            guard attributes?[.type] as? FileAttributeType == .typeRegular,
+                  (attributes?[.size] as? NSNumber)?.intValue ?? 0 > 0 else { throw incomplete }
+        }
+        if !system.hasPackage("libopus0") {
+            let package = ["dnf", "pacman"].contains(self.manager?.installs.first ?? "") ? "opus" : "libopus0"
+            if let installer = self.manager, conversation.confirm("Calls need Opus. Install \(package)?", default: true) {
+                try runOrFail(installer.installs + [package])
+            } else {
+                conversation.say("Calls are unavailable until you install \(package) and restart noodled.")
+            }
+        }
+        guard paths.running.standardizedFileURL != paths.installed.standardizedFileURL else { return }
+
+        // Stage both files on the destination filesystem first. A running call keeps
+        // its executable until it exits. A failed copy leaves the previous pair intact.
+        var staged: [(URL, URL)] = []
+        defer { for (temporary, _) in staged { try? manager.removeItem(at: temporary) } }
+        for (name, mode) in files {
+            let temporary = bin.appendingPathComponent(".\(name).\(UUID().uuidString)")
+            staged.append((temporary, bin.appendingPathComponent(name)))
+            try runOrFail(["/usr/bin/install", "-T", "-o", "root", "-g", "root", "-m", mode,
+                           download.appendingPathComponent(name).path, temporary.path])
+        }
+        for (temporary, destination) in staged {
+            try runOrFail(["/usr/bin/mv", "-fT", temporary.path, destination.path])
+        }
+    }
+    #endif
+
     private func install(_ configuration: ServerConfiguration) throws {
+        #if os(Linux)
+        try installCallHelper()
+        #endif
         if paths.running.standardizedFileURL != paths.installed.standardizedFileURL {
             try runOrFail(["install", "-m", "755", paths.running.path, paths.installed.path])
             // The admin's noodlectl, which the download carries beside noodled.
@@ -448,6 +507,12 @@ public struct LiveSetupSystem: SetupSystem {
     public func hasPackage(_ name: String) -> Bool {
         switch name {
         case "bubblewrap": return program("bwrap") != nil
+        #if os(Linux)
+        case "libopus0":
+            return ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"].contains {
+                FileManager.default.fileExists(atPath: $0 + "/libopus.so.0")
+            }
+        #endif
         default: return false
         }
     }

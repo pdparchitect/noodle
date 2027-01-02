@@ -118,7 +118,7 @@ can add an address of your own.
 ## Features
 
 - **Persistent agents** with their own workspace, backstory, and history.
-- **Groups** of bots working toward a shared goal.
+- **Groups** of bots working toward a shared goal. On Mac, click a bot’s picture to find your groups with it. You can [archive a group automatically](docs/usage.md#archive-a-group-automatically) when its work is due.
 - **Restricted by default**, with per-bot folder sharing.
 - **Computers, browsers, and applets** your bots can use and build.
 - **Shared harnesses**: run bots on a Noodle Hub that lends you its sign-ins.
@@ -126,6 +126,7 @@ can add an address of your own.
   If your Mac sidebar shows tools, their icons have the same rounded corners as on their pages.
 - **On-device models**: Apple Intelligence, Qwen3, Llama, Gemma 4.
 - **Native chat**: voice, screen capture, annotations, Quick Look.
+- **Desktop circles** on Mac. [Keep bots nearby](docs/usage.md#keep-bots-on-your-desktop) and reply from any app, even in full screen.
 - **Always on**: heartbeats, notifications, Spotlight, Shortcuts.
 
 ## Documentation

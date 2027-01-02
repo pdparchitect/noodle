@@ -36,7 +36,7 @@ import WinUI
         }
         if let voice = attachment.voice { return voiceMessage(attachment.id, voice, file: file) }
         let name = MessageText.escaped(attachment.filename)
-        if attachment.mediaType.hasPrefix("image/") {
+        if attachment.mediaType.hasPrefix("image/"), DesktopSource.isLocal(chat) {
             // Its name until the picture is here, then the picture.
             guard let holder: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left">
@@ -78,14 +78,18 @@ import WinUI
           </StackPanel>
         </Button>
         """) else { return MessageText.plain(attachment.filename) }
-        // The card from the event: a weak reference to its Swift wrapper is gone once this returns.
-        card.click.addHandler { sender, _ in
-            guard let card = sender as? Button else { return }
-            card.isEnabled = false
-            Task { @MainActor in
-                defer { card.isEnabled = true }
-                guard let url = try? await file() else { return }
-                if !FileViewer.show(attachment, file: url, in: chat) { open(url) }
+        var preview: URL?
+        card.click.addHandler { _, _ in
+            MainActor.assumeIsolated {
+                if DesktopSource.isLocal(chat) {
+                    Task { @MainActor in
+                        if let url = try? await file() { show(attachment, at: url, in: chat) }
+                    }
+                } else if let cached = HubSource.cachedAttachment(attachment.id) {
+                    show(attachment, at: cached, in: chat)
+                } else {
+                    AttachmentOpening.present(attachment, in: chat, preview: preview, file: file)
+                }
             }
         }
         Task { @MainActor in
@@ -96,7 +100,10 @@ import WinUI
                 (Xaml.find(card, "Detail") as TextBlock).text = patch.totals
                 return
             }
-            guard let picture = await thumbnail(), let image: Grid = Xaml.words("""
+            guard let picture = await thumbnail() else { return }
+            preview = picture
+            AttachmentOpening.update(attachment.id, preview: picture)
+            guard let image: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Image Stretch="Uniform" Source="\(MessageText.escaped(picture.absoluteString))"/>
             </Grid>
@@ -250,6 +257,10 @@ import WinUI
             card.tapped.addHandler { _, _ in Browser.open(url) }
         }
         return card
+    }
+
+    static func show(_ attachment: ShownAttachment, at url: URL, in chat: String) {
+        if !FileViewer.show(attachment, file: url, in: chat) { open(url) }
     }
 
     /// Opens a document with its app, or shows a file that could run selected in Explorer.

@@ -47,6 +47,7 @@ import WinUI
     private var tasks: TasksPage?
     private var computers: ComputersPage?
     private var libraryWindow: LibraryWindow?
+    private var openingCopies: [String: Task<Void, Never>] = [:]
     private var library: LibraryPage?
     private var showsLibrary: Bool { desktop?.defaults.bool(forKey: "sidebarShowsLibrary") == true }
     private var previousChat: String?
@@ -169,6 +170,7 @@ import WinUI
             let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
                 await Self.pickPicture(for: window)
             }
+            settings.forgetDrafts = { [weak drafts] in try drafts?.forget(in: $0) }
             settings.opened = { [weak self] in self?.open($0) }
             navigation.isSettingsVisible = true
             self.settings = settings
@@ -288,6 +290,11 @@ import WinUI
             }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
+                profile.localDate = { [weak local] in local?.profileDate($0) }
+                profile.openGroup = { [weak self] id in
+                    guard let self, self.source.chat(id) != nil else { return }
+                    self.openWindow(id)
+                }
                 profile.reply = { [weak self] in self?.conversation.reply(to: $0) }
             }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
@@ -344,6 +351,8 @@ import WinUI
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
+                self?.openingCopies.values.forEach { $0.cancel() }
+                NoodletPlayer.reconcile { _, _ in false }
                 self?.conversation.savePosition()
                 self?.conversation.cancelReveal()
                 notifier.remove()
@@ -378,6 +387,7 @@ import WinUI
 
     /// Hides the window while the bots keep working. The first time, a notification says where Noodle went.
     private func hideToNotificationArea() {
+        conversation.drafts.flush()
         conversation.savePosition()
         try? window.appWindow?.hide()
         let told = "Noodle.toldKeepsRunning"
@@ -1000,7 +1010,27 @@ import WinUI
     }
 
     /// Draws what changed: the sidebar when its rows did, and the conversation on screen.
+    private var checkedDrafts: [URL: (ids: Set<Foundation.UUID>, date: Date)] = [:]
+    private var nextLocalCheck = Date.distantPast
+
+    private func checkDrafts() {
+        let now = Date()
+        func check(_ root: URL, _ ids: Set<Foundation.UUID>) {
+            if let last = checkedDrafts[root], last.ids == ids, now.timeIntervalSince(last.date) < 86400 { return }
+            checkedDrafts[root] = (ids, now)
+            conversation.drafts.prune(in: root.appendingPathComponent("Drafts", isDirectory: true), present: ids)
+        }
+        if let repository = local.runtime?.repository, now >= nextLocalCheck {
+            nextLocalCheck = now.addingTimeInterval(86400)
+            if let all = try? repository.loadConversations() { check(repository.rootURL, Set(all.map(\.id))) }
+        }
+        for chats in hubs?.hubs.chats ?? [] where chats.isConnected {
+            if let ids = chats.completeConversationIDs { check(chats.pairing.directory, ids) }
+        }
+    }
+
     private func refresh() {
+        checkDrafts()
         // Windows does not always say when the window goes to the background, such as when it is minimized.
         source.isOnScreen = isInFront
         source.pruneMatches(&foundMessages)
@@ -1017,7 +1047,8 @@ import WinUI
             if pending.focusComposer { focusCreatedChat(pending.id) }
         }
         // A conversation deleted, here or elsewhere, gives way to the first.
-        if let selection, source.chat(selection) == nil, pending == nil {
+        let selectedChat = selection.flatMap(source.chat)
+        if selection != nil, selectedChat == nil, pending == nil {
             self.selection = nil
             self.sections = []
         }
@@ -1025,6 +1056,8 @@ import WinUI
         if sections != self.sections || archived != self.archived || pinSpace != pinSpaceID {
             let badgesOnly = pinSpace == pinSpaceID && archived == self.archived && sections.count == self.sections.count
                 && zip(sections, self.sections).allSatisfy { $0.canUpdateBadges(from: $1) }
+            let edit = !badgesOnly && pinSpace == pinSpaceID && archived == self.archived && draggedPin == nil
+                ? ChatSection.singleEdit(from: self.sections, to: sections) : nil
             pinSpaceID = pinSpace
             self.sections = sections
             self.archived = archived
@@ -1035,12 +1068,27 @@ import WinUI
                         item.infoBadge = row.isUnread ? InfoBadge() : nil
                     }
                 }
+            } else if let edit, let items = navigation.menuItems, Int(items.size) > edit.from,
+                      let previous = items.getAt(UInt32(edit.from)) as? ConversationItem,
+                      previous.conversationID == edit.row.id {
+                contextMenus[edit.row.id] = nil
+                let replacement = item(for: edit.row)
+                if edit.from == edit.to {
+                    items.setAt(UInt32(edit.to), replacement)
+                } else {
+                    items.removeAt(UInt32(edit.from))
+                    items.insertAt(UInt32(edit.to), replacement)
+                }
+                if page == nil, let selection, let selected = sidebarItems[selection] {
+                    navigation.selectedItem = selected
+                }
             } else {
                 fillPane()
             }
         }
         if let tasks, page === tasks.root { tasks.refresh() }
         ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        NoodletPlayer.reconcile { pairing, id in hubs?.permitsSharedCopy(id, on: pairing) == true }
         if let library, page === library.root {
             if let space, showsLibrary { library.refresh(in: space) } else { returnToChat() }
         }
@@ -1051,7 +1099,7 @@ import WinUI
             if let handle { notifier.setBadge(unread, on: handle) }
         }
         for (id, opened) in windows { opened.refresh(source.chat(id)) }
-        if let selection, let chat = source.chat(selection) {
+        if let selection, let chat = selectedChat?.id == selection ? selectedChat : source.chat(selection) {
             conversation.show(chat)
         } else if space?.ids != nil && selection == nil {
             source.show(nil)
@@ -1130,12 +1178,42 @@ import WinUI
               let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) else { return }
         if item.kind == .noodlet {
             guard let (_, kept, actions) = hubs.noodlet(for: item) else { return }
-            guard actions.canOpen else {
+            switch actions.opening {
+            case nil:
                 NoodletSharing.show(kept, on: chats, hubs: hubs, root: root)
                 return
+            case .sharedCopy:
+                openShared(kept, on: chats, sidebarID: id)
+                return
+            case .stream: break
             }
         }
         ComputerWindow.show(on: chats, item: item.linkItem, title: item.title)
+    }
+
+    private func openShared(_ item: LinkKeptNoodlet, on chats: HubChats, sidebarID: String) {
+        let pairing = chats.pairing
+        guard openingCopies[sidebarID] == nil, let hubs, let key = pairing.hub?.key,
+              let user = pairing.status?.userID else { return }
+        openingCopies[sidebarID] = Task { [weak self] in
+            defer { self?.openingCopies[sidebarID] = nil }
+            do {
+                guard chats.isConnected else { throw LinkError("Reconnect to \(chats.hubName) to open this noodlet.") }
+                let opened = try await NoodletExport.openShared(item, on: pairing)
+                try Task.checkCancellation()
+                guard let self, pairing.hub?.key == key, pairing.status?.userID == user,
+                      hubs.permitsSharedCopy(item.id, on: pairing) else {
+                    throw LinkError("Access to this noodlet ended.")
+                }
+                try await NoodletPlayer.open(item: item, pairing: pairing, package: opened, root: self.root)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                hubs.refreshLibrary(on: chats)
+                await Dialog.tell("Couldn’t open noodlet", error.localizedDescription, over: self.root)
+            }
+        }
     }
 
     private static func opensOnItsOwn(_ id: String) -> Bool {
@@ -1335,6 +1413,11 @@ import WinUI
             opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
+                profile.localDate = { [weak local] in local?.profileDate($0) }
+                profile.openGroup = { [weak self] id in
+                    guard let self, self.source.chat(id) != nil else { return }
+                    self.openWindow(id)
+                }
                 profile.reply = { [weak pane = opened.pane] in pane?.reply(to: $0) }
             }
             opened.pane.kick = { bot, id in Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) } }

@@ -76,8 +76,6 @@ import Observation
     public private(set) var usesEscape = false
     public private(set) var category: String?
     public private(set) var hasView = false
-    /// The device supplies the button glyphs, including its own naming and remapping.
-    public private(set) var shoulderSymbols: (left: String, right: String)?
 
     /// While set, the controller steers this menu instead of the game, whose keys are let go.
     @ObservationIgnored public var menu: ((MenuInput) -> Void)? {
@@ -154,11 +152,6 @@ import Observation
         menuDown.removeAll()
         category = connected?.productCategory
         hasView = connected?.extendedGamepad?.buttonOptions != nil
-        shoulderSymbols = connected?.extendedGamepad.map { pad in
-            let xbox = category == GCProductCategoryXboxOne
-            return (pad.leftShoulder.sfSymbolsName ?? (xbox ? "lb.rectangle.roundedbottom" : "l1.rectangle.roundedbottom"),
-                    pad.rightShoulder.sfSymbolsName ?? (xbox ? "rb.rectangle.roundedbottom" : "r1.rectangle.roundedbottom"))
-        }
         connectedController = next
         controller = nil
         hasController = next != nil

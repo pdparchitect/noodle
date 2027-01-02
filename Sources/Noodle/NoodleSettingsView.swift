@@ -177,9 +177,71 @@ extension NoodleStore: BotSettingsHost {
 private struct HubNoodletGrantsSection: View {
     @Environment(NoodleStore.self) private var store
     @State private var noodlets: [NoodletGrants.Grant] = []
+    @State private var choices = NoodletInternetConsent().all
+
+    /// Received copies are listed even before their first attempt, independently
+    /// of any camera or local network grants.
+    private struct Copy: Identifiable {
+        let id: NoodletInternetConsent.Scope
+        let title: String
+        let detail: String
+    }
+
+    private var copies: [Copy] {
+        store.hubMirrors.flatMap { mirror -> [Copy] in
+            let library = mirror.library
+            let hubName = mirror.pairing.hub?.name ?? "Noodle Hub"
+            let listed = library.noodlets.compactMap { item -> Copy? in
+                guard let share = item.share,
+                      case let .received(hub, person) = library.internetProvenance(for: item.id, source: .own(.noodlet(item.id)))
+                else { return nil }
+                let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: item.manifest)
+                return Copy(id: .init(hub: hub, person: person, id: item.id), title: manifest?.title ?? "Noodlet",
+                            detail: "Shared by \(share.ownerName) · \(hubName)")
+            }
+            // The opening grant can identify a copy before its listing arrives.
+            guard let key = mirror.pairing.hub?.key.x963, let person = mirror.pairing.status?.userID else { return listed }
+            let ids = Set(library.noodlets.map(\.id))
+            return listed + choices.compactMap { choice in
+                guard choice.scope.hub == key, choice.scope.person == person, !ids.contains(choice.scope.id) else { return nil }
+                return Copy(id: choice.scope, title: choice.title, detail: hubName)
+            }
+        }
+    }
+
+    private func internetRow(_ copy: Copy) -> some View {
+        let choice = choices.first { $0.scope == copy.id }?.decision
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: copy.title)
+                Text(verbatim: copy.detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                Button("Not allowed") { choose(.offline, for: copy) }
+                Button("Allowed") { choose(.allow, for: copy) }
+            } label: {
+                Text(choice == .allow ? "Allowed" : choice == .offline ? "Not allowed" : "Ask on First Use")
+            }
+            .fixedSize()
+        }
+    }
+
+    private func choose(_ choice: NoodletInternetConsent.Decision, for copy: Copy) {
+        guard copies.contains(where: { $0.id == copy.id }),
+              NoodletInternetConsent().decision(for: copy.id) != choice else { return }
+        NoodletInternetConsent().set(choice, for: copy.id, title: copy.title)
+    }
 
     var body: some View {
         Group {
+            if !copies.isEmpty {
+                Section("Hub Noodlets · Internet") {
+                    ForEach(copies) { copy in internetRow(copy) }
+                    Text(verbatim: NoodletInternetConsent.warning + " Changing this setting ends the open page.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if !noodlets.isEmpty {
                 Section("Hub Noodlets") {
                     ForEach(noodlets, id: \.scope) { grant in
@@ -200,6 +262,12 @@ private struct HubNoodletGrantsSection: View {
                 }
             }
         }
-        .onAppear { noodlets = NoodletGrants().all }
+        .onAppear {
+            noodlets = NoodletGrants().all
+            choices = NoodletInternetConsent().all
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoodletInternetConsent.changed)) { _ in
+            choices = NoodletInternetConsent().all
+        }
     }
 }

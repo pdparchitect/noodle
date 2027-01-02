@@ -428,29 +428,38 @@ import NoodleCore
             isFloatingPanel: true).environment(store))
         window.orderFront(nil)
         defer { window.close() }
-        func crosshair(in view: NSView) -> PointButton? {
-            if let button = view as? PointButton { return button }
+        func control<T: NSButton>(_ type: T.Type, in view: NSView) -> T? {
+            if let button = view as? T { return button }
             for child in view.subviews {
-                if let button = crosshair(in: child) { return button }
+                if let button = control(type, in: child) { return button }
             }
             return nil
         }
         let frame = try XCTUnwrap(window.contentView?.superview)
-        for _ in 0..<100 where crosshair(in: frame) == nil {
+        for _ in 0..<100 where control(PointButton.self, in: frame) == nil || control(DesktopCircleButton.self, in: frame) == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
         frame.layoutSubtreeIfNeeded()
-        let button = try XCTUnwrap(crosshair(in: frame))
+        let button = try XCTUnwrap(control(PointButton.self, in: frame))
+        let circle = try XCTUnwrap(control(DesktopCircleButton.self, in: frame))
+        let circleRect = circle.convert(circle.bounds, to: nil)
+        var circleStarts = [Bool]()
+        circle.start = { circleStarts.append($0) }
         var starts = 0
         button.start = { _ in starts += 1 }
         let rect = button.convert(button.bounds, to: nil)
         let center = NSPoint(x: rect.midX, y: rect.midY)
-        let beside = NSPoint(x: center.x - 28, y: center.y)
+        let beside = NSPoint(x: center.x + (circleRect.midX < center.x ? 28 : -28), y: center.y)
         try window.press(beside)
         XCTAssertEqual(starts, 0)
         XCTAssertEqual(window.receivedEvent?.locationInWindow, beside)
         XCTAssertEqual(rect.size, NSSize(width: 36, height: 28))
+        try window.press(NSPoint(x: circleRect.midX, y: circleRect.midY))
+        XCTAssertEqual(circleStarts, [true])
+        XCTAssertEqual(starts, 0)
+        circle.activateButton()
         try window.press(center)
+        XCTAssertEqual(circleStarts, [true, false])
         XCTAssertEqual(starts, 1)
         XCTAssertNil(window.receivedEvent)
     }

@@ -14,6 +14,7 @@ import ProductIdentity
 @MainActor final class HubSource: ChatSource {
     let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName, save: AtomicFile.write)
     var changed: (() -> Void)?
+    let leftDrafts = LeftHubDrafts(root: HubSource.directory)
     private var positions: [URL: TranscriptPositionStore] = [:]
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
         guard let row = row(id) else { return nil }
@@ -36,7 +37,7 @@ import ProductIdentity
     private var shown: String?
     private var running: Task<Void, Never>?
     private var changeScheduled = false
-    private var downloads: [UUID: Task<URL, Error>] = [:]
+    private let downloads = AttachmentDownloads()
     private var thumbnails: [UUID: Task<URL?, Never>] = [:]
     /// Background pictures being fetched, by the name each is kept under.
     private var fetchingBackgrounds: Set<String> = []
@@ -67,6 +68,7 @@ import ProductIdentity
     /// Checks in with every Hub and follows each one's changes for as long as the app runs.
     func start() {
         guard running == nil else { return }
+        leftDrafts.retryNow()
         let hubs = hubs
         running = Task { await hubs.run() }
         announceReplies()
@@ -100,6 +102,7 @@ import ProductIdentity
             }
             libraries = libraries.filter { joined.contains($0.key) }
             for chats in hubs.chats {
+                _ = chats.completeConversationIDs
                 _ = (chats.isLoaded, chats.error, chats.computers, chats.browsers, chats.pairing.status)
                 let joined = library(on: chats)
                 _ = joined.cache.noodlets
@@ -644,28 +647,64 @@ import ProductIdentity
         return await task.value
     }
 
+    static func cachedAttachment(_ id: UUID) -> URL? {
+        let folder = Self.folder.appendingPathComponent("Attachments/\(id.uuidString)", isDirectory: true)
+        let kept = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        return kept?.first { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+    }
+
     func file(of shown: ShownAttachment, in id: String) async throws -> URL {
-        let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
-        if let running = downloads[shown.id] { return try await running.value }
-        let kept = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        if let whole = kept.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }) { return whole }
+        if let whole = Self.cachedAttachment(shown.id) { return whole }
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
               let attachment = message.attachments.first(where: { $0.id == shown.id }) else {
             throw LinkError("This file is no longer in the conversation.")
         }
         let chats = row.chats
-        let task = Task { () throws -> URL in
-            let partial = folder.appendingPathComponent("Downloading", isDirectory: true)
-            try? FileManager.default.removeItem(at: partial)
+        let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
+        return try await downloads.file(shown.id) {
+            let partial = folder.appendingPathComponent("Downloading-\(UUID())", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: partial) }
             let downloaded = try await chats.download(attachment, of: message, into: partial, by: Self.appName)
+            try Task.checkCancellation()
             let whole = folder.appendingPathComponent(downloaded.lastPathComponent)
             try FileManager.default.moveItem(at: downloaded, to: whole)
-            try? FileManager.default.removeItem(at: partial)
             return whole
         }
-        downloads[shown.id] = task
-        defer { downloads[shown.id] = nil }
-        return try await task.value
+    }
+}
+
+/// A preview, Save As and Copy can be reading the same attachment. Closing
+/// the preview cancels the Hub read only when it loses its last reader.
+@MainActor final class AttachmentDownloads {
+    private struct Transfer {
+        let task: Task<URL, Error>
+        var readers: Set<UUID> = []
+    }
+    private var running: [UUID: Transfer] = [:]
+
+    func file(_ id: UUID, read: @escaping @MainActor () async throws -> URL) async throws -> URL {
+        try Task.checkCancellation()
+        let reader = UUID()
+        var transfer = running[id] ?? Transfer(task: Task {
+            try Task.checkCancellation()
+            return try await read()
+        })
+        transfer.readers.insert(reader)
+        running[id] = transfer
+        let task = transfer.task
+        defer { release(reader, from: id) }
+        return try await withTaskCancellationHandler {
+            let file = try await task.value
+            try Task.checkCancellation()
+            return file
+        } onCancel: {
+            Task { @MainActor in self.release(reader, from: id) }
+        }
+    }
+
+    private func release(_ reader: UUID, from id: UUID) {
+        guard running[id]?.readers.remove(reader) != nil, running[id]?.readers.isEmpty == true else { return }
+        running.removeValue(forKey: id)?.task.cancel()
     }
 }
 

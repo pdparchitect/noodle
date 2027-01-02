@@ -141,6 +141,49 @@ import XCTest
         } catch is LinkError {}
     }
 
+    func testClosingThePreviewDiscardsTheInFlightChunkAndStopsRequestingMore() async throws {
+        let destination = file()
+        var offsets: [Int] = []
+        let download = Task {
+            try await HubPairing.download(to: destination, byteCount: 2) { offset in
+                offsets.append(offset)
+                if offset == 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                return .chunk(data: Data([1]), total: 2)
+            }
+        }
+        do {
+            try await download.value
+            XCTFail("A cancelled preview finished downloading")
+        } catch is CancellationError {}
+        XCTAssertEqual(offsets, [0])
+        XCTAssertEqual(try Data(contentsOf: destination), Data())
+    }
+
+    func testCancelledPreviewLeavesNoPartialFileAndRetryReportsBytesFromZero() async throws {
+        let destination = file()
+        var received: [Int] = []
+        var staging: URL?
+        func attempt(cancel: Bool) async throws -> URL {
+            try await HubPairing.stageFile(at: destination) { temporary in
+                staging = temporary
+                try await HubPairing.download(to: temporary, byteCount: 2, progress: { bytes in
+                    received.append(bytes)
+                    if cancel { withUnsafeCurrentTask { $0?.cancel() } }
+                }) { offset in .chunk(data: Data([UInt8(offset)]), total: 2) }
+            }
+        }
+        do {
+            _ = try await Task { try await attempt(cancel: true) }.value
+            XCTFail("A partial download was published")
+        } catch is CancellationError {}
+        XCTAssertEqual(received, [1])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(staging).path))
+        let result = try await attempt(cancel: false)
+        XCTAssertEqual(received, [1, 1, 2])
+        XCTAssertEqual(try Data(contentsOf: result), Data([0, 1]))
+    }
+
     func testDownloadRejectsIncompleteAndInconsistentRepliesAndCanRetry() async throws {
         let url = file()
         let first = LinkResponse.chunk(data: Data([1]), total: 3)

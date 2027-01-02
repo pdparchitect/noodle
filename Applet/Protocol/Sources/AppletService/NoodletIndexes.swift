@@ -11,22 +11,8 @@ actor NoodletIndexes {
         let digest: String
     }
 
-    private struct Location: Sendable {
-        let path: String
-        let start: Int
-        let count: Int
-    }
-
-    private struct Ready: Sendable {
-        let root: URL
-        let revision: String
-        let digest: String
-        let bytes: Data
-        let locations: [String: Location]
-    }
-
     private let directory: URL
-    private var ready: [String: Ready] = [:]
+    private var ready: [String: NoodletIndexReader] = [:]
     private var building: [String: (revision: String, task: Task<Void, Never>)] = [:]
     private let buildingFile: @Sendable (String) -> Void
 
@@ -48,7 +34,7 @@ actor NoodletIndexes {
         building[key] = (checked.revision, task)
     }
 
-    private func finished(_ result: Ready?, for key: String, revision: String) {
+    private func finished(_ result: NoodletIndexReader?, for key: String, revision: String) {
         guard building[key]?.revision == revision else { return }
         building[key] = nil
         ready[key] = result
@@ -72,7 +58,7 @@ actor NoodletIndexes {
     }
 
     private static func build(_ package: NoodletPackage, _ checked: NoodletChecksums.Snapshot, directory: URL,
-                              buildingFile: @Sendable (String) -> Void) throws -> Ready {
+                              buildingFile: @Sendable (String) -> Void) throws -> NoodletIndexReader {
         let record = directory.appendingPathComponent("\(package.key).v\(NoodletIndex.recipeVersion)")
         let index: NoodletIndex, bytes: Data, digest: String
         let saved = load(record)
@@ -94,16 +80,49 @@ actor NoodletIndexes {
                 }
                 buildingFile(file.path)
                 let large = try NoodletIndex.file(file.path, in: package.url)
-                guard large.sha256 == file.digest, large.byteCount == file.stamp.size else { throw unavailable }
+                guard large.sha256 == file.digest, large.byteCount == file.stamp.size else { throw NoodletIndexReader.unavailable }
                 return large
             })
-            guard index.revision == checked.revision else { throw unavailable }
+            guard index.revision == checked.revision else { throw NoodletIndexReader.unavailable }
             bytes = try index.encoded()
             digest = NoodletIndex.sha256(bytes)
             try Task.checkCancellation()
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? (Data(digest.utf8) + bytes).write(to: record, options: .atomic)
         }
+        return NoodletIndexReader(root: package.url, index: index, bytes: bytes, digest: digest)
+    }
+
+    func answer(_ request: AppletRequest, for reference: Reference) async throws -> AppletResponse {
+        guard let entry = ready[reference.key], entry.digest == reference.digest else { throw NoodletIndexReader.unavailable }
+        return try await entry.answer(request)
+    }
+}
+
+/// Reads the index and verified parts of one package, whether held by Applet or shared directly on a Hub.
+public struct NoodletIndexReader: Sendable {
+    private struct Location: Sendable {
+        let path: String
+        let start: Int
+        let count: Int
+    }
+
+    private let root: URL
+    fileprivate let revision: String
+    fileprivate let digest: String
+    private let bytes: Data
+    private let locations: [String: Location]
+
+    public init(root: URL, bytes: Data, digest: String, revision: String, byteCount: Int) throws {
+        let index = try NoodletIndex.verified(bytes, digest: digest, revision: revision, byteCount: byteCount)
+        self.init(root: root, index: index, bytes: bytes, digest: digest)
+    }
+
+    fileprivate init(root: URL, index: NoodletIndex, bytes: Data, digest: String) {
+        self.root = root
+        self.revision = index.revision
+        self.digest = digest
+        self.bytes = bytes
         var locations: [String: Location] = [:]
         for file in index.files {
             var offset = 0
@@ -112,26 +131,25 @@ actor NoodletIndexes {
                 offset += part.byteCount
             }
         }
-        return Ready(root: package.url, revision: index.revision, digest: digest, bytes: bytes, locations: locations)
+        self.locations = locations
     }
 
-    private static var unavailable: AppletError { AppletError("The noodlet update is unavailable. Open the noodlet again.") }
+    fileprivate static var unavailable: AppletError { AppletError("The noodlet update is unavailable. Open the noodlet again.") }
 
-    func answer(_ request: AppletRequest, for reference: Reference) async throws -> AppletResponse {
-        guard let entry = ready[reference.key], entry.digest == reference.digest else { throw Self.unavailable }
+    public func answer(_ request: AppletRequest) async throws -> AppletResponse {
         let limit = 512 * 1024
         var response = AppletResponse()
         if let parts = request.partRequests {
             guard (1...128).contains(parts.count), request.offset == nil else { throw Self.unavailable }
             // Only names in this granted revision can be read. The caller never supplies a path.
             let ranges = try parts.map { part -> Location in
-                guard let range = entry.locations[part.id], (0..<range.count).contains(part.offset) else { throw Self.unavailable }
+                guard let range = locations[part.id], (0..<range.count).contains(part.offset) else { throw Self.unavailable }
                 return range
             }
             response.partSlices = try await Task.detached {
                 var slices = [AppletPartSlice](), left = limit
                 for (part, range) in zip(parts, ranges) {
-                    let handle = try NoodletPath.open(range.path, in: entry.root)
+                    let handle = try NoodletPath.open(range.path, in: self.root)
                     defer { try? handle.close() }
                     try handle.seek(toOffset: UInt64(range.start))
                     guard let data = try handle.read(upToCount: range.count), data.count == range.count,
@@ -144,9 +162,9 @@ actor NoodletIndexes {
                 return slices
             }.value
         } else {
-            guard let offset = request.offset, (0..<entry.bytes.count).contains(offset) else { throw Self.unavailable }
-            response.byteCount = entry.bytes.count
-            response.data = entry.bytes.subdata(in: offset..<(offset + min(limit, entry.bytes.count - offset)))
+            guard let offset = request.offset, (0..<bytes.count).contains(offset) else { throw Self.unavailable }
+            response.byteCount = bytes.count
+            response.data = bytes.subdata(in: offset..<(offset + min(limit, bytes.count - offset)))
         }
         return response
     }

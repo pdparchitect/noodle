@@ -7,9 +7,9 @@ import Foundation
 import HubLink
 import NoodleWallpaperCore
 import Observation
+import SwiftUI
 import UIKit
 @testable import NoodleMobile
-import SwiftUI
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
@@ -157,6 +157,24 @@ private actor FakeHub {
 
     /// Whether the Hub keeps bots the user's Mac runs for their groups.
     var hostsGroupMembers = false
+    var schedulesGroupArchive: Bool?
+    private(set) var archiveCommands: [LinkGroupArchiveSchedule] = []
+
+    func editGroup(_ id: UUID, draft: LinkGroupDraft) {
+        let index = groups.firstIndex { $0.id == id }!
+        groups[index].draft = draft
+    }
+
+    func warnAboutArchive(of id: UUID, at date: Date) -> LinkMessage {
+        schedulesGroupArchive = true
+        let notice = LinkMessage(id: UUID(), conversationID: id, author: .system, body: "Archives soon.",
+                                 createdAt: Date(), delivered: true)
+        let index = groups.firstIndex { $0.id == id }!
+        groups[index].archiveAt = date
+        groups[index].archiveWarningID = notice.id
+        messages.append(notice)
+        return notice
+    }
     /// Bots the user's Mac runs, as the Hub offers them for groups, and their pictures.
     var hosted: [LinkHostedMember] = []
     var hostedPictures: [UUID: Data] = [:]
@@ -275,7 +293,7 @@ private actor FakeHub {
         // Following the event stream checks the Hub status again after enrollment.
         case .success(.enroll), .success(.status):
             return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
-                                      hostsGroupMembers: hostsGroupMembers, hasLibrary: true))
+                                      hostsGroupMembers: hostsGroupMembers, hasLibrary: true, schedulesGroupArchive: schedulesGroupArchive))
         case .success(.toolRequestOptions(let id, _)) where id == bot.id:
             toolLookups += 1
             return .toolRequestOptions(toolOptions)
@@ -326,6 +344,12 @@ private actor FakeHub {
         case .success(.updateGroup(let id, let draft)):
             guard let index = groups.firstIndex(where: { $0.id == id }) else { return .failure("No such group.") }
             groups[index].draft = draft
+            if let command = draft.archiveSchedule {
+                archiveCommands.append(command)
+                groups[index].draft.archiveSchedule = nil
+                groups[index].archiveWarningID = nil
+                groups[index].archiveAt = command == .never ? nil : Date(timeIntervalSince1970: 4_000_000_000)
+            }
             return .group(groups[index])
         case .success(.deleteGroup(let id)):
             groups.removeAll { $0.id == id }
@@ -547,6 +571,11 @@ private actor FakeHub {
         let id = UUID()
         noodlets.append(LinkKeptNoodlet(id: id, manifest: Data(manifest.utf8), botID: bot, openedAt: openedAt))
         return id
+    }
+
+    func revisePicture(_ id: UUID, to revision: String) {
+        guard let index = noodlets.firstIndex(where: { $0.id == id }) else { return }
+        noodlets[index].pictureRevision = revision
     }
 
     func requireStream(_ id: UUID) {
@@ -1094,7 +1123,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let console = Console()
         await console.show([chats])
         #expect(console.selected?.item.streamOnly == true)
-        #expect(BotWidgetPublisher.source(chats: [chats], spaces: []).artwork.isEmpty)
+        #expect(await BotWidgetPublisher.source(chats: [chats], spaces: []).artwork.isEmpty)
         #expect(PhoneSearch.items(chats.pairing, library: chats.library, bots: [], groups: []).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: image.path))
         #expect(!FileManager.default.fileExists(atPath: clip.path))
@@ -1623,6 +1652,55 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.agents.first?.approvalGrants == [])
     }
 
+    @Test func widgetObserverCoalescesAHundredChangesAndFlushesTheLastOne() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let spaces = spaces(in: directory)
+        let hub = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"), spaceList: spaces)
+        let publisher = BotWidgetPublisher(shelf: nil)
+        let observer = WidgetObserver(publisher: publisher, configurations: { false })
+        observer.watch([hub], spaces: spaces, order: "")
+        for change in 0..<100 {
+            hub.error = "Offline \(change)"
+            await Task.yield()
+        }
+        #expect(observer.gathers == 0)
+        try await Self.waitUntil(within: .seconds(5)) { observer.gathers > 0 }
+        #expect(observer.gathers == 1)
+        hub.error = "Offline again"
+        observer.flush()
+        try await Self.waitUntil(within: .seconds(5)) { observer.gathers == 2 }
+        #expect(observer.gathers == 2)
+    }
+
+    @Test func widgetSourceKeepsLibraryOrderMembershipAndUnchangedDigests() async throws {
+        let hub = FakeHub(), scout = await hub.bot
+        let first = await hub.keepNoodlet(#"{"title":"Notes"}"#, by: scout.id, openedAt: Date())
+        let second = await hub.keepNoodlet(#"{"title":"Chess","category":"games"}"#, by: UUID())
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let member = chats.spaceMember(of: scout)
+        let space = CustomSpace(name: "Work", members: [member], pins: [member])
+        let builder = WidgetSource()
+        let source = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        let key = CurrentHub.space(of: chats.pairing)
+        #expect(source.artwork.map(\.item.uuid) == [first, second])
+        #expect(source.artwork.first?.item.spaces == [WidgetSpace.allID, key, space.id.uuidString])
+        #expect(source.artwork.last?.item.spaces == [WidgetSpace.allID, key])
+        #expect(source.artwork.first?.cache.path == chats.noodletCache.path)
+        #expect(source.pins[space.id.uuidString] == [WidgetBot.id(hub: key, conversationID: scout.conversationID)])
+        let same = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        #expect(source == same)
+        #expect(await builder.hashes == 2)
+        await hub.revisePicture(first, to: "updated")
+        try await chats.apply(.noodletsChanged)
+        let changed = await BotWidgetPublisher.source(chats: [chats], spaces: [space], builder: builder)
+        #expect(await builder.hashes == 3)
+        #expect(changed.artwork.first?.item.artwork != source.artwork.first?.item.artwork)
+        #expect(changed.artwork.last == source.artwork.last)
+    }
+
     /// The widgets offer each space's bots as the list orders them, with the Hub's pins in its space and a space's own
     /// in one the person made. Groups are left out. A widget's bot opens on its Hub, named by its key.
     @Test func widgetsListTheBotsOfEachSpace() async throws {
@@ -1637,7 +1715,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let work = CustomSpace(name: "Work", members: [chats.spaceMember(of: scout), chats.spaceMember(of: atlas)],
                                pins: [chats.spaceMember(of: atlas)])
 
-        let source = BotWidgetPublisher.source(chats: [chats], spaces: [work])
+        let source = await BotWidgetPublisher.source(chats: [chats], spaces: [work])
 
         let key = CurrentHub.space(of: chats.pairing)
         let id = { (bot: LinkBot) in WidgetBot.id(hub: key, conversationID: bot.conversationID) }
@@ -1912,6 +1990,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         await hub.suspend(until: Date().addingTimeInterval(3600))
         try await chats.reload()
         #expect(item.controllerSupportBot == nil)
+        #expect(chats.pauseColor(for: .bot(scout)) == .secondary)
         await hub.suspend(until: nil)
         await hub.setArchived(true)
         try await chats.reload()
@@ -1920,6 +1999,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         await hub.setPause(LinkBotPause(summary: "Paused"))
         try await chats.reload()
         #expect(item.controllerSupportBot == nil)
+        #expect(chats.pauseColor(for: .bot(scout)) == .orange)
         await hub.setPause(nil)
         try await chats.reload()
         for phase in [LinkBotPhase.starting, .failed, .offline] {
@@ -2176,9 +2256,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let scout = try #require(chats.agents.first)
         let key = CurrentHub.space(of: chats.pairing)
 
-        let offered = ShortcutConversations.all(in: hubs)
+        let offered = await ShortcutConversations.all(in: hubs)
         #expect(Set(offered.map(\.name)) == ["Scout", "House"])
-        #expect(ShortcutConversations.all(in: hubs, matching: " hou ").map(\.name) == ["House"])
+        #expect(await ShortcutConversations.all(in: hubs, matching: " hou ").map(\.name) == ["House"])
         // A bot keeps the ID its widgets and Call Agent know it by.
         let bot = try #require(offered.first { !$0.isGroup })
         #expect(bot.id == WidgetBot.id(hub: key, conversationID: scout.conversationID))
@@ -2736,7 +2816,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let scout = try #require(chats.agents.first)
         _ = DecodedImages.downsampled(try #require(try await chats.preview(of: attachment, in: scout)), to: 720)
 
-        let renderer = ImageRenderer(content: AttachmentView(chats: chats, thread: .bot(scout), attachment: attachment))
+        // As in a conversation, which opens the picture from its preview. Without that the bubble is disabled and pale.
+        let renderer = ImageRenderer(content: AttachmentView(chats: chats, thread: .bot(scout), attachment: attachment)
+            .environment(\.downloadAttachment) { _ in })
         renderer.scale = 1
         let pixel = try Self.centre(of: try #require(renderer.cgImage))
         #expect(pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60, "The bubble showed \(pixel), not the preview")
@@ -3548,6 +3630,96 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.members(of: group).map(\.draft.name) == ["Scout"])
     }
 
+    @Test func groupArchiveChoicesSendOnlyChanges() {
+        var choice = GroupArchiveChoice()
+        #expect(choice.schedule == nil)
+        choice.kind = .day
+        #expect(choice.schedule == .oneDay)
+        choice.kind = .week
+        #expect(choice.schedule == .oneWeek)
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        choice = GroupArchiveChoice(deadline)
+        #expect(choice.schedule == nil)
+        choice.date.addTimeInterval(60)
+        #expect(choice.schedule == .at(deadline.addingTimeInterval(60)))
+        choice.kind = .never
+        #expect(choice.schedule == .never)
+    }
+
+    @Test func onlyTheCurrentWarningCanExtendAGroup() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        // Even if the phone thinks the date passed, only the Hub knows whether the group is done.
+        let deadline = Date(timeIntervalSince1970: 1_000_000)
+        let old = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let current = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        #expect(chats.canScheduleArchive(nil))
+        #expect(chats.archiveReminder(old) == nil)
+        #expect(chats.archiveReminder(current)?.archiveAt == deadline)
+        try await chats.keepLonger(old, schedule: .never)
+        try await chats.keepLonger(current, schedule: .oneWeek)
+        try await chats.keepLonger(current, schedule: .oneDay)
+        #expect(await hub.archiveCommands == [.oneWeek])
+        #expect(chats.archiveReminder(current) == nil)
+        #expect(chats.thread(group.id)?.group?.archiveAt == Date(timeIntervalSince1970: 4_000_000_000))
+    }
+
+    @Test func keepLongerUsesTheHubsCurrentMembersAndWarning() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        let first = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+
+        let replacement = await hub.warnAboutArchive(of: group.id, at: deadline)
+        #expect(chats.archiveReminder(first) != nil)
+        await #expect(throws: LinkError.self) { try await chats.keepLonger(first, schedule: .never) }
+        #expect(await hub.archiveCommands.isEmpty)
+        #expect(chats.archiveReminder(replacement) != nil)
+
+        var edited = group.draft
+        edited.name = "Night Crew"
+        edited.botIDs.append(UUID())
+        edited.leadID = edited.botIDs.last
+        await hub.editGroup(group.id, draft: edited)
+        try await chats.keepLonger(replacement, schedule: .oneDay)
+        #expect(await hub.archiveCommands == [.oneDay])
+        #expect(await hub.groups.first?.draft == edited)
+        #expect(chats.thread(group.id)?.group?.draft == edited)
+    }
+
+    @Test func returningFromAMemberRestoresTheUnsavedArchiveChoice() throws {
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        let link = ChatLink(hub: "Home", thread: UUID())
+        let choices: [LinkGroupArchiveSchedule] = [.oneDay, .oneWeek, .never, .at(deadline.addingTimeInterval(600))]
+        for choice in choices {
+            let pending = LinkGroupDraft(name: "Crew", botIDs: [UUID()], archiveSchedule: choice)
+            let source = ProfileSource.members(link, pending)
+            guard case .members(_, let draft) = source else { Issue.record("Expected a group draft"); return }
+            let restored = GroupArchiveChoice(deadline, restoring: try #require(draft).archiveSchedule)
+            #expect(restored.schedule == choice)
+        }
+    }
+
+    @Test func olderHubsDoNotOfferGroupSchedules() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        #expect(!chats.canScheduleArchive(nil))
+        #expect(!chats.canScheduleArchive(group))
+        var draft = group.draft
+        draft.archiveSchedule = .oneDay
+        await #expect(throws: LinkError.self) { try await chats.createGroup(draft) }
+        #expect(await hub.groups.count == 1)
+    }
+
     /// A group made, renamed and deleted from the phone reaches the Hub, and leaves no pin or saved copy behind.
     @Test func aGroupIsMadeEditedAndDeletedOnTheHub() async throws {
         let hub = FakeHub()
@@ -3632,6 +3804,46 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(HubChats.authorAvatar(scout, bot: { bots[$0] }) == .bot(bot))
         #expect(HubChats.authorAvatar(gone, bot: { bots[$0] }) == .departed)
         #expect(HubChats.authorAvatar(nil, bot: { bots[$0] }) == nil)
+    }
+
+    @Test func aProfileOnlyShowsThisHubsCurrentGroupsInMessageOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Scout", provider: "claude"),
+                          createdAt: .distantPast, owner: "Ada")
+        func group(_ name: String, _ id: UUID) -> LinkGroup {
+            LinkGroup(id: UUID(), draft: .init(name: name, botIDs: [id]), createdAt: .distantPast)
+        }
+        let old = group("Old", bot.id), latest = group("Latest", bot.id), unrelated = group("Other", UUID())
+        var archived = group("Archived", bot.id)
+        archived.archivedAt = Date()
+        let message = LinkMessage(id: UUID(), conversationID: latest.id, author: .bot(bot.id),
+                                  body: "Hi", createdAt: Date(), delivered: true)
+        let cache = ChatsCache(agents: [bot], groups: [old, archived, unrelated, latest],
+                               conversations: [latest.id: [message]], read: [:])
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        ChatsCacheFile.at(directory.appendingPathComponent("chats.json")).save(cache)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPad"))
+        #expect(chats.groups(for: bot.id).map(\.id) == [latest.id, old.id])
+        #expect(chats.groups(for: UUID()).isEmpty)
+        // Both Hubs can use the same bot and group IDs for unrelated records.
+        let second = directory.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let separate = LinkGroup(id: latest.id, draft: .init(name: "Private", botIDs: [bot.id]), createdAt: .distantPast)
+        let otherCache = ChatsCache(agents: [bot], groups: [separate], conversations: [:], read: [:])
+        ChatsCacheFile.at(second.appendingPathComponent("chats.json")).save(otherCache)
+        let other = HubChats(pairing: HubPairing(directory: second, deviceName: "iPad"))
+        #expect(other.groups(for: bot.id).map(\.name) == ["Private"])
+        #expect(chats.groups(for: bot.id).map(\.name) == ["Latest", "Old"])
+    }
+
+    @Test func cardArrowsFollowGroupIdentityAndStopAtEitherEnd() {
+        let ids = [UUID(), UUID(), UUID(), UUID()]
+        #expect(AgentProfile.moved(nil, by: 1, in: ids) == ids.first)
+        #expect(AgentProfile.moved(nil, by: -1, in: ids) == ids.last)
+        #expect(AgentProfile.moved(ids[2], by: -1, in: ids) == ids[1])
+        #expect(AgentProfile.moved(ids[3], by: 1, in: ids) == ids.last)
+        #expect(AgentProfile.moved(ids[2], by: 1, in: []) == nil)
     }
 
     /// A bot's picture in a group offers what the Mac's profile does: reply, its own conversation, a call, editing.

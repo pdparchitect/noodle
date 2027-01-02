@@ -541,6 +541,114 @@ import XCTest
         XCTAssertEqual(try f.hub.repository.loadConversations().filter { $0.displayName == "CBK Dev" }.count, 1)
     }
 
+    func testHubScheduleChangesReachTheChatButOnlyTheReminderWakesTheMacMember() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        var wakes: [UUID] = []
+        mirror.onGroupArrivals = { _, members, messages in
+            XCTAssertEqual(members, [theo.id])
+            wakes += messages.map(\.id)
+        }
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try await mirror.createGroup(named: "Trip", publicDescription: "", agentIDs: [jeeves, theo.id],
+                                                 archiveSchedule: .oneDay)
+        await mirror.sync()
+        XCTAssertTrue(wakes.isEmpty)
+        XCTAssertEqual(try local.loadMessages(conversationID: group.id).count, 1)
+        let remote = try XCTUnwrap(mirror.remoteConversation(local: group.id))
+        let extended = try f.hub.repository.setGroupArchiveSchedule(.oneWeek, conversationID: remote)
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        XCTAssertTrue(wakes.isEmpty)
+        XCTAssertEqual(try local.loadMessages(conversationID: group.id).count, 2)
+        let deadline = try XCTUnwrap(extended.archiveAt)
+        _ = try f.hub.repository.checkGroupArchives(now: deadline.addingTimeInterval(-3600),
+                                                    keeps: { $0.id == remote }, isWorking: { _ in false })
+        await mirror.sync()
+        await mirror.sync()
+        let updated = try XCTUnwrap(local.loadConversations().first { $0.id == group.id })
+        XCTAssertEqual(updated.archiveAt, deadline)
+        let reminder = try XCTUnwrap(updated.archiveWarningID)
+        XCTAssertEqual(wakes, [reminder])
+        XCTAssertEqual(try local.loadMessages(conversationID: group.id).last?.id, reminder)
+    }
+
+    func testHubWarningKeepsItsMessageIDAndOnlyExtendsTheCurrentSchedule() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        XCTAssertTrue(mirror.schedulesGroupArchive)
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try await mirror.createGroup(named: "Trip", publicDescription: "", agentIDs: [jeeves],
+                                                 archiveSchedule: .at(Date().addingTimeInterval(600)))
+        let warning = try XCTUnwrap(group.archiveWarningID)
+        let remote = try XCTUnwrap(mirror.remoteConversation(local: group.id))
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        XCTAssertEqual(try local.loadMessages(conversationID: group.id).map(\.id), [warning])
+        let changed = try f.hub.bots.updateGroup(remote, with: LinkGroupDraft(name: "Renamed",
+            botIDs: [f.alfred, f.jeeves], leadID: f.alfred), for: f.ada)
+        XCTAssertEqual(changed.archiveAt, group.archiveAt)
+        try await mirror.keepLonger(group.id, warning: warning, schedule: .oneWeek)
+        let updated = try XCTUnwrap(local.loadConversations().first { $0.id == group.id })
+        XCTAssertEqual(updated.displayName, "Renamed")
+        XCTAssertEqual(updated.lead, mirror.localAgentID(remote: f.alfred))
+        XCTAssertEqual(updated.participantIDs.count, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(updated.archiveAt), try XCTUnwrap(group.archiveAt))
+        XCTAssertNil(updated.archiveWarningID)
+        do {
+            try await mirror.keepLonger(group.id, warning: warning, schedule: .never)
+            XCTFail("A superseded reminder must not clear the new deadline")
+        } catch is LinkError {}
+        let hubGroup = try XCTUnwrap(f.hub.repository.loadConversations().first { $0.id == remote })
+        XCTAssertEqual(hubGroup.archiveAt, updated.archiveAt)
+        try await mirror.updateGroup(group.id, named: "Trip", publicDescription: "", agentIDs: [jeeves],
+                                     lead: nil, archiveSchedule: .never)
+        XCTAssertNil(try local.loadConversations().first { $0.id == group.id }?.archiveAt)
+    }
+
+    func testMacKeptGroupSharesOnlyItsResolvedDateWithTheHub() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try local.createGroup(named: "Trip", participantIDs: [theo.id, jeeves], existingAgents: local.loadAgents(),
+                                          archiveSchedule: .oneDay)
+        func copy() throws -> BotConversation? {
+            try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id }
+        }
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+        XCTAssertFalse(mirror.owns(conversation: group.id))
+        let remote = try XCTUnwrap(copy())
+        XCTAssertEqual(remote.archiveAt, group.archiveAt)
+        XCTAssertNil(remote.archiveWarningID)
+        try local.setGroupArchiveSchedule(.never, conversationID: group.id)
+        await mirror.reconcileLocalGroups()
+        await mirror.sync()
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+        XCTAssertNil(try copy()?.archiveAt)
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: remote.id).filter { $0.body.contains("archive automatically") }.count, 2)
+        let updated = try local.setGroupArchiveSchedule(.oneWeek, conversationID: group.id)
+        await mirror.reconcileLocalGroups()
+        XCTAssertEqual(try copy()?.archiveAt, updated.archiveAt)
+        _ = try local.checkGroupArchives(now: XCTUnwrap(updated.archiveAt), keeps: { !mirror.owns(conversation: $0.id) },
+                                         isWorking: { _ in false })
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(try copy())
+        XCTAssertNotNil(try local.loadConversations().first { $0.id == group.id }?.archivedAt)
+    }
+
     /// Archiving a group kept here takes the Hub's copy of it away; the group here stays.
     func testArchivingAGroupKeptOnTheMacTakesItsCopyAway() async throws {
         let f = try await fixture()

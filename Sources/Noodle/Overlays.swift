@@ -780,6 +780,7 @@ struct GroupInfoSheet: View {
     @State private var selectedIDs: Set<UUID>
     @State private var folders: [AgentFolder]
     @State private var leadID: UUID?
+    @State private var archive: GroupArchiveChoice
     @State private var backgroundDraft: BackgroundSelection?
     @State private var confirmingDeletion = false
     @FocusState private var nameFocused: Bool
@@ -791,6 +792,7 @@ struct GroupInfoSheet: View {
         _selectedIDs = State(initialValue: Set(conversation.participantIDs))
         _folders = State(initialValue: conversation.folders ?? [])
         _leadID = State(initialValue: conversation.lead)
+        _archive = State(initialValue: GroupArchiveChoice(conversation.archiveAt))
     }
 
     var body: some View {
@@ -837,6 +839,9 @@ struct GroupInfoSheet: View {
                     FoldersSettingsRow(folders: $folders, owner: .group, root: store.repository.rootURL)
                 }
 
+                if store.canScheduleArchive(of: conversation) {
+                    GroupArchivePicker(choice: $archive)
+                }
                 ConversationBackgroundSettingsRow(conversation: conversation, draft: $backgroundDraft)
 
                 Divider()
@@ -870,14 +875,17 @@ struct GroupInfoSheet: View {
     private func save() {
         if store.saveSettings(background: backgroundDraft, for: conversation, saving: {
             store.updateGroup(conversation, named: name, publicDescription: publicDescription, participantIDs: selectedIDs,
-                              lead: leadID.flatMap { selectedIDs.contains($0) ? $0 : nil }, folders: folders)
+                              lead: leadID.flatMap { selectedIDs.contains($0) ? $0 : nil }, folders: folders,
+                              archiveSchedule: archive.schedule)
         }) {
             dismiss()
         }
     }
 
     private var canSave: Bool {
-        ConversationName.error(for: name) == nil && !selectedIDs.isEmpty && (backgroundDraft != nil ||
+        ConversationName.error(for: name) == nil && !selectedIDs.isEmpty && archive.valid &&
+            (archive.schedule == nil || store.canScheduleArchive(of: conversation)) &&
+            (archive.schedule != nil || backgroundDraft != nil ||
             conversation.editChanges(name: name, description: publicDescription, members: selectedIDs, folders: folders, lead: leadID))
     }
 }
@@ -916,6 +924,7 @@ struct NewGroupSheet: View {
     @State private var folders: [AgentFolder] = []
     /// The joined Hub to keep the group on, or nil for this Mac.
     @State private var hubID: ObjectIdentifier?
+    @State private var archive = GroupArchiveChoice()
     @State private var backgroundDraft: BackgroundSelection?
     @FocusState private var nameFocused: Bool
 
@@ -927,7 +936,8 @@ struct NewGroupSheet: View {
         VStack(spacing: 0) {
             SheetHeader(heading: "New Group", title: "Create", enabled: canCreate) {
                 _ = store.createGroup(named: name, publicDescription: publicDescription, participantIDs: selectedIDs,
-                                      folders: hub == nil ? folders : [], background: backgroundDraft, on: hub)
+                                      folders: hub == nil ? folders : [], background: backgroundDraft, on: hub,
+                                      archiveSchedule: archive.schedule)
             }
 
             Divider()
@@ -966,7 +976,10 @@ struct NewGroupSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                .onChange(of: hubID) { selectedIDs.formIntersection(candidates.map(\.id)) }
+                .onChange(of: hubID) {
+                    selectedIDs.formIntersection(candidates.map(\.id))
+                    if hub?.schedulesGroupArchive == false { archive = GroupArchiveChoice() }
+                }
             }
 
             let origins = store.origins(of: candidates)
@@ -986,6 +999,11 @@ struct NewGroupSheet: View {
                     .padding(.bottom, 16)
             }
 
+            if hub?.schedulesGroupArchive != false {
+                GroupArchivePicker(choice: $archive)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+            }
             ConversationBackgroundSettingsRow(draft: $backgroundDraft)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
@@ -1003,7 +1021,8 @@ struct NewGroupSheet: View {
     private var candidates: [AgentRecord] { store.groupCandidates(on: hub) }
 
     private var canCreate: Bool {
-        ConversationName.error(for: name) == nil && !selectedIDs.isEmpty
+        ConversationName.error(for: name) == nil && !selectedIDs.isEmpty && archive.valid &&
+            (archive.schedule == nil || hub?.schedulesGroupArchive != false)
     }
 }
 

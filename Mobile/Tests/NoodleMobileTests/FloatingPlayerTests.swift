@@ -40,6 +40,39 @@ import Testing
 }
 
 extension FloatingPlayerTests {
+    /// Done leads back to Library, but not once the person went on to something else meanwhile.
+    @Test func doneLeadsBackToWhereTheNoodletWasOpened() {
+        func item() -> LiveItem {
+            LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        }
+        let player = FloatingPlayer(), hub = NSObject()
+        var returns = 0
+        func open(_ item: LiveItem) { player.open(hub, item, back: { returns += 1 }) { Text("Game") } }
+
+        open(item())
+        player.close()
+        #expect(returns == 1 && player.active == nil)
+        player.close()
+        #expect(returns == 1)
+
+        open(item())
+        player.minimize()
+        player.restore()
+        player.close()
+        #expect(returns == 1, "Minimized, the chats were in front")
+
+        open(item())
+        player.open(hub, item()) { Text("Another") }
+        player.replace()
+        #expect(returns == 1, "Another page took its place")
+        player.close()
+        #expect(returns == 1, "And came from elsewhere")
+
+        open(item())
+        player.keepJoined([])
+        #expect(returns == 1 && player.active == nil, "Its Hub is gone")
+    }
+
     @Test func reopeningTheSameStreamStopsSystemPictureBeforeRestoring() {
         let player = FloatingPlayer()
         let hub = NSObject()

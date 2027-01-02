@@ -27,6 +27,27 @@ struct DesktopSourceTests {
         #expect(!ChatSection(title: "Bots", rows: [unread, b]).canUpdateBadges(from: original))
     }
 
+    @Test func oneReplyMovesOnlyItsOwnRowAndAccountsForHeadersAndFooters() {
+        let pinned = ChatSection(title: "Pinned", rows: [row("p", 0)], more: "More", elsewhere: "Other")
+        let a = row("a", 3), b = row("b", 2), c = row("c", 1)
+        let old = [pinned, ChatSection(title: "Bots", rows: [a, b, c])]
+        func edit(_ rows: [ChatRow]) -> ChatSection.Edit? {
+            ChatSection.singleEdit(from: old, to: [pinned, ChatSection(title: "Bots", rows: rows)])
+        }
+        var changed = b
+        changed.detail = "Working"
+        #expect(edit([a, changed, c])?.from == 6)
+        #expect(edit([a, changed, c])?.to == 6)
+        let reply = edit([row("c", 4), a, b])
+        #expect(reply?.from == 7)
+        #expect(reply?.to == 5)
+        #expect(reply?.row.id == "c")
+        #expect(edit([c, a, changed]) == nil)
+        #expect(edit([a, b]) == nil)
+        #expect(edit([a, b, row("d", 1)]) == nil)
+        #expect(ChatSection.singleEdit(from: old, to: old.reversed()) == nil)
+    }
+
     @Test func clipboardFileKeepsItsNameAndCannotChangeTheOriginal() throws {
         let manager = FileManager.default
         let source = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -231,6 +252,52 @@ struct DesktopSourceTests {
         let failed = WindowDrafts { _ in local }
         #expect(failed[id].draft.text == taken.draft.text)
         #expect(failed[id].files == [kept])
+    }
+
+    @Test func lockedDraftFolderRetriesAfterRestartWithoutTouchingRejoinedHub() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "NoodleWindowsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let old = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let next = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        for pairing in [old, next] {
+            try FileManager.default.createDirectory(at: pairing.appendingPathComponent("Drafts"), withIntermediateDirectories: true)
+        }
+        let blocked = LeftHubDrafts(root: root, defaults: defaults) { _ in throw CocoaError(.fileWriteNoPermission) }
+        blocked.remember(old)
+        blocked.retryNow()
+        #expect(FileManager.default.fileExists(atPath: old.appendingPathComponent("Drafts").path))
+        let restarted = LeftHubDrafts(root: root, defaults: defaults)
+        restarted.retryNow()
+        #expect(!FileManager.default.fileExists(atPath: old.appendingPathComponent("Drafts").path))
+        #expect(FileManager.default.fileExists(atPath: next.appendingPathComponent("Drafts").path))
+    }
+
+    @Test func leaveDiscardsOnlyThatHubsQueuedWritesAndLateSendFailure() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hub = root.appendingPathComponent("hub/Drafts", isDirectory: true)
+        let remote = hub.appendingPathComponent("\(id).json")
+        let local = root.appendingPathComponent("local/Drafts/\(id).json")
+        let key = id
+        let drafts = WindowDrafts { $0 == key ? local : remote }
+        drafts[remoteID].draft.text = "sending"
+        let token = drafts.beginSend(drafts[remoteID], in: remoteID)
+        let taken = try #require(drafts.take(remoteID))
+        drafts[remoteID].draft.text = "pending"
+        drafts[key].draft.text = "local"
+        try drafts.forget(in: hub)
+        drafts.restore(taken, in: remoteID, ifSending: token)
+        drafts.finishSend(token, in: remoteID)
+        drafts.flush()
+        #expect(!drafts[remoteID].canSend)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+        let loaded = try ConversationDrafts.Saved.load(from: local)
+        #expect(loaded.saved.draft.text == "local")
     }
 
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {

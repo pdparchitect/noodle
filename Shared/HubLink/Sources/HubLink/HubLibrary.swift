@@ -11,6 +11,13 @@ import HubWire
 import Observation
 import SurfaceWire
 
+/// Whether this opening needs a public Internet choice on the receiving device.
+public enum NoodletInternetProvenance: Equatable, Sendable {
+    case unrestricted
+    case received(hub: Data, person: UUID)
+    case unresolved
+}
+
 /// The person's own noodlets on a Hub, as this device last heard of them, kept for when the Hub is out of reach.
 @MainActor @Observable public final class HubLibrary {
     /// True while the Hub cannot list its noodlets. Nil before the first reply or on older Hubs.
@@ -31,6 +38,26 @@ import SurfaceWire
                                               from: Data(contentsOf: pairing.directory.appendingPathComponent("noodlets.json")))) ?? []
         about = Self.about(noodlets)
         keep(noodlets)
+    }
+
+    /// Only the paired Hub can identify a received copy. A cached opening uses its last listing.
+    public func internetProvenance(for id: UUID, source: LinkSource, grant: LinkNoodlet? = nil) -> NoodletInternetProvenance {
+        if let grant, grant.noodletID != id { return .unresolved }
+        if case .own(let item) = source, item != .noodlet(id) { return .unresolved }
+        let listed = noodlets.first { $0.id == id }
+        if let owner = grant?.shareOwnerID ?? listed?.share?.ownerID {
+            guard let hub = pairing.hub?.key.x963, let person = pairing.status?.userID else { return .unresolved }
+            if let share = listed?.share, share.ownerID != owner || share.isOwner != (owner == person) {
+                return .unresolved
+            }
+            return owner == person ? .unrestricted : .received(hub: hub, person: person)
+        }
+        if listed != nil { return .unrestricted }
+        // Older Hubs only issued direct copies through Library, never through a bot card.
+        guard grant != nil else { return .unresolved }
+        if case .card = source { return .unrestricted }
+        if let status = pairing.status, status.acceptsNoodlets == nil { return .unrestricted }
+        return .unresolved
     }
 
     /// Asks the Hub for them again. A Hub from before it listed them has none.
@@ -155,12 +182,12 @@ import SurfaceWire
     private var folder: URL { NoodletPreview.folder.appendingPathComponent(pairing.directory.lastPathComponent, isDirectory: true) }
 
     /// What this Hub keeps for the person, for the Library: `bots` names a bot of the Hub's as this device knows it.
-    public func listings(computers: [LinkComputer], browsers: [LinkBrowser], bots: (UUID) -> UUID?) -> [LibraryListing] {
-        guard let hub = pairing.hub else { return [] }
-        let key = hub.key.spaceKey, status = pairing.status
-        var items: [LibraryListing] = []
-        if status?.offersNoodlets != false {
-            items += noodlets.map { noodlet in
+    public struct NoodletListings: Sendable {
+        fileprivate let noodlets: [LinkKeptNoodlet]
+        fileprivate let about: [UUID: NoodletAbout]
+
+        public func listings(on key: String, bots: (UUID) -> UUID?) -> [LibraryListing] {
+            noodlets.map { noodlet in
                 let about = about[noodlet.id]
                 // Older Hubs sent the complete manifest without a separate controller flag.
                 let hasControls = noodlet.hasControls ?? (about?.controls != nil)
@@ -171,6 +198,19 @@ import SurfaceWire
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
+    }
+
+    /// The already decoded values, so a background reader can build its list away from the UI.
+    public var noodletListings: NoodletListings? {
+        guard pairing.hub != nil, pairing.status?.offersNoodlets != false else { return nil }
+        return NoodletListings(noodlets: noodlets, about: about)
+    }
+
+    public func listings(computers: [LinkComputer], browsers: [LinkBrowser], bots: (UUID) -> UUID?) -> [LibraryListing] {
+        guard let hub = pairing.hub else { return [] }
+        let key = hub.key.spaceKey, status = pairing.status
+        var items: [LibraryListing] = []
+        if let noodletListings { items += noodletListings.listings(on: key, bots: bots) }
         items += Self.computers(computers, on: pairing, bots: bots)
         // Opened with no card only by a Hub that knows how.
         if status?.offersBrowsers != false, status?.hasLibrary == true {
@@ -191,8 +231,8 @@ import SurfaceWire
     }
 
     /// What the Library says of a noodlet, from its manifest.
-    private struct NoodletAbout: Decodable {
-        struct Controls: Decodable {}
+    fileprivate struct NoodletAbout: Decodable, Sendable {
+        struct Controls: Decodable, Sendable {}
         var title: String
         var category: String?
         var controls: Controls?
@@ -237,11 +277,21 @@ public enum NoodletPreview {
         }
     }
 
+    /// The existing preview only. A widget can use this without starting a download.
+    public static func cachedFile(_ id: UUID, revision: String, kind: String, in folder: URL) -> URL? {
+        let url = location(id, revision: revision, kind: kind, in: folder)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private static func location(_ id: UUID, revision: String, kind: String, in folder: URL) -> URL {
+        folder.appendingPathComponent("\(id)-\(revision).\(kind)")
+    }
+
     /// The copy of one in `folder`, read a piece at a time from each offset until done, unless it is there already. Nil when
     /// `read` has none.
     public static func file(_ id: UUID, revision: String, kind: String, in folder: URL = folder,
                             read: (_ offset: Int) async throws -> (data: Data, done: Bool)?) async throws -> URL? {
-        let files = FileManager.default, copy = folder.appendingPathComponent("\(id)-\(revision).\(kind)")
+        let files = FileManager.default, copy = location(id, revision: revision, kind: kind, in: folder)
         if files.fileExists(atPath: copy.path) { return copy }
         var data = Data(), done = false
         while !done {

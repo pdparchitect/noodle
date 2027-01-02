@@ -9,6 +9,23 @@ import SwiftUI
 import NoodleCore
 import NoodleRuntimeSettings
 
+extension NoodleStore {
+    /// Use the person's chat list across spaces, with this Mac's IDs for mirrored bots too.
+    func profileGroups(of bot: UUID) -> [BotConversation] {
+        guard agents.contains(where: { $0.id == bot }) else { return [] }
+        let groups = conversations.filter { $0.kind == .group && $0.isShownHere && $0.keptOn == nil }
+        return ProfileGroups.list(for: bot, in: groups, members: \.participantIDs,
+                              archivedAt: \.archivedAt, lastMessageDate: lastMessageDate(of:))
+    }
+
+    /// Membership may have changed while the card was closing. A separate
+    /// window leaves the original chat, Library or member editor where it was.
+    func openProfileGroup(_ id: UUID, of bot: UUID) {
+        guard profileGroups(of: bot).contains(where: { $0.id == id }) else { return }
+        conversationWindows.present(id)
+    }
+}
+
 /// Deliberately uses only the public record, never the workspace/backstory.
 struct AgentProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -19,11 +36,77 @@ struct AgentProfileSheet: View {
     var canOpenDirectMessage = false
     var reply: (() -> Void)? = nil
     var directMessage: (() -> Void)? = nil
+    let openGroup: (UUID) -> Void
+    @State private var showingGroups = false
 
     var body: some View {
-        ProfileCard(picture: AnyView(BotAvatar(agent: agent, size: 88)), name: agent.displayName, status: status,
-                    description: ProfileCard.description(agent.publicDescription), actions: actions,
-                    closeLabel: "Close bot profile") { dismiss() }
+        let groups = store.profileGroups(of: agent.id)
+        if showingGroups && !groups.isEmpty {
+            VStack(spacing: 14) {
+                HStack {
+                    Button { showingGroups = false } label: {
+                        Label("Back", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to bot profile")
+                    Spacer()
+                    Text("Groups (\(groups.count))").font(.headline)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(groups) { groupRow($0) }
+                    }
+                }
+                .frame(height: min(360, CGFloat(groups.count) * 42))
+            }
+            .padding(20)
+            .frame(width: 320)
+            .background(ProfileOutsideClickDismissal { dismiss() })
+        } else {
+            ProfileCard(picture: AnyView(BotAvatar(agent: agent, size: 88)), name: agent.displayName, status: status,
+                        description: ProfileCard.description(agent.publicDescription),
+                        groups: groups.isEmpty ? nil : AnyView(groupSection(groups)), actions: actions,
+                        closeLabel: "Close bot profile") { dismiss() }
+        }
+    }
+
+    @ViewBuilder private func groupSection(_ groups: [BotConversation]) -> some View {
+        if ProfileGroups.showsInline(count: groups.count) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Groups (\(groups.count))").font(.headline)
+                ForEach(groups) { groupRow($0) }
+            }
+        } else {
+            Button { showingGroups = true } label: {
+                HStack {
+                    Label("Groups (\(groups.count))", systemImage: "person.2")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Groups (\(groups.count))")
+        }
+    }
+
+    private func groupRow(_ group: BotConversation) -> some View {
+        let title = store.title(for: group)
+        let time = SidebarTimestamp.text(for: store.lastMessageDate(of: group))
+        return Button { openGroup(group.id) } label: {
+            HStack(spacing: 8) {
+                ConversationAvatar(participants: store.shownParticipants(for: group), isGroup: true, size: 30)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(time).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel("Open group \(title)")
+        .accessibilityValue(time)
     }
 
     @MainActor private var status: AnyView? {
@@ -118,9 +201,11 @@ struct GroupProfileSheet: View {
             }
             actions.append(.button("Edit", systemImage: "pencil", help: "Edit Group", action: edit))
         }
+        let deadline = store.conversation(withID: group.id)?.archiveAt.map(GroupArchiveChoice.detail)
+        let status = store.isArchived(group) ? "Archived" : deadline
         return ProfileCard(picture: AnyView(ConversationAvatar(participants: store.shownParticipants(for: group), isGroup: true, size: 88)),
                            name: store.title(for: group),
-                           status: store.isArchived(group) ? AnyView(ProfileStatusBadge(text: "Archived", faded: true)) : nil,
+                           status: status.map { AnyView(ProfileStatusBadge(text: $0, faded: store.isArchived(group))) },
                            description: ProfileCard.description(store.conversations.first { $0.id == group.id }?.publicDescription),
                            detail: store.participants(for: group).map(\.displayName).joined(separator: ", "),
                            actions: actions, closeLabel: "Close group profile") { dismiss() }

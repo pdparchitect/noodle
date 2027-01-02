@@ -48,40 +48,27 @@ struct PlayButtons: Equatable {
     }
 }
 
-/// Keep the shoulders next to the tabs when they fit, and in sight when the tabs scroll.
+/// The shelves as tabs, which the shoulder buttons switch. They scroll when they don't fit, the chosen one in sight.
 public struct PlayTabs<ID: Hashable, Tabs: View>: View {
-    let pad: HardwareGamepad
     let selection: ID
-    let scale: CGFloat
     let tabs: Tabs
 
-    public init(_ pad: HardwareGamepad, selection: ID, scale: CGFloat, @ViewBuilder tabs: () -> Tabs) {
-        self.pad = pad
+    public init(selection: ID, @ViewBuilder tabs: () -> Tabs) {
         self.selection = selection
-        self.scale = scale
         self.tabs = tabs()
     }
 
     public var body: some View {
-        HStack(spacing: 10 * scale) {
-            if let symbols = pad.shoulderSymbols { hint(symbols.left) }
-            ViewThatFits(in: .horizontal) {
-                tabs.fixedSize()
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal) { tabs }
-                        .scrollIndicators(.never)
-                        .onChange(of: selection, initial: true) { reader.scrollTo(selection, anchor: .center) }
-                }
-                .fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+            tabs.fixedSize()
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) { tabs }
+                    .scrollIndicators(.never)
+                    .onChange(of: selection, initial: true) { reader.scrollTo(selection, anchor: .center) }
             }
-            if let symbols = pad.shoulderSymbols { hint(symbols.right) }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private func hint(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 22 * scale, weight: .medium))
-            .fixedSize().accessibilityHidden(true)
     }
 }
 
@@ -357,7 +344,7 @@ public struct PlayScreen: View {
                 if local { Text("This Mac").opacity(0.8) }
             }.fixedSize()
             if !board.tabs.isEmpty && board.problem == nil {
-                PlayTabs(board.pad, selection: board.category, scale: scale) {
+                PlayTabs(selection: board.category) {
                     HStack(spacing: 0) {
                         ForEach(board.tabs, id: \.self) { category in
                             let selected = category == board.category

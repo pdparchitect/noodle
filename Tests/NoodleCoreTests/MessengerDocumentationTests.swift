@@ -139,6 +139,7 @@ final class MessengerDocumentationTests: XCTestCase {
         message.interrupt = true
         message.imported = true
         message.share = UUID()
+        message.quietArchiveNotice = true
         message.toolRequest = ToolRequest(id: message.id, botID: botID, conversationID: conversation.id, catalogueID: "gmail",
                                           name: "Gmail", summary: "Read email", iconName: "gmail", reason: "Find the receipt",
                                           createdAt: Date(), expiresAt: Date().addingTimeInterval(60), state: .waiting)

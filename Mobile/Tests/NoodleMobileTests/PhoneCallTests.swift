@@ -85,7 +85,9 @@ private struct Failure: LocalizedError {
     private let date = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func wait(_ condition: () -> Bool) async {
-        for _ in 0..<500 where !condition() { await Task.yield() }
+        // By the clock, as a busy Mac can go through any number of yields before the other side runs.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
     }
 
     private var tone: [Int16] { (0..<960).map { Int16(sin(Double($0) * 2 * .pi * 440 / 48_000) * 8000) } }

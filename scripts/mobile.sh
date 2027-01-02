@@ -124,6 +124,18 @@ case "$command" in
                       ps -E -p "$pid" -o command= 2>/dev/null | grep -q "SIMULATOR_UDID=$simulator" && kill -9 "$pid" 2>/dev/null
                   done; true' EXIT
         fi
+        # Some runs take three times as long and time out. On CI, note what keeps the Mac and the app busy meanwhile.
+        if [[ -n "${CI:-}" ]]; then
+            mkdir -p "$folder/Derived/Samples"
+            ( while sleep 20; do
+                  pid="$(pgrep -xn NoodleMobile)" || continue
+                  print "Busy at $(date +%T), $(uptime | sed 's/.*load/load/')"
+                  ps -Aro %cpu,comm | head -6
+                  sample "$pid" 1 -file "$folder/Derived/Samples/$(date +%H%M%S).txt" >/dev/null 2>&1 || true
+              done ) &
+            watcher=$!
+            trap 'kill "$watcher" 2>/dev/null || true' EXIT
+        fi
         build -workspace "$folder/NoodleMobile.xcworkspace" -scheme NoodleMobile -configuration Debug \
             -derivedDataPath "$folder/Derived" -destination "id=$simulator" "${parallel[@]}" \
             -retry-tests-on-failure -test-iterations 2 -collect-test-diagnostics never "$@" test

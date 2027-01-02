@@ -227,7 +227,7 @@ class WorkflowTests(unittest.TestCase):
         return {
             'github.event_name': 'push', 'github.ref': 'refs/heads/main',
             'needs.versions.outputs.any': 'true', 'needs.checks.result': 'success',
-            'needs.workflow-lint.result': 'success',
+            'needs.workflow-lint.result': 'success', 'needs.packaging-smoke.result': 'success',
             'needs.test-noodle-macos27.result': 'success',
             **{f'needs.test-{p}.result': 'success' for p in ['noodle', 'shared', 'computer', 'applet', 'applet-rendering', 'browser', 'hub', 'mobile', 'bridge', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows', 'windows', 'omarchy']},
             **{f'needs.versions.outputs.{p}': 'true' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']},
@@ -252,6 +252,7 @@ class WorkflowTests(unittest.TestCase):
         for result in ['failure', 'cancelled', 'skipped']:
             self.assertFalse(condition(gate, {**self.base(), 'needs.checks.result': result}))
             self.assertFalse(condition(gate, {**self.base(), 'needs.workflow-lint.result': result}))
+            self.assertFalse(condition(gate, {**self.base(), 'needs.packaging-smoke.result': result}))
 
     def test_publishing_never_waits_for_a_mac(self):
         # Few Macs run at once, and a pull request's tests can hold them all while a finished release waits to upload.
@@ -299,14 +300,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('$out = "$root/dist/windows-$version"', script)
         self.assertEqual(upload['with']['path'], 'dist/windows-${{ env.NOODLE_VERSION }}/')
 
-    def test_preparation_and_tests_start_without_waiting_for_each_other(self):
+    def test_linux_packaging_runs_immediately_and_still_runs_on_mac(self):
+        smoke = self.jobs['packaging-smoke']
+        self.assertEqual(smoke['runs-on'], 'ubuntu-latest')
+        for key in ['needs', 'if', 'continue-on-error']:
+            self.assertNotIn(key, smoke)
+        self.assertEqual(smoke['steps'][-1], {'run': 'python3 Tests/ReleaseAutomation/test_quic_packaging.py -v'})
+        self.assertIn('python3 -m unittest discover -s Tests/ReleaseAutomation -v', json.dumps(self.jobs['checks']['steps']))
+
+    def test_checks_have_room_in_the_first_five_mac_jobs(self):
+        self.assertEqual(self.jobs['checks']['needs'], ['workflow-lint', 'versions'])
+        self.assertEqual(self.jobs['checks']['runs-on'], 'macos-26')
+        early = {'test-noodle', 'test-computer', 'compile-pion', 'compile-rook'}
         # Signing runs alongside the tests; only the tag gate below needs them.
         for name, job in self.jobs.items():
             needs = job.get('needs', [])
             if name.startswith('prepare-'):
                 self.assertFalse([n for n in needs if n.startswith('test-')], name)
-            if name.startswith('test-'):
-                self.assertNotIn('checks', needs, name)
+            if name.startswith(('test-', 'compile-')):
+                mac = job['runs-on'] in ('macos-26', 'xcode-27')
+                self.assertEqual(needs, ['versions', 'checks'] if mac and name not in early else ['versions'], name)
 
     def test_every_package_the_workflows_test_has_tests(self):
         # swift test fails a package without test targets, as when its tests move elsewhere.
@@ -386,7 +399,6 @@ class WorkflowTests(unittest.TestCase):
         for product in ['noodle', 'shared', 'computer', 'applet', 'browser', 'hub', 'mobile', 'bridge']:
             job = self.jobs['test-' + product]
             self.assertEqual(job['if'], f"contains(fromJSON(needs.versions.outputs.suites), '{product}')")
-            self.assertEqual(job['needs'], ['versions'])
             # The phone app uses iOS 27 APIs and Windows computers use macOS 27's custom Virtio
             # devices, which only the Xcode 27 image's SDK has.
             self.assertEqual(job['runs-on'], 'xcode-27' if product in ['mobile', 'computer'] else 'macos-26')
@@ -714,7 +726,7 @@ if [[ "$2" == package-keyboard ]]; then exit "$PACKAGE_EXIT"; fi
             child = workflow(name)
             self.assertNotIn('push', child.get('on', child.get('true')))
         self.assertEqual(self.jobs['tag']['needs'], [
-            'versions', 'workflow-lint', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows', 'test-windows', 'test-omarchy',
+            'versions', 'workflow-lint', 'packaging-smoke', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows', 'test-windows', 'test-omarchy',
             'prepare-noodle', 'prepare-windows', 'prepare-computer', 'prepare-applet', 'prepare-browser', 'prepare-hub', 'prepare-mobile', 'prepare-terminal', 'prepare-server', 'prepare-omarchy', 'prepare-images'])
 
     def test_documentation_only_changes_skip_app_ci_but_release_inputs_do_not(self):
@@ -956,9 +968,9 @@ class ScopeGateTests(unittest.TestCase):
         job = self.jobs['ci-passed']
         self.assertEqual(job['if'], 'always()')
         self.assertEqual([step['if'] for step in job['steps']],
-                         ["contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"])
-        self.assertEqual(job['needs'][:2], ['workflow-lint', 'versions'])
-        self.assertTrue(set(job['needs'][2:]) <= {'checks'} | {n for n in self.jobs if n.startswith(('test-', 'compile-'))})
+                         ["needs.packaging-smoke.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"])
+        self.assertEqual(job['needs'][:3], ['workflow-lint', 'versions', 'packaging-smoke'])
+        self.assertTrue(set(job['needs'][3:]) <= {'checks'} | {n for n in self.jobs if n.startswith(('test-', 'compile-'))})
 
     def test_incubator_compiles_are_parallel_required_pr_checks_only(self):
         self.assertEqual(set(self.scope.PR_APPS), {'rook', 'pion'})

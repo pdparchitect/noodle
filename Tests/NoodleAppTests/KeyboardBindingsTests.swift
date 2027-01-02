@@ -121,6 +121,7 @@ import NoodleCore
         XCTAssertEqual(bindings.recordingAction, .newBot, "Still waiting for a key")
         menu.stopRecording()
 
+        try bindings.set(nil, for: .chooseDesktopBot)
         let anyApp = ShortcutRecorderButton(action: .chooseConversation, bindings: bindings) { _ in }
         window.contentView = anyApp
         defer { anyApp.stopRecording(); window.close() }

@@ -268,6 +268,13 @@ private struct SidebarList: View {
         // How a window is opened decides its mode, so this also docks a floating one.
         Button("Open in New Window") { store.dockConversation(conversation.id) }
         Button("Float on Top") { store.floatConversation(conversation.id) }
+        if DesktopCircles.eligible(conversation.id, store: store) {
+            if DesktopCircles.shared.isShown(conversation.id) {
+                Button("Remove from Desktop") { DesktopCircles.shared.dismiss(conversation.id) }
+            } else {
+                Button("Show on Desktop") { DesktopCircles.shared.show(conversation.id) }
+            }
+        }
         Divider()
         Button(Poke.title) { store.poke(conversation) }.disabled(!store.canPoke(conversation))
         if store.isPinned(conversation.id) {

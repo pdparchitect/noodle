@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2027-01-02
+
+### Changed
+
+- Updated the Hub connection code shared with the other apps.
+
 ## [0.11.0] - 2027-01-02
 
 ### Added

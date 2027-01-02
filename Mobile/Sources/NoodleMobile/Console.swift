@@ -789,12 +789,12 @@ private struct ConsoleTopBar: View {
     @State private var changes = 0
 
     var body: some View {
-        HStack(spacing: pad.shoulderSymbols == nil ? 18 : 8) {
+        HStack(spacing: 18) {
             Button("Done", action: exit).buttonStyle(.glass)
             if shelves.isEmpty {
                 Spacer()
             } else {
-                PlayTabs(pad, selection: shelf, scale: 0.8) {
+                PlayTabs(selection: shelf) {
                     HStack(spacing: 18) {
                         ForEach(Array(shelves.enumerated()), id: \.element) { index, name in
                             Button { choose(index) } label: {

@@ -19,7 +19,7 @@ struct AgentProfileButton: View {
     @State private var editingAgent: AgentRecord?
 
     private enum ProfileAction {
-        case message, edit
+        case message, edit, group(UUID)
     }
 
     private var directConversation: BotConversation? {
@@ -41,7 +41,8 @@ struct AgentProfileButton: View {
                 agent: agent,
                 edit: { dismissProfile(for: .edit) },
                 canOpenDirectMessage: directConversation != nil,
-                directMessage: { dismissProfile(for: .message) }
+                directMessage: { dismissProfile(for: .message) },
+                openGroup: { dismissProfile(for: .group($0)) }
             )
             .onDisappear(perform: finishProfileAction)
         }
@@ -63,6 +64,8 @@ struct AgentProfileButton: View {
         // Allow the popover to detach before presenting an editor or focusing a chat.
         DispatchQueue.main.async {
             switch action {
+            case .group(let id):
+                store.openProfileGroup(id, of: agent.id)
             case .message:
                 guard let conversation = directConversation else { return }
                 if opensMessageInSeparateWindow || !store.conversationWindows.focus(conversation.id) {

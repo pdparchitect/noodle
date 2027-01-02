@@ -78,6 +78,7 @@ struct ProfileCard: View {
     var status: AnyView?
     let description: String
     var detail: String?
+    var groups: AnyView?
     let actions: [ProfileCardAction]
     let closeLabel: String
     let close: () -> Void
@@ -109,6 +110,7 @@ struct ProfileCard: View {
                 .frame(maxWidth: .infinity)
             }
             .frame(maxHeight: 120)
+            if let groups { groups }
             VStack(spacing: 8) {
                 ForEach(ProfileActionRows.split(actions.map(\.id)), id: \.self) { row in
                     HStack(spacing: 8) {

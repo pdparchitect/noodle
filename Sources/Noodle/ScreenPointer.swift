@@ -20,7 +20,7 @@ struct PointToolbarControl: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PointButton {
         let button = PointButton(image: NSImage(systemSymbolName: "scope", accessibilityDescription: "Point at the screen")!,
-                                 target: nil, action: #selector(PointButton.beginPointing))
+                                 target: nil, action: #selector(DragToolbarButton.activateButton))
         button.target = button
         button.bezelStyle = .accessoryBarAction
         button.showsBorderOnlyWhileMouseInside = true
@@ -50,7 +50,10 @@ struct PointToolbarControl: NSViewRepresentable {
     }
 }
 
-@MainActor final class PointButton: NSButton {
+@MainActor final class PointButton: DragToolbarButton {}
+
+/// Both toolbar controls start tracking before AppKit starts dragging the title bar.
+@MainActor class DragToolbarButton: NSButton {
     override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 28) }
     var start: ((Bool) -> Void)?
 
@@ -83,7 +86,87 @@ struct PointToolbarControl: NSViewRepresentable {
         guard acceptsPress(event), let start else { nextResponder?.mouseDown(with: event); return }
         start(true)
     }
-    @objc func beginPointing() { start?(false) }
+    @objc func activateButton() { start?(false) }
+}
+
+struct DesktopCircleControl: NSViewRepresentable {
+    let store: NoodleStore
+    let conversationID: UUID
+
+    func makeNSView(context: Context) -> DesktopCircleButton {
+        let title = "Show on Desktop"
+        let button = DesktopCircleButton(image: NSImage(systemSymbolName: "plus.circle", accessibilityDescription: title)!,
+                                         target: nil, action: #selector(DragToolbarButton.activateButton))
+        button.target = button
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.symbolConfiguration = .init(pointSize: 17, weight: .semibold)
+        button.setAccessibilityLabel(title)
+        button.toolTip = "Drag the bot onto your desktop or click to show it where you left it. Escape cancels."
+        return button
+    }
+
+    func updateNSView(_ button: DesktopCircleButton, context: Context) {
+        button.start = { [weak store, weak button] mouseDown in
+            guard let store, DesktopCircles.eligible(conversationID, store: store) else { return }
+            if mouseDown { button?.trackCircle(conversationID, store: store) }
+            else { DesktopCircles.shared.show(conversationID) }
+        }
+    }
+}
+
+@MainActor final class DesktopCircleButton: DragToolbarButton {
+    private var dragMonitor: Any?
+    private var preview: NSPanel?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { cancelDrag() }
+    }
+
+    private func cancelDrag() {
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor); self.dragMonitor = nil }
+        preview?.orderOut(nil)
+        preview = nil
+        highlight(false)
+    }
+
+    // Keep the ID from mouse-down even if the chat changes before the drop.
+    func trackCircle(_ id: UUID, store: NoodleStore) {
+        cancelDrag()
+        guard let conversation = store.conversation(withID: id) else { return }
+        let start = NSEvent.mouseLocation
+        highlight(true)
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown, .rightMouseDown, .leftMouseDown]) {
+            [weak self, weak store] event in
+            guard let self, let store else { return event }
+            if event.type == .keyDown && event.keyCode != 53 { return event }
+            let point = NSEvent.mouseLocation
+            let moved = self.preview != nil || hypot(point.x - start.x, point.y - start.y) > 4
+            switch event.type {
+            case .leftMouseUp:
+                self.cancelDrag()
+                DesktopCircles.shared.show(id, at: moved ? point : nil)
+            case .leftMouseDragged:
+                guard moved else { return nil }
+                if self.preview == nil {
+                    let panel = DesktopCirclePanel(frame: NSRect(x: 0, y: 0, width: 56, height: 56))
+                    panel.ignoresMouseEvents = true
+                    panel.level = .popUpMenu
+                    panel.contentView = NSHostingView(rootView:
+                        ConversationStatusAvatar(conversation: conversation, size: 52, dotSize: 14)
+                            .environment(store).frame(width: 56, height: 56))
+                    self.preview = panel
+                }
+                self.preview?.setFrameOrigin(NSPoint(x: point.x - 28, y: point.y - 28))
+                self.preview?.orderFrontRegardless()
+            default:
+                self.cancelDrag()
+                if event.type == .leftMouseDown { return event }
+            }
+            return nil
+        }
+    }
 }
 
 @MainActor final class ScreenPointer {

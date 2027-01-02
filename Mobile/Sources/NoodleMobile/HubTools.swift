@@ -1618,6 +1618,7 @@ extension LinkAttachment {
     private weak var player: FloatingPlayer?
     private var owner: UUID?
     private var controller: AVPictureInPictureController?
+    private let sound = NoodletSound()
     var failed = false
     var available: Bool { controller != nil }
 
@@ -1633,38 +1634,42 @@ extension LinkAttachment {
     }
 
     func start() {
-        NoodletSound.start()
-        guard let controller, controller.isPictureInPicturePossible else {
-            NoodletSound.stop()
-            failed = true
-            return
+        sound.start { [weak self] in
+            guard let self else { return }
+            guard let controller, controller.isPictureInPicturePossible else {
+                sound.stop()
+                failed = true
+                return
+            }
+            controller.startPictureInPicture()
         }
-        controller.startPictureInPicture()
     }
 
     func stop() {
         if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.stopSystemPicture != nil) {
             player?.stopSystemPicture = nil
             controller?.stopPictureInPicture()
-            NoodletSound.stop()
         }
+        sound.stop()
         controller?.delegate = nil
         controller = nil
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        guard player?.active?.id == owner else { controller.stopPictureInPicture(); return }
+        guard controller === self.controller, player?.active?.id == owner else { controller.stopPictureInPicture(); return }
         player?.minimize()
         player?.stopSystemPicture = { [weak controller] in controller?.stopPictureInPicture() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-        NoodletSound.stop()
+        guard controller === self.controller else { return }
+        sound.stop()
         failed = true
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        NoodletSound.stop()
+        guard controller === self.controller else { return }
+        sound.stop()
         if player?.active?.id == owner { player?.stopSystemPicture = nil }
     }
 

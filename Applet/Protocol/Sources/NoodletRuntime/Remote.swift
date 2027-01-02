@@ -6,51 +6,6 @@ import ProgressText
 import NoodletFormat
 import SwiftUI
 
-/// The data and secrets of a noodlet kept on another Mac, such as a Hub: each call goes there,
-/// in pieces small enough for one request each.
-public struct RemoteNoodletStore: NoodletStore {
-    /// Sends one piece of the encoded call `id`, starting at `offset` of `total` bytes; the last
-    /// piece answers with the encoded `NoodletValue`.
-    public typealias Send = @Sendable (_ id: UUID, _ offset: Int, _ total: Int, _ piece: Data) async throws -> Data?
-    /// Given why a call failed, regains access to the other Mac if it lost track of this device:
-    /// whether it did, so the call goes again from its first piece.
-    public typealias Renew = @Sendable (Error) async throws -> Bool
-    public static let pieceSize = 512 * 1024
-    private let send: Send
-    private let renew: Renew
-
-    public let supportsPersonalStore: Bool
-
-    public init(supportsPersonalStore: Bool = false, send: @escaping Send, renew: @escaping Renew = { _ in false }) {
-        self.supportsPersonalStore = supportsPersonalStore
-        self.send = send
-        self.renew = renew
-    }
-
-    public func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
-        let data = try JSONEncoder().encode(call)
-        do {
-            return try await perform(data)
-        } catch {
-            guard try await renew(error) else { throw error }
-            return try await perform(data)
-        }
-    }
-
-    private func perform(_ data: Data) async throws -> NoodletValue {
-        let id = UUID()
-        var offset = 0
-        var answer: Data?
-        while offset < data.count {
-            let piece = data.subdata(in: offset..<min(data.count, offset + Self.pieceSize))
-            answer = try await send(id, offset, data.count, piece)
-            offset += piece.count
-        }
-        guard let answer else { throw AppletError("The noodlet's data did not answer.") }
-        return try JSONDecoder().decode(NoodletValue.self, from: answer)
-    }
-}
-
 /// How far a noodlet from another Mac has come: the Mac packing it, its archive arriving, then
 /// unpacking.
 public enum NoodletArrival: Equatable, Sendable {

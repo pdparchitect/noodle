@@ -29,6 +29,8 @@ struct ConversationCommands: Commands {
                 .appShortcut(.commandPalette)
             Button("Choose Conversation…") { NotificationCenter.default.post(name: .floatConversation, object: nil) }
                 .appShortcut(.chooseConversation)
+            Button("Choose Desktop Bot…") { AgentPickerController.shared.toggle(circles: true) }
+                .appShortcut(.chooseDesktopBot)
             Divider()
             Button("Open in New Window", action: openInNewWindow)
             Button("Float on Top", action: floatOnTop)

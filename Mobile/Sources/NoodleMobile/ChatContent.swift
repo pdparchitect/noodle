@@ -42,9 +42,8 @@ struct AttachmentView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var url: URL?
     @State private var image: UIImage?
-    @State private var failed = false
-    /// Coming down to be opened, as a file shown from the Hub's preview is.
-    @State private var opening = false
+    @State private var transfer = AttachmentTransfer()
+    @Environment(\.downloadAttachment) private var downloadAttachment
     @State private var previewing: URL?
     @State private var gallery: [URL] = []
     /// A live link with the card the Hub resolved for it, as a noodlet's name and picture.
@@ -94,8 +93,7 @@ struct AttachmentView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(url == nil && image == nil)
-        .overlay { if opening { ProgressView() } }
+        .disabled(downloadAttachment == nil && url == nil)
         .quickLookPreview($previewing, in: gallery)
         .contextMenu {
             reactionMenu
@@ -141,6 +139,9 @@ struct AttachmentView: View {
             Text("Replace the background for \(thread.name) with this \(isShader ? "shader" : "image")?")
         }
         .task(id: attachment.id) { await load() }
+        .task(id: transfer.file) {
+            if let file = transfer.file { await show(file) }
+        }
         .alert("Can’t Use as Background", isPresented: Binding { shaderProblem != nil } set: { if !$0 { shaderProblem = nil } }) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -284,7 +285,7 @@ struct AttachmentView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color(.secondarySystemBackground))
                 .frame(width: frame?.width ?? bounds.width, height: frame?.height ?? bounds.width * 2 / 3)
-                .overlay { status }
+                .overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
         }
     }
 
@@ -294,7 +295,7 @@ struct AttachmentView: View {
                 if let image = shownImage {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Image(systemName: failed ? "exclamationmark.triangle" : Self.symbol(for: attachment.mediaType))
+                    Image(systemName: Self.symbol(for: attachment.mediaType))
                         .font(.title2).foregroundStyle(.secondary)
                 }
             }
@@ -312,14 +313,6 @@ struct AttachmentView: View {
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    @ViewBuilder private var status: some View {
-        if failed {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-        } else {
-            ProgressView()
-        }
-    }
-
     /// As its text, or as the file, which pastes as a file; it comes down from the Hub first if need be.
     private func copy(asFile: Bool) {
         Task {
@@ -332,42 +325,26 @@ struct AttachmentView: View {
         }
     }
 
-    /// A file shown from the Hub's preview comes down first, and the rest of its message alongside;
-    /// files still downloading are left out rather than holding the preview back.
+    /// Present first. The conversation owns the sheet even if this row scrolls out of view.
     private func open() {
-        Task {
-            if url == nil {
-                let others = LinkAttachment.previewGallery(opening: attachment, among: group).filter { $0.id != attachment.id }
-                for other in others where chats.downloadedFile(for: other, in: thread) == nil {
-                    Task { _ = try? await chats.file(for: other, in: thread) }
-                }
-                opening = true
-                url = try? await chats.file(for: attachment, in: thread)
-                opening = false
-            }
-            guard let url else { return }
-            if let patch, let reviewPatch {
-                reviewPatch(PatchReviewRequest(attachment: attachment, patch: patch, file: url))
-                return
-            }
-            // A Markdown or shader file shows on its own, rendered or as its source, and a note as what it says.
-            if let previewAttachments, attachment.annotation != nil || AttachmentPreviewRequest.document(attachment) != nil {
-                previewAttachments(AttachmentPreviewRequest(items: [.init(attachment: attachment, url: url)], start: 0, subtitle: subtitle))
-                return
-            }
-            if let previewAttachments {
-                let items = LinkAttachment.previewGallery(opening: attachment, among: group).filter { $0.annotation == nil }.compactMap { other in
-                    (other.id == attachment.id ? url : chats.downloadedFile(for: other, in: thread))
-                        .map { AttachmentPreviewRequest.Item(attachment: other, url: $0) }
-                }
-                previewAttachments(AttachmentPreviewRequest(items: items, start: items.firstIndex { $0.attachment.id == attachment.id } ?? 0,
-                                                            subtitle: subtitle))
-                return
-            }
-            gallery = LinkAttachment.previewGallery(opening: attachment, among: group).compactMap {
-                $0.id == attachment.id ? url : chats.downloadedFile(for: $0, in: thread)
-            }
-            previewing = url
+        guard let file = chats.downloadedFile(for: attachment, in: thread) else {
+            downloadAttachment?(AttachmentDownload(attachment: attachment, group: group, thumbnail: shownImage,
+                                                   subtitle: subtitle, transfer: transfer))
+            return
+        }
+        if let patch, let reviewPatch {
+            reviewPatch(PatchReviewRequest(attachment: attachment, patch: patch, file: file))
+            return
+        }
+        let request = AttachmentPreviewRequest.gallery(opening: attachment, at: file, among: group,
+                                                       subtitle: subtitle, comments: previewAttachments != nil) {
+            chats.downloadedFile(for: $0, in: thread)
+        }
+        if let previewAttachments {
+            previewAttachments(request)
+        } else {
+            gallery = request.items.map(\.url)
+            previewing = file
         }
     }
 
@@ -390,25 +367,27 @@ struct AttachmentView: View {
             .flatMap { DecodedImages.shown($0, at: shownPixels) }
     }
 
-    /// A file already on the phone shows from itself; a picture, video or PDF from the Hub's preview,
-    /// coming down only when opened; anything else comes down to be shown.
+    /// Ordinary files only need the Hub thumbnail until tapped. A patch or shader draws its
+    /// own card from the original, so hand that same transfer to the preview if tapped early.
     private func load() async {
-        do {
-            if let file = chats.downloadedFile(for: attachment, in: thread) {
-                url = file
-                if await readPatch(file) { return }
-                image = await shown(file, isPreview: false)
-            } else if attachment.hasHubPreview, let preview = try await chats.preview(of: attachment, in: thread) {
+        if transfer.file != nil { return }
+        if let file = chats.downloadedFile(for: attachment, in: thread) {
+            await show(file)
+        } else if attachment.hasHubPreview {
+            if let preview = try? await chats.preview(of: attachment, in: thread) {
                 image = await shown(preview, isPreview: true)
-            } else {
-                let file = try await chats.file(for: attachment, in: thread)
-                url = file
-                if await readPatch(file) { return }
-                image = await shown(file, isPreview: false)
             }
-        } catch {
-            failed = true
+        } else if (attachment.isPatchFile || isShader), transfer.phase == .idle {
+            await transfer.start { progress in
+                try await chats.previewFile(attachment, in: thread, progress: progress)
+            }.value
         }
+    }
+
+    private func show(_ file: URL) async {
+        url = file
+        if await readPatch(file) { return }
+        image = await shown(file, isPreview: false)
     }
 
     /// A patch shows what it changes on its card instead of a thumbnail; true when the file reads as one.

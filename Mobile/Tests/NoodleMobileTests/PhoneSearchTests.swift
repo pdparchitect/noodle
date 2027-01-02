@@ -38,6 +38,50 @@ import Testing
         #expect(HubSearchIndex(items: entries, enabled: false)[game.id] == nil)
     }
 
+    @Test func shortcutsKeepThePictureOfTheRequestedConversation() async throws {
+        let hubs = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = hubs.appendingPathComponent("Home")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: hubs) }
+        let agent = ShareTarget(bot: bot, hub: folder, hubName: "Home")
+        let team = ShareTarget(group: group, members: [bot], hub: folder, hubName: "Home")
+        ShareTargets.save([agent, team], in: folder)
+
+        let all = await ShortcutConversations.all(in: hubs)
+        let ada = try #require(all.first { !$0.isGroup })
+        let chat = try #require(all.first { $0.isGroup })
+        let picture = try #require(ada.picture)
+        #expect(ada.displayRepresentation.image == DisplayRepresentation.Image(data: picture))
+        let widget = WidgetBot(hub: "Home", conversationID: bot.conversationID, name: ada.name, hubName: "Home", image: picture)
+        #expect(BotEntity(widget, in: WidgetShelf()).displayRepresentation.image == ada.displayRepresentation.image)
+        let matches = await ShortcutConversations.all(in: hubs, matching: " team ")
+        let groupPicture = try #require(chat.picture)
+        #expect(matches.first?.picture == groupPicture)
+        #expect(chat.displayRepresentation.image == DisplayRepresentation.Image(data: groupPicture))
+
+        var changed = agent.faces[0]
+        changed.colour += 1
+        let edited = ShareTarget(key: agent.key, name: agent.name, hubName: agent.hubName, isGroup: false, faces: [changed])
+        ShareTargets.save([edited, team], in: folder)
+        let requested = await ShortcutConversations.all(in: hubs, identifiers: [ada.id])
+        #expect(requested.map(\.id) == [ada.id])
+        let updated = try #require(requested.first?.picture)
+        #expect(updated != picture)
+
+        ShareTargets.save([], in: folder)
+        #expect(await ShortcutConversations.all(in: hubs).isEmpty)
+    }
+
+    @Test func missingPicturesUseTheRightSymbol() {
+        let items = rows("a", "Home")
+        let agent = ConversationEntity(items[0], picture: nil)
+        let team = ConversationEntity(items[1], picture: nil)
+        let widget = WidgetBot(hub: "a", conversationID: bot.conversationID, name: agent.name, hubName: "Home")
+        #expect(agent.displayRepresentation.image == DisplayRepresentation.Image(systemName: "person.crop.circle"))
+        #expect(team.displayRepresentation.image == DisplayRepresentation.Image(systemName: "person.3.fill"))
+        #expect(BotEntity(widget, in: WidgetShelf()).displayRepresentation.image == agent.displayRepresentation.image)
+    }
+
     @Test func publicationAndLeaving() async {
         var writes = [HubSearchIndex.Changes]()
         let publisher = PhoneSearch { changes, _ in writes.append(changes) }
@@ -76,5 +120,34 @@ import Testing
         await publisher.updating?.value
         #expect(writes.map(\.removeAll) == [true, true, false])
         #expect(writes.map { $0.updated.count } == [3, 0, 3])
+    }
+}
+
+@MainActor struct IntentRoutingTests {
+    @Test func openingActionsRunInTheForeground() {
+        #expect(OpenAgentChatIntent.supportedModes == .foreground(.immediate))
+        #expect(CallAgentIntent.supportedModes == .foreground(.immediate))
+        #expect(AgentControlAction.supportedModes == .foreground(.immediate))
+    }
+
+    @Test func usingAControlOnColdLaunchWaitsForTheHubsAndRespectsCallingSupport() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let pairing = HubPairing(directory: url, deviceName: "iPhone")
+        var bot = WidgetBot(hub: CurrentHub.space(of: pairing), conversationID: UUID(), name: "Ada", hubName: "Home")
+        let opening = AgentOpening()
+        for callable in [true, false] {
+            bot.callable = callable
+            for action in [AgentAction.chat, .call] {
+                opening.open(bot, action: action)
+                #expect(opening.pending(ready: false) == nil)
+                let link = try #require(opening.pending(ready: true))
+                let route = try #require(CurrentHub.route(to: link, in: [pairing]))
+                #expect(route.conversation == bot.conversationID)
+                #expect(route.call == (callable && action == .call))
+                #expect(CurrentHub.route(to: link, in: []) == nil)
+                opening.link = nil
+                #expect(opening.pending(ready: true) == nil)
+            }
+        }
     }
 }

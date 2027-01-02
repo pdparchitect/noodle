@@ -55,6 +55,165 @@ final class ArchiveTests: XCTestCase {
         XCTAssertNil(try repository.setConversationArchived(false, conversationID: group.id).archivedAt)
     }
 
+    private func check(at date: Date, busy: Bool = false) throws -> GroupArchiveCheck {
+        try repository.checkGroupArchives(now: date, keeps: { _ in true }, isWorking: { _ in busy })
+    }
+
+    func testGroupLimitSurvivesActivityAndRestartAndWaitsForWork() throws {
+        let bot = try repository.createAgent(named: "Ada").agent
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let deadline = start.addingTimeInterval(86_400), warning = deadline.addingTimeInterval(-3600)
+        let group = try repository.createGroup(named: "Meeting", participantIDs: [bot.id], existingAgents: [bot],
+                                               archiveSchedule: .oneDay, now: start)
+        XCTAssertEqual(group.archiveAt, deadline)
+        let first = try XCTUnwrap(repository.latestMessages(for: bot.id, in: group.id).first)
+        XCTAssertEqual(first.sender.handle, .system)
+        XCTAssertEqual(first.message.quietArchiveNotice, true)
+        XCTAssertTrue(first.message.body.contains(ToolDates.string(deadline)))
+        _ = try repository.sendUserMessage(conversationID: group.id, body: "Almost there", now: warning.addingTimeInterval(-5))
+        XCTAssertEqual(try check(at: warning.addingTimeInterval(-1)).nextCheck, warning)
+        let result = try check(at: warning)
+        XCTAssertEqual(result.changedGroupIDs, [group.id])
+        XCTAssertEqual(result.nextCheck, deadline)
+        let notice = try XCTUnwrap(repository.loadMessages(conversationID: group.id).last)
+        XCTAssertEqual(notice.author, .system)
+        XCTAssertNil(notice.quietArchiveNotice)
+        repository = WorkspaceRepository(rootURL: root)
+        XCTAssertEqual(try repository.loadConversation(id: group.id).archiveWarningID, notice.id)
+        XCTAssertTrue(try check(at: warning).changedGroupIDs.isEmpty)
+        let deferred = try check(at: deadline, busy: true)
+        XCTAssertEqual(deferred.nextCheck, deadline.addingTimeInterval(30))
+        XCTAssertTrue(deferred.changedGroupIDs.isEmpty)
+        XCTAssertNil(try repository.loadConversation(id: group.id).archivedAt)
+        let finished = deadline.addingTimeInterval(20)
+        let archived = try check(at: finished)
+        XCTAssertEqual(archived.changedGroupIDs, [group.id])
+        XCTAssertNil(archived.nextCheck)
+        XCTAssertTrue(try check(at: finished).changedGroupIDs.isEmpty)
+        XCTAssertEqual(try repository.loadConversation(id: group.id).archivedAt, finished)
+        let messages = try repository.loadMessages(conversationID: group.id)
+        XCTAssertEqual(messages.count, 4)
+        XCTAssertEqual(messages.last?.author, .system)
+        XCTAssertEqual(try repository.latestMessages(for: bot.id, in: group.id).last?.message.id, messages.last?.id)
+        let restored = try repository.setConversationArchived(false, conversationID: group.id)
+        XCTAssertNil(restored.archiveAt)
+        XCTAssertNil(restored.archiveWarningID)
+        XCTAssertTrue(try check(at: finished).changedGroupIDs.isEmpty)
+        XCTAssertEqual(try repository.loadMessages(conversationID: group.id).count, 4)
+    }
+
+    func testOtherWorkCanDelayArchivingByAtMostOneHour() throws {
+        let bot = try repository.createAgent(named: "Ada").agent
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let group = try repository.createGroup(named: "Meeting", participantIDs: [bot.id], existingAgents: [bot],
+                                               archiveSchedule: .oneDay, now: start)
+        let deadline = try XCTUnwrap(group.archiveAt)
+        let cutoff = deadline.addingTimeInterval(3600)
+        XCTAssertEqual(try check(at: deadline, busy: true).nextCheck, deadline.addingTimeInterval(30))
+        XCTAssertEqual(try check(at: cutoff.addingTimeInterval(-1), busy: true).nextCheck, cutoff)
+        XCTAssertNil(try repository.loadConversation(id: group.id).archivedAt)
+        XCTAssertEqual(try check(at: cutoff, busy: true).changedGroupIDs, [group.id])
+        XCTAssertEqual(try repository.loadConversation(id: group.id).archivedAt, cutoff)
+        XCTAssertTrue(try check(at: cutoff, busy: true).changedGroupIDs.isEmpty)
+    }
+
+    func testConcurrentChecksLeaveOneWarningAndOneFinalLine() throws {
+        let bot = try repository.createAgent(named: "Ada").agent
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let group = try repository.createGroup(named: "Meeting", participantIDs: [bot.id], existingAgents: [bot],
+                                               archiveSchedule: .oneDay, now: start)
+        let root = try XCTUnwrap(root)
+        for offset in [82_800, 86_400] {
+            let now = start.addingTimeInterval(TimeInterval(offset))
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                do {
+                    _ = try WorkspaceRepository(rootURL: root).checkGroupArchives(now: now, keeps: { _ in true }, isWorking: { _ in false })
+                } catch { XCTFail(error.localizedDescription) }
+            }
+        }
+        XCTAssertEqual(try repository.loadMessages(conversationID: group.id).count, 3)
+        XCTAssertEqual(try repository.loadConversation(id: group.id).archivedAt, start.addingTimeInterval(86_400))
+    }
+
+    func testKeepLongerWinsEvenAfterTheCheckReadTheOldDeadline() throws {
+        let bot = try repository.createAgent(named: "Ada").agent
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let group = try repository.createGroup(named: "Team", participantIDs: [bot.id], existingAgents: [bot],
+                                               archiveSchedule: .at(now.addingTimeInterval(600)), now: now)
+        XCTAssertNotNil(group.archiveWarningID)
+        XCTAssertEqual(try repository.loadMessages(conversationID: group.id).count, 1)
+        var edited = false
+        let due = now.addingTimeInterval(600)
+        let check = try repository.checkGroupArchives(now: due, keeps: { candidate in
+            if !edited {
+                edited = true
+                do { try self.repository.setGroupArchiveSchedule(.oneWeek, conversationID: candidate.id, now: due) }
+                catch { XCTFail(error.localizedDescription) }
+            }
+            return true
+        }, isWorking: { _ in XCTFail("The old deadline was replaced"); return false })
+        XCTAssertTrue(check.changedGroupIDs.isEmpty)
+        let extended = try repository.loadConversation(id: group.id)
+        XCTAssertEqual(extended.archiveAt, due.addingTimeInterval(7 * 86_400))
+        XCTAssertNil(extended.archiveWarningID)
+        XCTAssertNil(extended.archivedAt)
+        XCTAssertEqual(check.nextCheck, extended.archiveAt?.addingTimeInterval(-3600))
+        XCTAssertFalse(BotConversation.editWakesMembers(from: group, to: extended))
+        var joined = extended
+        joined.participantIDs.append(UUID())
+        XCTAssertTrue(BotConversation.editWakesMembers(from: group, to: joined))
+        let renamed = try repository.updateGroup(conversationID: group.id, named: "New", publicDescription: nil,
+                                                 participantIDs: [bot.id], existingAgents: [bot])
+        XCTAssertEqual(renamed.archiveAt, extended.archiveAt)
+        let cleared = try repository.setGroupArchiveSchedule(.never, conversationID: group.id)
+        XCTAssertNil(cleared.archiveAt)
+        try repository.setGroupArchiveSchedule(.never, conversationID: group.id)
+        XCTAssertEqual(try repository.loadMessages(conversationID: group.id).count, 3)
+    }
+
+    func testOnlyTheKeeperArchivesAndAWakeAfterExpirySkipsTheWarning() throws {
+        let bot = try repository.createAgent(named: "Ada").agent
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func make(_ name: String) throws -> BotConversation {
+            try repository.createGroup(named: name, participantIDs: [bot.id], existingAgents: [bot],
+                                       archiveSchedule: .oneDay, now: start)
+        }
+        let local = try make("Local"), mirror = try make("Mirror")
+        var copy = try make("Copy")
+        copy.keptOn = KeptGroup(device: UUID(), conversation: UUID())
+        try repository.updateConversation(copy)
+        let result = try repository.checkGroupArchives(now: start.addingTimeInterval(90_000),
+                                                        keeps: { $0.id != mirror.id }, isWorking: { _ in false })
+        XCTAssertEqual(result.changedGroupIDs, [local.id])
+        XCTAssertNil(result.nextCheck)
+        XCTAssertEqual(try repository.loadMessages(conversationID: local.id).count, 2)
+        for other in [mirror, copy] {
+            XCTAssertNil(try repository.loadConversation(id: other.id).archivedAt)
+            XCTAssertEqual(try repository.loadMessages(conversationID: other.id).count, 1)
+        }
+    }
+
+    func testInvalidDatesNeverCreateAGhostGroupAndManualRestoresStayOpen() throws {
+        let bot = try repository.createAgent(named: "Ada")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertThrowsError(try repository.createGroup(named: "Expired", participantIDs: [bot.agent.id],
+                                                        existingAgents: [bot.agent], archiveSchedule: .at(now), now: now))
+        XCTAssertEqual(try repository.loadConversations().map(\.id), [bot.conversation.id])
+        XCTAssertThrowsError(try repository.setGroupArchiveSchedule(.oneDay, conversationID: bot.conversation.id))
+        let group = try repository.createGroup(named: "Team", participantIDs: [bot.agent.id], existingAgents: [bot.agent])
+        XCTAssertTrue(try repository.loadMessages(conversationID: group.id).isEmpty)
+        let updated = try repository.updateGroup(conversationID: group.id, named: "Team", publicDescription: "Plans",
+                                                 participantIDs: [bot.agent.id], existingAgents: [bot.agent],
+                                                 archiveSchedule: .oneDay, now: now)
+        XCTAssertEqual(updated.archiveAt, now.addingTimeInterval(86_400))
+        XCTAssertEqual(try repository.loadMessages(conversationID: group.id).count, 1)
+        let closed = try repository.setConversationArchived(true, conversationID: group.id)
+        XCTAssertNil(closed.archiveAt)
+        XCTAssertThrowsError(try repository.setGroupArchiveSchedule(.oneDay, conversationID: group.id))
+        try repository.setConversationArchived(false, conversationID: group.id)
+        XCTAssertNil(try check(at: now.addingTimeInterval(90_000)).nextCheck)
+    }
+
     /// A conversation's pin and a group's own Notifications level go only when it is deleted: not while it is archived,
     /// nor while whoever reads them has not loaded it yet, as a Hub's group that comes late (#524).
     func testGroupLevelsGoOnlyWithTheirConversation() throws {

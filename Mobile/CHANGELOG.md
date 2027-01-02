@@ -1,5 +1,42 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.78.0] - 2027-01-02
+
+### Added
+
+- Tap a bot’s picture in a chat, Group Info or Library to find your groups with that bot, most recent first.
+- Choose when to archive a group in New Group or Group Info. Tap Keep Longer on the reminder in chat to give the group more time.
+
+### Changed
+
+- Pictures, videos and files in chats open right away. The preview shows download progress, Done stops the download and Try Again restarts it if it fails.
+- A noodlet someone shared with you asks before it uses the internet for the first time. Change your choice in Settings.
+- Play shows the categories without the names of the shoulder buttons. The buttons still switch between them.
+- Why a bot is paused shows in orange instead of red, and in gray when someone suspended it.
+
+### Fixed
+
+- Open Chat and Call Agent could fail to open Noodle from Spotlight, Shortcuts or the Agent control.
+- Starting a voice message could briefly freeze the screen while the microphone got ready.
+- The bottom of a noodlet was cut off and left a black bar above the home indicator.
+- Done in a noodlet opened from Library leads back to Library, in the category and search you came from.
+- A category in Library now has Done too, so you can close Library without going back first.
+- Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
+
+### What to Test
+
+- Search for a bot and a group in Spotlight. Check their pictures and open each chat. Try a saved Call Agent shortcut and both actions of the Agent control in Control Center with Noodle closed and open. Cancel a Send to Agent prompt and check that no message appears in the chat.
+- Answer a call from the Lock Screen. Make a call, switch to speaker and back, then record a voice message.
+- Start a voice message and cancel while the microphone gets ready. Check that the screen responds and the microphone turns off. Play a message, record another right away, then play it back. Try again after a call and after closing a noodlet with sound.
+- Open chats and scroll during a burst of messages, first without widgets and then with Bots and Noodlets on the Home Screen. Change a pin or space and return to the Home Screen. Check the order, pictures and unread counts.
+- Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
+- On iPhone and iPad, set a group to archive in a day. Rename it and check that the deadline stays the same. Pick a time a few minutes away, tap Keep Longer on the reminder and check that only the latest reminder offers it. Let the group archive, then bring it back and check that its messages remain and the setting reads Never.
+- Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
+- Open a noodlet with buttons at the bottom. Check that they show in full, upright and sideways, with the buttons shown and hidden.
+- Open a noodlet someone shared with you that uses the internet. Choose Don’t Allow and check that the rest still works. Allow it in Settings and open it again.
+
 ## [0.77.0] - 2027-01-02
 
 ### Added

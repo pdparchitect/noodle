@@ -3,6 +3,7 @@
 
 import Foundation
 import HubLink
+import NoodletRuntime
 import Testing
 import UIKit
 @testable import NoodleMobile
@@ -114,15 +115,71 @@ import UIKit
     }
 
     /// Publishing tells the widgets which bots take calls, as the chat's Call button does.
-    @Test func publishingMarksBotsThatTakeCalls() {
+    @Test func publishingMarksBotsThatTakeCalls() async {
         let shelf = BotWidgetShelf(rootURL: Self.folder())
         let face = BotFace(LinkBotDraft(name: "Scout", provider: "claude"), id: UUID())
         let caller = BotWidgetPublisher.Source.Bot(hub: Self.hub, hubName: "Studio", conversationID: UUID(), face: face, canCall: true)
         let quiet = BotWidgetPublisher.Source.Bot(hub: Self.hub, hubName: "Studio", conversationID: UUID(), face: face)
 
-        BotWidgetPublisher(shelf: shelf).publish(BotWidgetPublisher.Source(bots: [caller, quiet]))
+        await BotWidgetPublisher(shelf: shelf).publish(BotWidgetPublisher.Source(bots: [caller, quiet]))
 
         #expect(shelf.load().bots.map(\.callable) == [true, false])
+    }
+
+    @Test func addingAWidgetPreparesTheSameShelfAndCachedPictures() async throws {
+        let root = Self.folder()
+        let shelf = BotWidgetShelf(rootURL: root)
+        let publisher = BotWidgetPublisher(shelf: shelf)
+        let library = HubLibrary(pairing: HubPairing(directory: root, deviceName: "iPhone"))
+        let item = WidgetNoodlet(hub: Self.hub, uuid: UUID(), title: "Garden", isPrivate: false,
+                                 spaces: [Self.hub], artwork: "garden")
+        let manifest = try JSONEncoder().encode(NoodletManifest(title: item.title))
+        let previews = NoodletPreview.folder.appendingPathComponent(root.lastPathComponent, isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: previews)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 320)).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+        }
+        let file = try await NoodletPreview.file(item.uuid, revision: "first", kind: "png", in: previews) { @Sendable _ in (png, true) }
+        let source = BotWidgetPublisher.Source(pins: [Self.hub: [item.id]], artwork: [
+            .init(item: item, library: library, manifest: manifest, cache: root,
+                  pictureRevision: "first", previewFolder: root.lastPathComponent)
+        ])
+        await publisher.publish(source, hasWidgets: false)
+        publisher.previewReady(try #require(file), in: library, id: item.uuid)
+        #expect(shelf.load().pins == source.pins)
+        #expect(shelf.load().games?.first?.spaces == item.spaces)
+        #expect(!FileManager.default.fileExists(atPath: shelf.art.path))
+
+        await publisher.publish(source, hasWidgets: true, background: true)
+        let icon = shelf.art.appendingPathComponent("garden.png")
+        let cover = shelf.art.appendingPathComponent("garden.jpg")
+        #expect(UIImage(contentsOfFile: icon.path)?.cgImage?.width == 256)
+        #expect(UIImage(contentsOfFile: cover.path) != nil)
+
+        await publisher.publish(.init(), hasWidgets: false, background: true)
+        #expect(shelf.load().games == [])
+        #expect(!FileManager.default.fileExists(atPath: icon.path))
+        #expect(!FileManager.default.fileExists(atPath: cover.path))
+    }
+
+    @Test func backgroundFlushSupersedesAnOlderList() async {
+        let shelf = BotWidgetShelf(rootURL: Self.folder())
+        let publisher = BotWidgetPublisher(shelf: shelf)
+        let old = (0..<20).map { index in
+            BotWidgetPublisher.Source.Bot(hub: Self.hub, hubName: "Studio", conversationID: UUID(),
+                face: BotFace(LinkBotDraft(name: "Bot \(index)", provider: "claude"), id: UUID()))
+        }
+        let first = Task { await publisher.publish(.init(bots: old)) }
+        await Task.yield()
+        publisher.cancel()
+        first.cancel()
+        await publisher.publish(.init(bots: [old[0]]), background: true)
+        await first.value
+        #expect(shelf.load().bots.map(\.id) == [old[0].id])
     }
 
     /// Opening a widget's call link calls the bot only while it takes calls and is not on one already; any other
@@ -146,13 +203,13 @@ import UIKit
     }
 
     /// The app draws each bot's picture for the widgets, which cannot draw its symbol and colours themselves.
-    @Test func publishingDrawsEachBotsPicture() throws {
+    @Test func publishingDrawsEachBotsPicture() async throws {
         let shelf = BotWidgetShelf(rootURL: Self.folder())
         let face = BotFace(LinkBotDraft(name: "Scout", provider: "claude", avatarSymbolName: "star", avatarColorIndex: 2), id: UUID())
         let bot = BotWidgetPublisher.Source.Bot(hub: Self.hub, hubName: "Studio", conversationID: UUID(), face: face)
         let space = WidgetSpace(id: Self.hub, name: "Studio", bots: [bot.id])
 
-        BotWidgetPublisher(shelf: shelf).publish(BotWidgetPublisher.Source(bots: [bot], spaces: [space]))
+        await BotWidgetPublisher(shelf: shelf).publish(BotWidgetPublisher.Source(bots: [bot], spaces: [space]))
 
         let saved = shelf.load()
         #expect(saved.bots.map(\.name) == ["Scout"])

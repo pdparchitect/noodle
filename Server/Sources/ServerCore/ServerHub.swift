@@ -13,8 +13,7 @@ import NoodleToolConnections
 import NoodleRuntime
 
 /// A Hub's core as Noodle Server runs it: people, plans, bots and their tools, served over `listen`,
-/// with none of what a Mac's Hub adds (calls, pictures) but, on Linux, computers from ncomputerd, browsers from nbrowserd and bots'
-/// noodlets in nappletd when the file asks for them.
+/// with calls on Linux when the isolated helper and codecs are available. Waking phones through Push is optional.
 @MainActor public final class ServerHub {
     public let access: HubAccess
     public let bots: HubBots
@@ -35,8 +34,24 @@ import NoodleRuntime
     #endif
 
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
-    public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil,
-                toolConnectionService: ToolConnectionService? = nil) throws {
+    public convenience init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil,
+                            toolConnectionService: ToolConnectionService? = nil, allowCallPush: Bool = false) throws {
+        #if os(Linux)
+        let mediaAvailable = LinuxCallMedia.available
+        let sandboxProblem = mediaAvailable ? PlatformHarnessIsolation().problem() : nil
+        let transport = allowCallPush ? NoodlePushTransport() : nil
+        #else
+        let mediaAvailable = false
+        let sandboxProblem: String? = nil
+        let transport: (any CallPushTransport)? = nil
+        #endif
+        try self.init(configuration: configuration, listen: listen, groups: groups, toolConnectionService: toolConnectionService,
+                      mediaAvailable: mediaAvailable, sandboxProblem: sandboxProblem, callPushes: transport)
+    }
+
+    init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil,
+         toolConnectionService: ToolConnectionService? = nil, mediaAvailable: Bool, sandboxProblem: String?,
+         callPushes: (any CallPushTransport)?) throws {
         let root = configuration.data
         self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -129,12 +144,21 @@ import NoodleRuntime
         // Without a key of its own the server keeps shares only while it runs.
         let shareKey = ToolConnectionService.serverKey().map { key in { @Sendable in key } } ?? PrivateShares.temporaryKey()
         #endif
+        #if os(Linux)
+        let calls = mediaAvailable && sandboxProblem == nil
+        #else
+        let calls = false
+        #endif
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections,
                        computers: computers, browsers: browsers, applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"),
-                       shares: PrivateShares(repository: repository, key: shareKey))
+                       shares: PrivateShares(repository: repository, key: shareKey), voiceCallsEnabled: calls)
         #if os(Linux)
+        if calls {
+            bots.makeCallPeer = { LinuxCallMedia.makePeer() }
+            bots.makeCallAudio = { peer, send in try LinuxCallMedia.makeAudio(peer, send: send) }
+        }
         if let applets {
             // The applet tool, granted and answered as on a Mac's Hub.
             let appletTool = HubAppletTool(tools: tools, assignments: assignments, bots: bots, runtime: self.runtime,
@@ -165,7 +189,8 @@ import NoodleRuntime
         #endif
         link = HubLinkService(hubName: configuration.name, directory: root.appendingPathComponent("Link", isDirectory: true),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
-                              bots: bots, connections: connections, computers: computers, browsers: browsers, port: configuration.port, listen: listen, network: nil, networkPolicy: configuration.network)
+                              bots: bots, connections: connections, computers: computers, browsers: browsers, port: configuration.port, listen: listen, network: nil, networkPolicy: configuration.network,
+                              callPushes: calls ? callPushes : nil, allowAddressLookup: false, allowWidgetPush: false)
     }
 
     /// Restarts at once the bots waiting for `login`, which someone just signed in to with noodlectl, as a sign-in
@@ -185,5 +210,6 @@ import NoodleRuntime
 
     public func stop() {
         link.stop()
+        bots.stop()
     }
 }

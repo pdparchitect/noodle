@@ -35,7 +35,22 @@ class QUICPackagingTests(unittest.TestCase):
                 path = binaries / name
                 path.write_text(f'#!/bin/sh\necho "USAGE: {name}"\n')
                 path.chmod(0o755)
+            # Keep both phases of the call helper build local, without Go or module downloads.
+            helper = root / 'Server/webrtc-helper/build.sh'
+            helper.parent.mkdir()
+            helper.write_text('''#!/bin/sh
+set -eu
+if [ "$1" = --download ]; then
+    touch "$FAKE_BIN/modules-ready"
+    exit 0
+fi
+test -f "$FAKE_BIN/modules-ready"
+echo helper > "$1/webrtc-helper"
+echo notices > "$1/webrtc-helper.NOTICE"
+''')
+            helper.chmod(0o755)
             scripts = {
+                'go': '#!/bin/sh\ntest "$*" = "clean -modcache"\n',
                 'git': '''#!/bin/sh
 case "$*" in
     *"rev-parse --verify HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;;
@@ -97,6 +112,14 @@ echo Apache-2.0 > "$destination/openssl-LICENSE.txt"
                         for name in ['bash-completion/completions/noodlectl', 'zsh/site-functions/_noodlectl',
                                      'fish/vendor_completions.d/noodlectl.fish']:
                             (self.assertIn if product == 'server' else self.assertNotIn)(prefix + 'share/' + name, packed.getnames())
+                        for name, mode, contents in [('webrtc-helper', 0o755, b'helper\n'),
+                                                     ('webrtc-helper.NOTICE', 0o644, b'notices\n')]:
+                            if product == 'server':
+                                entry = packed.getmember(prefix + name)
+                                self.assertEqual(entry.mode, mode)
+                                self.assertEqual(packed.extractfile(entry).read(), contents)
+                            else:
+                                self.assertNotIn(name, packed.getnames())
                         self.assertNotIn(prefix + 'libnoodle-quic.so', packed.getnames())
                         self.assertNotIn(prefix + 'libnoodle-quic.a', packed.getnames())
 

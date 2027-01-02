@@ -15,10 +15,12 @@ import WebKit
     /// Responses to the page's web requests, which the page's bridge hands out.
     let responses: NoodletResponses
     private let offline: Bool
+    private let restrictInternet: Bool
 
-    init(root: URL, offline: Bool = false, responses: NoodletResponses) {
+    init(root: URL, offline: Bool = false, restrictInternet: Bool = false, responses: NoodletResponses) {
         self.root = root
         self.offline = offline
+        self.restrictInternet = restrictInternet
         self.responses = responses
     }
 
@@ -26,11 +28,12 @@ import WebKit
         let id = ObjectIdentifier(task)
         running.insert(id)
         let request = task.request
-        let root = root, offline = offline
+        let root = root, offline = offline, restrictInternet = restrictInternet
         let response = responses.take(request.url)
         Task.detached { [weak self] in
             let reply = response.map(NoodletPackageSite.reply(sending:)) ?? NoodletPackageSite.reply(
-                to: request.url, method: request.httpMethod, range: request.value(forHTTPHeaderField: "Range"), root: root, offline: offline)
+                to: request.url, method: request.httpMethod, range: request.value(forHTTPHeaderField: "Range"), root: root,
+                offline: offline, restrictInternet: restrictInternet)
             let url = request.url ?? URL(string: "\(NoodletPackageSite.scheme)://\(NoodletPackageSite.host)/")!
             let head = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
             guard await self?.send(head, to: task, id: id) == true else { return }

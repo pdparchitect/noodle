@@ -23,6 +23,57 @@ struct AttachmentGalleryTests {
         #expect(LinkAttachment.previewGallery(opening: link, among: [one, link, two]).map(\.id) == [link.id])
     }
 
+    @MainActor @Test func galleryOpensOnTheTappedFileWithOnlyAvailableNeighbours() {
+        let one = file("One.png"), two = file("Two.pdf"), missing = file("Three.mp4")
+        let first = URL(fileURLWithPath: "/tmp/One.png"), tapped = URL(fileURLWithPath: "/tmp/Two.pdf")
+        let preview = AttachmentPreviewRequest.gallery(opening: two, at: tapped, among: [one, two, missing],
+                                                        subtitle: "Ada", comments: true) { $0.id == one.id ? first : nil }
+        #expect(preview.items.map(\.url) == [first, tapped])
+        #expect(preview.start == 1)
+        #expect(preview.subtitle == "Ada")
+        let note = file("Readme.md")
+        let document = AttachmentPreviewRequest.gallery(opening: note, at: tapped, among: [one, note],
+                                                         subtitle: nil, comments: true) { _ in first }
+        #expect(document.items.map(\.attachment.id) == [note.id])
+        let single = AttachmentPreviewRequest.gallery(opening: two, at: tapped, among: [], subtitle: nil, comments: false) { _ in nil }
+        #expect(single.items.map(\.url) == [tapped])
+    }
+
+    @MainActor @Test func aFailedPreviewCanRetryFromZeroInTheSameSheet() async {
+        let transfer = AttachmentTransfer()
+        let url = URL(fileURLWithPath: "/tmp/File")
+        let first = transfer.start { progress in
+            progress(23)
+            #expect(transfer.phase == .loading(23))
+            throw CocoaError(.fileReadUnknown)
+        }
+        #expect(transfer.phase == .loading(0))
+        await first.value
+        #expect(transfer.phase == .failed)
+        let next = transfer.start { _ in url }
+        #expect(transfer.phase == .loading(0))
+        await next.value
+        #expect(transfer.phase == .ready(url))
+    }
+
+    @MainActor @Test func doneCancelsTheCardTransferAndALateReplyCannotReplaceARetry() async {
+        let transfer = AttachmentTransfer()
+        let old = URL(fileURLWithPath: "/tmp/Old"), new = URL(fileURLWithPath: "/tmp/New")
+        let first = transfer.start { progress in
+            progress(5)
+            transfer.cancel()
+            #expect(Task.isCancelled)
+            #expect(transfer.phase == .cancelled)
+            await transfer.start { _ in new }.value
+            progress(10)
+            return old
+        }
+        let same = transfer.start { _ in Issue.record("Started a second download"); return old }
+        #expect(first == same)
+        await first.value
+        #expect(transfer.phase == .ready(new))
+    }
+
     /// Only files you swipe through together share a stack; a noodlet or a voice message sits on its own.
     @Test func onlyFilesThatSwipeTogetherShareALayout() {
         let noodlet = file("Explainer", url: "noodlet://explainer"), voice = file("Voice.m4a", voice: true)
