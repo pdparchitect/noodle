@@ -240,7 +240,7 @@ jobs:
     # The image defaults to Xcode 27.1, whose builds broke Pion 0.12.0's text fields; 27.2 builds them correctly.
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -252,7 +252,7 @@ jobs:
       - name: Build and test the macOS 27 harness
         shell: zsh {0}
         env:
-          # Only the harness and its tests; the app is tested on macOS 26 above.
+          # Only the harness and its tests; but for the step below, the app is tested on macOS 26 above.
           NOODLE_APPLE_HARNESS_ONLY: '1'
         run: |
           set -euo pipefail
@@ -264,6 +264,9 @@ jobs:
           export NOODLE_APPLE_TEST_HELPER="$bin_path/NoodleAppleAgent"
           swift test --disable-sandbox --filter 'AppleLocalModelsTests|AppleModelDownloaderTests|NoodleAppleRuntimeTests'
           print 'macOS 27 harness build, Metal shaders, and regression tests passed. Live inference remains an explicit local opt-in.' >> "$GITHUB_STEP_SUMMARY"
+      # Chats went blank on macOS 27 most of all (#951). It builds the whole app, with what the step before built.
+      - name: Test the chat's layout on macOS 27
+        run: swift test --disable-sandbox --filter TranscriptLayoutTests
 
   test-applet:
     needs: [versions, checks]

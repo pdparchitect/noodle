@@ -456,6 +456,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('localModelsSupported', tests['run'])
         self.assertIn('build-mlx-metal.sh', tests['run'])
         self.assertEqual(tests['env']['NOODLE_APPLE_HARNESS_ONLY'], '1')
+        # The app's own tests need the whole package, so this step goes without that.
+        layout = job['steps'][-1]
+        self.assertEqual(layout['run'], 'swift test --disable-sandbox --filter TranscriptLayoutTests')
+        self.assertNotIn('env', layout)
     def test_selected_test_failures_block_tagging(self):
         # Preparation does not wait for the tests, so this gate is all that keeps a failed suite from shipping.
         tests = [name for name in self.jobs if name.startswith('test-')]
