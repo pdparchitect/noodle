@@ -30,6 +30,9 @@ public struct ServerConfiguration: Equatable, Sendable {
         /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
         /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
         public var fallback: [Login]
+        /// Whether the file says what it lends, even nothing. One that does not lends nothing either, perhaps by mistake.
+        public var namesHarnesses = true
+        public var lendsHarness: Bool { !harnesses.isEmpty || profiles.values.contains { !$0.isEmpty } }
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
@@ -299,7 +302,7 @@ public struct ServerConfiguration: Equatable, Sendable {
                 let login = try Login(entry, at: "\(path).harnesses")
                 if let profile = login.profile { lent[login.provider, default: []].append(profile) } else { own.append(login.provider) }
             }
-            return Plan(name: name, harnesses: own, profiles: lent, models: models,
+            var made = Plan(name: name, harnesses: own, profiles: lent, models: models,
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
                         computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
@@ -319,6 +322,8 @@ public struct ServerConfiguration: Equatable, Sendable {
                         fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
                             try Login(entry, at: "\(path).fallback")
                         })
+            made.namesHarnesses = plan["harnesses"] != nil
+            return made
         }
     }
 
@@ -400,6 +405,22 @@ public struct ServerConfiguration: Equatable, Sendable {
             }
         }
         return problems
+    }
+
+    /// What is worth a look though nothing is wrong: plans that lend no harness without saying so, and settings such a plan
+    /// has no use for.
+    public func notices() -> [String] {
+        plans.filter { !$0.lendsHarness }.flatMap { plan -> [String] in
+            var notices: [String] = []
+            if !plan.namesHarnesses {
+                notices.append("plans.\(plan.name) names no harnesses, so bots can't run here for the people on it. If that is what you want, write harnesses: [].")
+            }
+            let idle = [("models", !plan.models.isEmpty), ("tokens", plan.tokens != nil), ("fallback", !plan.fallback.isEmpty)].filter(\.1).map(\.0)
+            if !idle.isEmpty {
+                notices.append("plans.\(plan.name): \(idle.joined(separator: " and ")) \(idle.count == 1 ? "does" : "do") nothing on a plan that lends no harness.")
+            }
+            return notices
+        }
     }
 
     /// Where Noodle looks for a harness on this system, in `home` and then the system's folders and `path`, as for a

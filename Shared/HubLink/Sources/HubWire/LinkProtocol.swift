@@ -1274,6 +1274,11 @@ public struct LinkUserDevice: Codable, Equatable, Identifiable, Sendable {
 public struct LinkPlanChoice: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
+    /// True for a plan that lends no harness, so bots can't run on the Hub for the people on it. Nil otherwise, and from an
+    /// older Hub.
+    public var noHarness: Bool?
+    /// How many bots of each person would stop if they moved to it, without those none would. Nil from an older Hub.
+    public var stopsBots: [UUID: Int]?
 
     public init(id: UUID, name: String) {
         self.id = id
@@ -1688,6 +1693,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
     /// offer its own bots for a group here.
     public var hostsGroupMembers: Bool
+    /// True when the user's plan lends no harness, as a choice: bots can't run on the Hub for them, and `harnesses` is empty.
+    /// Nil when it lends some, even if those are off for now, and from an older Hub.
+    public var noHarness: Bool?
     /// Whether the Hub shows its user the permission questions of bots their devices run, so a Mac may send `questions`.
     public var takesHostedQuestions: Bool?
     /// Only true authorizes a device to send group archive commands. Older Hubs omit this.
@@ -1763,7 +1771,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, repliesThroughPush, replyPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, takesHostedQuestions, schedulesGroupArchive, showsActivity, browsesComputerFiles,
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, noHarness, takesHostedQuestions, schedulesGroupArchive, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
@@ -1798,6 +1806,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
+        noHarness = try c.decodeIfPresent(Bool.self, forKey: .noHarness)
         takesHostedQuestions = try c.decodeIfPresent(Bool.self, forKey: .takesHostedQuestions)
         schedulesGroupArchive = try c.decodeIfPresent(Bool.self, forKey: .schedulesGroupArchive)
         showsActivity = try c.decode(.showsActivity, or: false)

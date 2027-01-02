@@ -4399,6 +4399,43 @@
       }
     }
   },
+  "response.status.noHarness" : {
+    "status" : {
+      "_0" : {
+        "browsesComputerFiles" : false,
+        "canPairDevices" : false,
+        "canShareBots" : false,
+        "endpoints" : [
+
+        ],
+        "explainsPauses" : false,
+        "harnesses" : [
+
+        ],
+        "hasLibrary" : false,
+        "hostsGroupMembers" : false,
+        "hubName" : "Hub",
+        "isAdmin" : false,
+        "keepsAnnotations" : false,
+        "mutesGroups" : false,
+        "noHarness" : true,
+        "notifiesMentions" : false,
+        "offersBrowsers" : true,
+        "offersComputers" : true,
+        "offersNoodlets" : true,
+        "opensComputerTerminals" : false,
+        "planName" : "",
+        "protocolVersion" : 1,
+        "ringsThroughPush" : false,
+        "showsActivity" : false,
+        "signsInToBrowsers" : false,
+        "stopsBots" : false,
+        "streamsNoodlets" : true,
+        "suspendsBots" : false,
+        "userName" : ""
+      }
+    }
+  },
   "response.toolCatalog" : {
     "toolCatalog" : {
       "_0" : [
@@ -4516,6 +4553,26 @@
             "name" : "Bo",
             "plan" : "00000000-0000-0000-0000-0000000000C9"
           }
+        ]
+      }
+    }
+  },
+  "response.users.noHarness" : {
+    "users" : {
+      "_0" : {
+        "plans" : [
+          {
+            "id" : "00000000-0000-0000-0000-0000000000C9",
+            "name" : "Guests",
+            "noHarness" : true,
+            "stopsBots" : [
+              "00000000-0000-0000-0000-0000000000C0",
+              2
+            ]
+          }
+        ],
+        "users" : [
+
         ]
       }
     }

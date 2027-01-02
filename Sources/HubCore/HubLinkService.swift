@@ -1777,6 +1777,7 @@ import ProductIdentity
             result.replyPushExpiresAt = device.replyPush?.expiresAt
         }
         result.takesHostedQuestions = !access.isPersonal && bots != nil
+        if let user, access.lendsNoHarness(to: user) { result.noHarness = true }
         result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }

@@ -65,6 +65,8 @@ harnesses:
 # fallback is where a bot continues when its own login runs out of usage: logins the plan lends. It
 # tries those on its own harness first, such as another profile, then the others, each in the order
 # written. Leave it out and a bot waits until its own login has usage again.
+# A plan with harnesses: [] lends none: the people on it use bots shared with them, groups and bots
+# from their own Mac, and no bot of theirs runs here.
 plans:
   Family:
     harnesses: [claude-code, codex]

@@ -10,11 +10,13 @@ import NoodleCore
 @MainActor struct HubAdmin {
     private let administration: HubAdministration
     private let access: HubAccess
+    private let bots: HubBots?
     private let isConnected: (HubDevice) -> Bool
 
     init(_ user: HubUser, access: HubAccess, link: HubLinkService? = nil, isConnected: @escaping (HubDevice) -> Bool = { _ in false }) throws {
         administration = try HubAdministration(access: access, link: link, as: .admin(user.id))
         self.access = access
+        bots = link?.bots
         self.isConnected = isConnected
     }
 
@@ -24,7 +26,17 @@ import NoodleCore
     }
 
     private func usersList() -> LinkUsers {
-        LinkUsers(users: access.users.map(link), plans: access.plans.map { LinkPlanChoice(id: $0.id, name: $0.name) })
+        // Read once for every plan and person. Only how many would stop, not which: another person's bots are theirs.
+        let lent = bots?.lentBots()
+        return LinkUsers(users: access.users.map(link), plans: access.plans.map { plan in
+            var choice = LinkPlanChoice(id: plan.id, name: plan.name)
+            choice.noHarness = plan.lendsHarness ? nil : true
+            choice.stopsBots = lent.map { lent in
+                let counts = access.users.filter { $0.plan != plan.id }.map { ($0.id, lent.stopping(of: $0.id, on: plan).count) }
+                return Dictionary(uniqueKeysWithValues: counts.filter { $0.1 > 0 })
+            }
+            return choice
+        })
     }
 
     func addUser(_ draft: LinkUserDraft) throws -> LinkUser {
