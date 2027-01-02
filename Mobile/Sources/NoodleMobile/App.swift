@@ -65,7 +65,7 @@ struct NoodleMobileApp: App {
                         delegate.opening = NotificationRoute(topic: PushTopic.topic(for: hub), conversation: target.id, noodlet: target.id)
                     }
                 } else if let link = WidgetLink(url: url) {
-                    if let route = CurrentHub.route(to: link, in: hubs.hubs) { delegate.opening = route }
+                    AgentOpening.shared.link = link
                 } else {
                     hubs.offer(url.absoluteString)
                 }

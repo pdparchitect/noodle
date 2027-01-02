@@ -2254,9 +2254,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let scout = try #require(chats.agents.first)
         let key = CurrentHub.space(of: chats.pairing)
 
-        let offered = ShortcutConversations.all(in: hubs)
+        let offered = await ShortcutConversations.all(in: hubs)
         #expect(Set(offered.map(\.name)) == ["Scout", "House"])
-        #expect(ShortcutConversations.all(in: hubs, matching: " hou ").map(\.name) == ["House"])
+        #expect(await ShortcutConversations.all(in: hubs, matching: " hou ").map(\.name) == ["House"])
         // A bot keeps the ID its widgets and Call Agent know it by.
         let bot = try #require(offered.first { !$0.isGroup })
         #expect(bot.id == WidgetBot.id(hub: key, conversationID: scout.conversationID))

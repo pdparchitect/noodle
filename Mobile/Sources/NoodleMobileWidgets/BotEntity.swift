@@ -26,7 +26,7 @@ struct BotEntity: AppEntity {
 
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(name)", subtitle: hubName.map { "\($0)" },
-                              image: image.map { DisplayRepresentation.Image(data: $0) })
+                              image: image.map { DisplayRepresentation.Image(data: $0) } ?? .init(systemName: "person.crop.circle"))
     }
 }
 

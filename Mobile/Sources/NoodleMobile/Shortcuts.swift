@@ -4,11 +4,11 @@
 import AppIntents
 import CoreSpotlight
 import HubLink
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Actions for Shortcuts and Siri, named, asking and spoken as the Mac's are. Call Agent and Open Chat open the app by the
-// link a widget uses, so the app does the calling; Send to Agent sends straight to the Hub, as the share sheet does.
+// Opening and calling run in the app. Sending goes straight to the Hub, as the share sheet does.
 
 /// A bot or group, as the share sheet offers it.
 struct ConversationEntity: IndexedEntity {
@@ -29,14 +29,15 @@ struct ConversationEntity: IndexedEntity {
     var displayRepresentation: DisplayRepresentation {
         let kind = isGroup ? "Group" : "Agent"
         return DisplayRepresentation(title: "\(name)", subtitle: "\(hubName.map { "\(kind), \($0)" } ?? kind)",
-                                     image: .init(systemName: isGroup ? "person.3.fill" : "person.crop.circle"))
+                                     image: picture.map { DisplayRepresentation.Image(data: $0) }
+                                         ?? .init(systemName: isGroup ? "person.3.fill" : "person.crop.circle"))
     }
 }
 
 /// Every Hub's bots and groups, as the share sheet orders them.
 struct ConversationQuery: EntityStringQuery {
     func entities(for identifiers: [ConversationEntity.ID]) async throws -> [ConversationEntity] {
-        let all = await ShortcutConversations.all()
+        let all = await ShortcutConversations.all(identifiers: Set(identifiers))
         return identifiers.compactMap { id in all.first { $0.id == id } }
     }
 
@@ -47,11 +48,50 @@ struct ConversationQuery: EntityStringQuery {
     func suggestedEntities() async throws -> [ConversationEntity] { await ShortcutConversations.all() }
 }
 
+/// Draw only the share sheet avatars a query needs. Reuse them across queries, even
+/// when the conversation's recency changes. Only SwiftUI drawing needs the main actor.
+private actor ShortcutPictures {
+    static let shared = ShortcutPictures()
+    private var cache: [ShareTarget.Key: (group: Bool, faces: [BotFace], png: Data)] = [:]
+
+    func keep(_ keys: Set<ShareTarget.Key>) {
+        cache = cache.filter { keys.contains($0.key) }
+    }
+
+    func picture(of target: ShareTarget) async -> Data? {
+        let faces = Array(target.faces.prefix(3))
+        guard !faces.isEmpty else { return nil }
+        if let saved = cache[target.key], saved.group == target.isGroup, saved.faces == faces { return saved.png }
+        for face in faces {
+            if let data = face.picture { _ = DecodedImages.picture(data) }
+        }
+        let image = await MainActor.run {
+            let renderer = ImageRenderer(content: ConversationAvatar(target: target, size: 64))
+            renderer.scale = 2
+            return renderer.cgImage
+        }
+        guard let image, let png = UIImage(cgImage: image).pngData() else { return nil }
+        cache[target.key] = (target.isGroup, faces, png)
+        return png
+    }
+}
+
 /// What the Shortcuts actions find and send, from what the app last left for the share sheet.
 @MainActor enum ShortcutConversations {
-    static func all(in hubs: URL? = AppGroup.hubs, matching string: String = "") -> [ConversationEntity] {
+    static func all(in hubs: URL? = AppGroup.hubs, matching string: String = "",
+                    identifiers: Set<String>? = nil) async -> [ConversationEntity] {
         let term = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return found(in: hubs).map(\.entity).filter { term.isEmpty || $0.name.localizedStandardContains(term) }
+        let conversations = found(in: hubs)
+        await ShortcutPictures.shared.keep(Set(conversations.map { $0.target.key }))
+        var results = [ConversationEntity]()
+        for item in conversations {
+            if Task.isCancelled { break }
+            var entity = item.entity
+            guard identifiers?.contains(entity.id) != false, term.isEmpty || entity.name.localizedStandardContains(term) else { continue }
+            entity.picture = await ShortcutPictures.shared.picture(of: item.target)
+            results.append(entity)
+        }
+        return results
     }
 
     /// The link that opens its chat.
@@ -151,7 +191,7 @@ struct SendToAgentIntent: AppIntent {
         if opensConversation {
             let link = try ShortcutConversations.link(to: conversation.id)
             try await continueInForeground(alwaysConfirm: false)
-            _ = await UIApplication.shared.open(link.url)
+            AgentOpening.shared.link = link
         }
         return .result(dialog: "Sent to \(conversation.name).")
     }
@@ -176,10 +216,13 @@ struct OpenAgentChatIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$bot)") }
 
+    static var supportedModes: IntentModes { .foreground(.immediate) }
+
     @MainActor
-    func perform() async throws -> some IntentResult & OpensIntent {
+    func perform() async throws -> some IntentResult {
         guard let bot else { throw $bot.needsValueError() }
-        return .result(opensIntent: OpenURLIntent(try ShortcutConversations.link(to: bot.id).url))
+        AgentOpening.shared.link = try ShortcutConversations.link(to: bot.id)
+        return .result()
     }
 }
 
@@ -200,27 +243,18 @@ struct CallAgentIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary { Summary("Call \(\.$bot)") }
 
-    func perform() async throws -> some IntentResult & OpensIntent {
+    static var supportedModes: IntentModes { .foreground(.immediate) }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
         guard let bot else { throw $bot.needsValueError() }
-        return .result(opensIntent: OpenURLIntent(WidgetLink(calling: try Shelf.bot(bot)).url))
+        AgentOpening.shared.open(try Shelf.bot(bot), action: .call)
+        return .result()
     }
 }
 
 struct NoodleShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: SendToAgentIntent(),
-            phrases: [
-                "Send to an agent with \(.applicationName)",
-                "Send to a bot with \(.applicationName)",
-                "Send to \(\.$conversation) with \(.applicationName)",
-                "Send a command with \(.applicationName)",
-                "Message \(\.$conversation) with \(.applicationName)",
-                "Tell \(\.$conversation) using \(.applicationName)"
-            ],
-            shortTitle: "Send to Agent",
-            systemImageName: "paperplane.fill"
-        )
         AppShortcut(
             intent: OpenAgentChatIntent(),
             phrases: [
@@ -231,6 +265,19 @@ struct NoodleShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Open Chat",
             systemImageName: "bubble.left.and.bubble.right.fill"
+        )
+        AppShortcut(
+            intent: SendToAgentIntent(),
+            phrases: [
+                "Send to an agent with \(.applicationName)",
+                "Send to a bot with \(.applicationName)",
+                "Send to \(\.$conversation) with \(.applicationName)",
+                "Send a command with \(.applicationName)",
+                "Message \(\.$conversation) with \(.applicationName)",
+                "Tell \(\.$conversation) using \(.applicationName)"
+            ],
+            shortTitle: "Send a Message",
+            systemImageName: "paperplane.fill"
         )
         AppShortcut(
             intent: OpenNoodletIntent(),

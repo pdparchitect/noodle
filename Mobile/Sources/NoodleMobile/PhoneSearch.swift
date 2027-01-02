@@ -232,6 +232,17 @@ struct PhoneSearchSource: ViewModifier {
                     if !watch.enabled { return }
                 }
             }
+            // Explicit actions still work with Show in Spotlight off. Once the pairings
+            // are known, AgentsView waits for the selected Hub's conversations to load.
+            .onChange(of: AgentOpening.shared.pending(ready: ready && phase == .active), initial: true) { _, link in
+                guard let link else { return }
+                AgentOpening.shared.link = nil
+                guard let route = CurrentHub.route(to: link, in: chats.map(\.pairing)) else {
+                    search.unavailable = true
+                    return
+                }
+                open(route)
+            }
             .onChange(of: ready && phase == .active ? search.opening : nil, initial: true) { _, target in
                 guard let target else { return }
                 search.opening = nil
