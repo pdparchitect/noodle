@@ -4,6 +4,8 @@
 import BrowserBridge
 import ComputerBridge
 import Foundation
+import enum HubWire.GroupSuspension
+import protocol HubWire.SuspendableBot
 import struct HubWire.ReactionPart
 
 public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
@@ -112,23 +114,17 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
         })
     }
 
-    /// Which of a group's bots Suspend All Bots in Group changes, given those the device may suspend. Archived bots
-    /// are left out. Suspending until a date leaves a bot suspended until someone unsuspends it as it is; unsuspending
-    /// (nil) takes the suspended ones.
+    /// `GroupSuspension`'s rule, for the bots here.
     public static func groupSuspension(of agents: [AgentRecord], until: Date?, now: Date = Date()) -> [AgentRecord] {
-        agents.filter { agent in
-            guard agent.archivedAt == nil else { return false }
-            return until == nil ? agent.isSuspended(at: now) : !agent.isSuspendedIndefinitely
-        }
+        GroupSuspension.changed(agents, until: until, now: now)
     }
 
-    /// Whether a group offers Unsuspend All Bots in Group rather than Suspend: each of the bots the device may
-    /// suspend, archived ones aside, is suspended.
     public static func isGroupSuspended(_ agents: [AgentRecord], now: Date = Date()) -> Bool {
-        let kept = agents.filter { $0.archivedAt == nil }
-        return !kept.isEmpty && kept.allSatisfy { $0.isSuspended(at: now) }
+        GroupSuspension.isComplete(agents, now: now)
     }
 }
+
+extension AgentRecord: SuspendableBot {}
 
 /// The device that keeps a group, and the group's ID there.
 public struct KeptGroup: Codable, Hashable, Sendable {

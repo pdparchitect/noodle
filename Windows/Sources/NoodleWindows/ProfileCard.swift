@@ -337,6 +337,34 @@ import WinUI
             add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
         }
         if let work { add("Change Background…") { [pickPicture] in await work.changeBackground(for: subject, pickPicture: pickPicture) } }
+        if let group = subject.thread.group, chats.suspendsBots {
+            // As the Mac's: not the bots someone else shares with this person.
+            let bots = chats.members(of: group).filter { $0.owner == nil }
+            func suspend(until: Date?) async throws {
+                var failure: (any Swift.Error)?
+                for bot in GroupSuspension.changed(bots, until: until) {
+                    do { try await chats.setSuspended(until: until, bot) } catch { failure = failure ?? error }
+                }
+                if let failure { throw failure }
+            }
+            if GroupSuspension.isComplete(bots) {
+                menu.items.append(MenuFlyoutSeparator())
+                add("Unsuspend All Bots in Group") { try await suspend(until: nil) }
+            } else if bots.contains(where: { $0.archivedAt == nil }) {
+                menu.items.append(MenuFlyoutSeparator())
+                let choices = MenuFlyoutSubItem()
+                choices.text = "Suspend All Bots in Group"
+                let note = MenuFlyoutItem()
+                note.text = "Each bot also pauses in its direct chat and other groups"
+                note.isEnabled = false
+                choices.items.append(note)
+                choices.items.append(MenuFlyoutSeparator())
+                for choice in LinkSuspensionChoice.allCases {
+                    add(choice.title, to: choices) { try await suspend(until: choice.until()) }
+                }
+                menu.items.append(choices)
+            }
+        }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }
         if let usage { add("Show Usage") { usage(bot.id) } }
         menu.items.append(MenuFlyoutSeparator())

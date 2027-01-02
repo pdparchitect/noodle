@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 - On Mac and Windows, choose Hide Suspended Bots in the list menu to move bots and groups you have suspended into a Suspended section. They come back when they have a new message, and search still finds them.
 - On Windows, open Connection Details from a Hub’s menu in Settings to see how Noodle reaches the Hub, or the likely reason why it can’t. Copy a report without addresses or names to ask for help.
 - On Windows, advice for a Hub that can’t be reached takes into account whether the PC is offline or connected to Tailscale.
+- On Windows, suspend every bot in a group at once: right-click the group, choose Suspend All Bots in Group, then how long. Unsuspend All Bots in Group lets them continue.
 
 ### Fixed
 
