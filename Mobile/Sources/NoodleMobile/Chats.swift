@@ -5834,6 +5834,7 @@ struct AgentEditor: View {
                 }
                 if let agent {
                     Section {
+                        BotActivityLink(chats: chats, bot: agent)
                         NavigationLink("Tools") {
                             HubToolsScreen(chats: chats, agent: agent, kind: .connection, imageGeneration: $draft.imageGeneration)
                         }
