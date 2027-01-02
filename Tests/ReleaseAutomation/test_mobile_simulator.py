@@ -61,19 +61,19 @@ class MobileSimulatorTests(unittest.TestCase):
                                    'FAILS': '', **environment})
         return done, self.log.read_text().splitlines()
 
-    def test_ci_starts_the_simulator_before_the_build_and_waits_until_the_mac_is_calm(self):
+    def test_ci_starts_the_simulator_after_the_build_and_waits_until_the_mac_is_calm(self):
         done, steps = self.run_tests('-only-testing:NoodleMobileTests/HubChatsTests', busy=3, CI='true')
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(steps, ['simctl boot PHONE', 'generate', 'xcodebuild build-for-testing', 'simctl bootstatus PHONE',
+        self.assertEqual(steps, ['generate', 'xcodebuild build-for-testing', 'simctl boot PHONE', 'simctl bootstatus PHONE',
                                  'wait', 'wait', 'wait', 'xcodebuild test-without-building'])
         self.assertIn('load 5.90 on 3 cores after waiting 15s', done.stdout)
 
     def test_ci_tests_all_the_same_when_the_mac_stays_busy_or_the_simulator_does_not_start(self):
         done, steps = self.run_tests(busy=1_000, CI='true', BOOT='1')
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(steps.count('wait'), 36)
+        self.assertEqual(steps.count('wait'), 12)
         self.assertEqual(steps[-1], 'xcodebuild test-without-building')
-        self.assertIn('load 413.28 on 3 cores after waiting 180s', done.stdout)
+        self.assertIn('load 413.28 on 3 cores after waiting 60s', done.stdout)
 
     def test_ci_fails_with_the_build_and_with_the_tests(self):
         done, steps = self.run_tests(CI='true', FAILS='build-for-testing')

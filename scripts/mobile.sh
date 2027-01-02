@@ -85,7 +85,7 @@ limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
 calm() {
     local cores load waited=0
     cores="$(sysctl -n hw.ncpu)"
-    while load=${${=$(sysctl -n vm.loadavg)}[2]}; (( load >= cores * 2 && waited < 180 )); do
+    while load=${${=$(sysctl -n vm.loadavg)}[2]}; (( load >= cores * 2 && waited < 60 )); do
         sleep 5
         (( waited += 5 ))
     done
@@ -120,11 +120,6 @@ case "$command" in
         xcrun simctl launch --terminate-running-process "$simulator" com.pdparchitect.noodle.mobile.local
         ;;
     test)
-        # Started first, it is through with its first start by the time the app is compiled.
-        if [[ -n "${CI:-}" ]]; then
-            choose_simulator
-            xcrun simctl boot "$simulator" 2>/dev/null || true
-        fi
         generate
         if ! use_simulator; then
             build -workspace "$folder/NoodleMobile.xcworkspace" -scheme NoodleMobile -configuration Debug \
@@ -132,7 +127,7 @@ case "$command" in
                 -collect-test-diagnostics never "$@" test
             exit
         fi
-        [[ -n "${CI:-}" ]] || choose_simulator
+        choose_simulator
         # One simulator rather than clones of it, except on CI.
         parallel=()
         [[ -n "${CI:-}" ]] || parallel=(-parallel-testing-enabled NO)
@@ -162,6 +157,8 @@ case "$command" in
         # A failure leaves by name: one that ends the script from inside build would skip what the traps clean up.
         if [[ -n "${CI:-}" ]]; then
             build "${arguments[@]}" "$@" build-for-testing || exit $?
+            # Only now: started while the app compiles, the two slow each other down, and both take far longer.
+            xcrun simctl boot "$simulator" 2>/dev/null || true
             limited 300 xcrun simctl bootstatus "$simulator" || true
             calm
             action=test-without-building
