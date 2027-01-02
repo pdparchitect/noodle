@@ -999,10 +999,6 @@ class ScopeGateTests(unittest.TestCase):
                 pins = job['steps'][2]
                 self.assertIn('pins=' + self.scope.PION_PINS + '\n', pins['run'])
                 steps += [pins, {'name': self.scope.PION_STEPS[1], 'if': "steps.pins.outputs.kept == 'true'", 'run': 'true'}]
-                # Until the versions it chose are committed (#869).
-                steps.append({'uses': 'actions/upload-artifact@v6', 'with': {
-                    'name': 'pion-workspace-packages', 'if-no-files-found': 'warn',
-                    'path': 'Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved'}})
             self.assertEqual(job['steps'], steps)
         compile_app = (ROOT / 'scripts/compile-incubator-app.sh').read_text()
         for flag in ['TUIST_COMPILE_ONLY=true', 'build_scheme "$app" build', '-configuration Debug', 'ARCHS=arm64',
