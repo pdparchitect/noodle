@@ -345,4 +345,204 @@ final class PushServiceTests: XCTestCase {
         XCTAssertFalse(logs.contains(f.address))
         XCTAssertTrue(logs.contains("hub=\(PushService.shortHash(grant.hubKey))"), logs)
     }
+
+    // MARK: Alerts
+
+    func testAnAlertReachesThePhoneWithWhatOnlyItCanRead() async throws {
+        let f = Fixture(), id = UUID()
+        let registration = try PushRegistration.signed(token: f.token, environment: .production, timestamp: f.seconds, alerts: true, by: f.phone)
+        let registered = await f.service.register(try JSONEncoder().encode(registration), address: f.address, now: f.now)
+        let sealed = try JSONDecoder().decode(PushRegistered.self, from: registered.body).sealed
+        let grant = try CallGrant.signed(sealed: sealed, hubKey: f.hub.publicKey.x963Representation, expiresAt: f.seconds + 600,
+                                         alerts: true, by: f.phone)
+        let sent = await f.service.alert(try f.alert(grant, id: id), address: f.address, now: f.now)
+        XCTAssertEqual(sent.status, 200)
+        XCTAssertEqual(try f.result(sent).outcome, .sent)
+        let pushes = await f.sender.alerts
+        XCTAssertEqual(pushes, [AlertPush(token: f.token, environment: .production, collapse: Data(repeating: 7, count: 32),
+                                          payload: PushAlertPayload(id: id, expiresAt: f.seconds + 86_400,
+                                                                    hub: PushCallPayload.hubHash(for: f.hub.publicKey.x963Representation),
+                                                                    blob: Data("encrypted chat".utf8)))])
+        let again = await f.service.alert(try f.alert(grant, id: id), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(again).outcome, .duplicate)
+        let count = await f.sender.alerts.count
+        XCTAssertEqual(count, 1)
+        for secret in [f.token.base64EncodedString(), sealed.base64EncodedString(), "encrypted chat"] {
+            XCTAssertFalse(f.logs.lines.contains { $0.contains(secret) })
+        }
+    }
+
+    /// A grant for one kind of push never serves another, whoever changes its fields.
+    func testAlertsCallsAndWidgetsStayApart() async throws {
+        let f = Fixture()
+        let asCall = await f.service.ring(try f.ring(f.alertGrant()), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(asCall).reason, "badGrant")
+        let asAlert = await f.service.alert(try f.alert(f.grant()), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(asAlert).reason, "badGrant")
+        var relabelled = try f.grant()
+        relabelled.alerts = true
+        let forged = await f.service.alert(try f.alert(relabelled), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(forged).reason, "badGrant")
+        // Signed for alerts by the phone, but for a token it registered for calls.
+        let callToken = try CallGrant.signed(sealed: f.sealed(), hubKey: f.hub.publicKey.x963Representation,
+                                             expiresAt: f.seconds + 600, alerts: true, by: f.phone)
+        let mixed = await f.service.alert(try f.alert(callToken), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(mixed).reason, "badGrant")
+        var both = try PushRegistration.signed(token: f.token, environment: .production, timestamp: f.seconds, alerts: true, by: f.phone)
+        both.widgets = true
+        let refused = await f.service.register(try JSONEncoder().encode(both), address: f.address, now: f.now)
+        XCTAssertEqual(refused.status, 400)
+        let alerts = await f.sender.alerts, rings = await f.sender.pushes
+        XCTAssertTrue(alerts.isEmpty && rings.isEmpty)
+    }
+
+    func testAlertsAreRefusedAsRingsAre() async throws {
+        let f = Fixture(), stranger = P256.Signing.PrivateKey()
+        let cases: [(Data, String)] = [
+            (Data("{}".utf8), "malformed"),
+            (try f.alert(secondsLeft: 86_401), "malformed"),
+            (try f.alert(secondsLeft: 0), "malformed"),
+            (try f.alert(collapse: Data(repeating: 7, count: 31)), "malformed"),
+            (try f.alert(f.alertGrant(expiresIn: 0)), "grantExpired"),
+            (try f.alert(f.alertGrant(expiresIn: 16 * 86_400)), "grantTooLong"),
+            (try f.alert(signer: stranger), "badSignature"),
+            (try f.alert(at: -61), "staleRequest"),
+        ]
+        for (body, reason) in cases {
+            let answer = await f.service.alert(body, address: f.address, now: f.now)
+            XCTAssertEqual(try f.result(answer).reason, reason)
+        }
+        var moved = try JSONDecoder().decode(PushAlertRequest.self, from: f.alert())
+        moved.collapse = Data(repeating: 8, count: 32)
+        let changed = await f.service.alert(try JSONEncoder().encode(moved), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(changed).reason, "badSignature")
+        let sent = await f.sender.alerts
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    /// However a Hub spreads them, never more than 30 alerts in an hour reach one phone, and its calls still ring.
+    func testAlertsHaveLimitsOfTheirOwn() async throws {
+        let f = Fixture(), grant = try f.alertGrant()
+        var sent: [Int64] = []
+        for minute in Int64(0)..<180 {
+            for _ in 0..<3 {
+                let now = f.now.addingTimeInterval(TimeInterval(minute * 60))
+                let answer = await f.service.alert(try f.alert(grant, at: minute * 60), address: f.address, now: now)
+                let result = try f.result(answer)
+                if result.outcome == .sent { sent.append(minute) } else { XCTAssertEqual(result.reason, "hubDeviceLimit") }
+            }
+        }
+        for start in Int64(0)..<120 {
+            XCTAssertLessThanOrEqual(sent.filter { (start..<start + 60).contains($0) }.count, 30)
+        }
+        XCTAssertGreaterThanOrEqual(sent.count, 60, "And they go on through the day")
+        let ring = await f.service.ring(try f.ring(), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(ring).outcome, .sent)
+        // Another Hub's alerts still come through.
+        let other = P256.Signing.PrivateKey(), late = f.now.addingTimeInterval(180 * 60)
+        let others = await f.service.alert(try f.alert(f.alertGrant(hub: other), at: 180 * 60, signer: other), address: "192.0.2.7", now: late)
+        XCTAssertEqual(try f.result(others).outcome, .sent)
+    }
+
+    func testAnAlertAppleDidNotTakeDoesNotCount() async throws {
+        let f = Fixture(), id = UUID()
+        await f.sender.answer(.unreachable)
+        for _ in 0..<12 {
+            let failed = await f.service.alert(try f.alert(id: id), address: f.address, now: f.now)
+            XCTAssertEqual(try f.result(failed).reason, "apnsUnreachable")
+        }
+        await f.sender.answer(.refused(status: 410, reason: "Unregistered"))
+        let gone = await f.service.alert(try f.alert(id: UUID()), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(gone).outcome, .unregistered)
+        await f.sender.answer(.sent)
+        let sent = await f.service.alert(try f.alert(id: id), address: f.address, now: f.now)
+        XCTAssertEqual(try f.result(sent).outcome, .sent)
+    }
+
+    // MARK: Leaving a Hub
+
+    /// A phone that left ends every kind of grant at once, for that Hub alone.
+    func testLeavingAHubEndsItsGrantsAtOnce() async throws {
+        let f = Fixture(), other = P256.Signing.PrivateKey()
+        let before = try f.result(await f.service.ring(try f.ring(), address: f.address, now: f.now))
+        XCTAssertEqual(before.outcome, .sent, "Nothing changes for a phone that sends no note")
+        let accepted = await f.service.revoke(try f.leave(), address: f.address, now: f.now)
+        XCTAssertEqual(accepted.status, 200)
+        let ring = try f.result(await f.service.ring(try f.ring(), address: f.address, now: f.now))
+        XCTAssertEqual([ring.outcome.rawValue, ring.reason], ["grantExpired", "revoked"], "A Hub forgets a grant that expired")
+        let alert = try f.result(await f.service.alert(try f.alert(), address: f.address, now: f.now))
+        XCTAssertEqual(alert.reason, "revoked")
+        let elsewhere = try f.result(await f.service.alert(try f.alert(f.alertGrant(hub: other), signer: other), address: f.address, now: f.now))
+        XCTAssertEqual(elsewhere.outcome, .sent, "Another Hub's grant still counts")
+        // Sent again days later, as it was signed, after Push restarted.
+        let again = Fixture(like: f), later = f.now.addingTimeInterval(5 * 86_400)
+        let repeated = await again.service.revoke(try f.leave(), address: f.address, now: later)
+        XCTAssertEqual(repeated.status, 200)
+        let still = try f.result(await again.service.alert(try f.alert(at: 5 * 86_400), address: f.address, now: later))
+        XCTAssertEqual(still.reason, "revoked")
+    }
+
+    /// Back at the Hub under the same key, its new grant counts, even one that ends when the last did.
+    func testAPhoneThatComesBackLiftsItsNote() async throws {
+        let f = Fixture()
+        _ = await f.service.revoke(try f.leave(), address: f.address, now: f.now)
+        let now = f.now.addingTimeInterval(30)
+        let back = await f.service.revoke(try f.leave(until: 0, at: 30), address: f.address, now: now)
+        XCTAssertEqual(back.status, 200)
+        let alert = try f.result(await f.service.alert(try f.alert(at: 30), address: f.address, now: now))
+        XCTAssertEqual(alert.outcome, .sent)
+        let old = await f.service.revoke(try f.leave(), address: f.address, now: now)
+        XCTAssertEqual(old.status, 409, "The note it lifted does not return")
+        let after = try f.result(await f.service.ring(try f.ring(skew: 30), address: f.address, now: now))
+        XCTAssertEqual(after.outcome, .sent)
+        let staleLift = await f.service.revoke(try f.leave(until: 0, at: 0), address: f.address, now: f.now.addingTimeInterval(61))
+        XCTAssertEqual(staleLift.status, 400)
+        let leftAgain = await f.service.revoke(try f.leave(at: 40), address: f.address, now: f.now.addingTimeInterval(40))
+        XCTAssertEqual(leftAgain.status, 200)
+        let gone = try f.result(await f.service.alert(try f.alert(at: 40), address: f.address, now: f.now.addingTimeInterval(40)))
+        XCTAssertEqual(gone.reason, "revoked")
+    }
+
+    func testOnlyThePhoneEndsItsGrants() async throws {
+        let f = Fixture(), stranger = P256.Signing.PrivateKey()
+        var forged = try JSONDecoder().decode(PushRevocation.self, from: f.leave(by: stranger))
+        let notRegistered = await f.service.revoke(try f.leave(by: stranger), address: f.address, now: f.now)
+        XCTAssertEqual(notRegistered.status, 401, "The sealed token is another phone's")
+        forged.deviceKey = f.phone.publicKey.x963Representation
+        let refused = await f.service.revoke(try JSONEncoder().encode(forged), address: f.address, now: f.now)
+        XCTAssertEqual(refused.status, 401)
+        for (end, signed) in [(Int64(-1), Int64(0)), (16 * 86_400, 0), (600, 61), (.max - f.seconds, 0)] {
+            let answer = await f.service.revoke(try f.leave(until: f.seconds + end, at: signed), address: f.address, now: f.now)
+            XCTAssertEqual(answer.status, 400)
+        }
+        let sent = try f.result(await f.service.alert(try f.alert(), address: f.address, now: f.now))
+        XCTAssertEqual(sent.outcome, .sent)
+    }
+
+    /// Neither one phone nor one address fills the memory; when it is full all the same, the oldest note makes room.
+    func testNotesHaveAShareEachAndACapForAll() async throws {
+        var limits = PushLimits()
+        (limits.registrationsPerAddressPerMinute, limits.trackedKeys) = (1_000, 5)
+        (limits.revocationsPerDevice, limits.revocationsPerAddress) = (2, 3)
+        let f = Fixture(limits: limits)
+        func leave(token: UInt8, from address: String, at offset: Int64 = 0) async throws -> Int {
+            let note = try f.leave(P256.Signing.PrivateKey(), token: Data(repeating: token, count: 32), at: offset)
+            return await f.service.revoke(note, address: address, now: f.now.addingTimeInterval(TimeInterval(offset))).status
+        }
+        var phone: [Int] = [], address: [Int] = []
+        for _ in 0..<3 { phone.append(try await leave(token: 1, from: "192.0.2.1")) }
+        XCTAssertEqual(phone, [200, 200, 429])
+        for token in UInt8(2)...3 { address.append(try await leave(token: token, from: "192.0.2.1")) }
+        XCTAssertEqual(address, [200, 429])
+        let same = await f.service.revoke(try f.leave(at: 1), address: "192.0.2.2", now: f.now.addingTimeInterval(1))
+        XCTAssertEqual(same.status, 200)
+        // Full now with one more; the next drops the oldest, not the latest.
+        let more = [try await leave(token: 4, from: "192.0.2.3", at: 2), try await leave(token: 5, from: "192.0.2.4", at: 3)]
+        XCTAssertEqual(more, [200, 200])
+        let held = try f.result(await f.service.alert(try f.alert(at: 3), address: f.address, now: f.now.addingTimeInterval(3)))
+        XCTAssertEqual(held.reason, "revoked")
+        // Every note ends with the last grant it could mean, and its share is free again.
+        let later = try await leave(token: 1, from: "192.0.2.1", at: 15 * 86_400 + 4)
+        XCTAssertEqual(later, 200)
+    }
 }

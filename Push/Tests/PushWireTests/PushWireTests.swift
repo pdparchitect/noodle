@@ -134,4 +134,20 @@ final class PushWireTests: XCTestCase {
     private static let vectorRingSignature = "O9PrB13i5+T+PJNOQu291Vjl/HJ02oFm8cHw4H1LfDpe0Rc9vdOfCR9WQLuU7bLbrL9Uyqh9EEKHyi+yrg+Brw=="
 
     private func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    /// Each kind signs under a name of its own, and what existed keeps its bytes: no new field shows in a call's JSON.
+    func testAlertsSignApartAndChangeNothingForCalls() throws {
+        let phone = P256.Signing.PrivateKey(), hub = P256.Signing.PrivateKey().publicKey.x963Representation
+        let call = try CallGrant.signed(sealed: Data([1]), hubKey: hub, expiresAt: 9, by: phone)
+        var alert = try CallGrant.signed(sealed: Data([1]), hubKey: hub, expiresAt: 9, alerts: true, by: phone)
+        XCTAssertTrue(call.signedBytes.starts(with: Data("noodle-push-grant-v1".utf8)))
+        XCTAssertTrue(alert.signedBytes.starts(with: Data("noodle-alert-grant-v1".utf8)))
+        XCTAssertTrue(alert.hasValidSignature)
+        alert.alerts = nil
+        XCTAssertFalse(alert.hasValidSignature)
+        let registration = try PushRegistration.signed(token: Data([1]), environment: .sandbox, timestamp: 9, by: phone)
+        for json in [try JSONEncoder().encode(call), try JSONEncoder().encode(registration)] {
+            XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("alerts"))
+        }
+    }
 }

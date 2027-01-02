@@ -52,6 +52,17 @@ struct NoodlePush {
             return response(await service.ring(Data(body.readableBytesView), address: address))
         }
 
+        router.post("v1/alert") { request, context -> Response in
+            let body = try await request.body.collect(upTo: 16_384)
+            let address = request.headers[HTTPField.Name("X-Noodle-Client-IP")!] ?? "unknown"
+            return response(await service.alert(Data(body.readableBytesView), address: address))
+        }
+        router.post("v1/revoke") { request, context -> Response in
+            let body = try await request.body.collect(upTo: 4_096)
+            let address = request.headers[HTTPField.Name("X-Noodle-Client-IP")!] ?? "unknown"
+            return response(await service.revoke(Data(body.readableBytesView), address: address))
+        }
+
         let app = Application(router: router, configuration: .init(address: .hostname("0.0.0.0", port: configuration.port)),
                               logger: logger)
         try await app.runService()

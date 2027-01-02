@@ -6,6 +6,8 @@ Noodle Push deploys from `main` whenever `Push/` changes; this file records what
 
 ### Added
 
+- A Hub can alert a phone that granted it alerts when something waits there. The alert says only "Something new from your bots"; what it is about is encrypted for the phone. Alerts have limits of their own: at most 30 an hour from one Hub to one phone.
+- A phone that leaves a Hub can end what it granted it, calls and widgets included, without waiting for the grant to expire, and lift that when it joins again.
 - Paired devices can look up a Hub’s encrypted address for ten minutes after each update. Address lookups have separate limits from calls and widgets.
 
 - Signed widget grants let a Hub ask WidgetKit to refresh. Apple receives only a notice that content changed.

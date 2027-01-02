@@ -8,6 +8,7 @@ export interface Env {
   // Rate limits per client address at Cloudflare's edge ([[ratelimits]] in wrangler.toml).
   REGISTER_LIMITER: RateLimit
   RING_LIMITER: RateLimit
+  ALERT_LIMITER: RateLimit
   ADDRESS_LIMITER: RateLimit
   // Secrets, set by the deploy workflow from the push-production environment.
   APNS_KEY_P8: string
@@ -40,7 +41,7 @@ export class PushContainer extends Container<Env> {
   }
 }
 
-const ROUTES = new Set(['GET /healthz', 'POST /v1/register', 'POST /v1/ring', 'POST /v1/address/publish', 'POST /v1/address/lookup'])
+const ROUTES = new Set(['GET /healthz', 'POST /v1/register', 'POST /v1/ring', 'POST /v1/alert', 'POST /v1/revoke', 'POST /v1/address/publish', 'POST /v1/address/lookup'])
 
 // What a limited client gets back: the same bodies the server answers its own 429s with.
 const LIMITED: Record<string, { limiter: (env: Env) => RateLimit; body: object }> = {
@@ -48,6 +49,8 @@ const LIMITED: Record<string, { limiter: (env: Env) => RateLimit; body: object }
   'POST /v1/address/lookup': { limiter: (env) => env.ADDRESS_LIMITER, body: { error: 'rateLimited' } },
   'POST /v1/register': { limiter: (env) => env.REGISTER_LIMITER, body: { error: 'rateLimited' } },
   'POST /v1/ring': { limiter: (env) => env.RING_LIMITER, body: { outcome: 'rateLimited', reason: 'addressLimit' } },
+  'POST /v1/alert': { limiter: (env) => env.ALERT_LIMITER, body: { outcome: 'rateLimited', reason: 'addressLimit' } },
+  'POST /v1/revoke': { limiter: (env) => env.REGISTER_LIMITER, body: { error: 'rateLimited' } },
 }
 
 // The key an address is limited under: an IPv4 address as it is, an IPv6 address by its /64 (one
