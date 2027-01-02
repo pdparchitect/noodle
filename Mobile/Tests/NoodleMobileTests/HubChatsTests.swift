@@ -263,6 +263,9 @@ private actor FakeHub {
     func afterNextComparison(_ action: @escaping @MainActor @Sendable () async throws -> Void) { compared = action }
 
     private var uploaded: (@MainActor @Sendable () async throws -> Void)?
+    private var failingUploads = 0
+
+    func failUploads(_ count: Int) { failingUploads = count }
 
     func afterNextUpload(_ action: @escaping @MainActor @Sendable () async throws -> Void) { uploaded = action }
 
@@ -406,7 +409,13 @@ private actor FakeHub {
             if change.present { messages[index].reactions.append(reaction) }
             return .message(messages[index])
         case .success(.upload(_, let attachment, let offset, let data)):
+            if failingUploads > 0 {
+                failingUploads -= 1
+                return .failure("The Hub did not answer in time.")
+            }
             var file = files[attachment.id] ?? (attachment, Data())
+            // A first piece starts the file over.
+            if offset == 0 { file.data = Data() }
             guard offset == file.data.count else { return .failure("Pieces out of order.") }
             file.data.append(data)
             files[attachment.id] = file
@@ -3487,7 +3496,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try Data([1, 2, 3]).write(to: audio)
         let voice = LinkVoice(transcript: "Book a table", duration: 2, waveform: [0.2, 0.8], localeIdentifier: "en_GB")
 
-        try await chats.sendVoice(audio, voice: voice, to: scout)
+        await chats.deliver(try chats.queueVoice(audio, voice: voice, to: scout))
 
         let sent = try #require(chats.messages(of: scout).first { $0.attachments.first?.voice != nil })
         #expect(sent.body == "Voice message")
@@ -3980,6 +3989,113 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.delivery(of: sent) == "Delivered")
         #expect(chats.unsentReason(of: sent) == nil)
         #expect(await hub.bodies(saying: "Hi") == 1)
+    }
+
+    /// A recording of `pieces` pieces, waiting to be sent.
+    private func recording(pieces: Int, to bot: LinkBot, in chats: HubChats) throws -> (id: UUID, attachment: LinkAttachment) {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        try Data(repeating: 1, count: (pieces - 1) * LinkProtocol.chunkSize + 1).write(to: audio)
+        let voice = LinkVoice(transcript: "Book a table", duration: 2, waveform: [0.2, 0.8], localeIdentifier: "en_GB")
+        let id = try chats.queueVoice(audio, voice: voice, to: bot)
+        return (id, try #require(chats.messages(of: bot).first { $0.id == id }?.attachments.first))
+    }
+
+    /// What is written while a voice message uploads waits for it, also when a piece has to be sent again.
+    @Test func aMessageWrittenDuringAVoiceUploadArrivesAfterIt() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = await hub.bot
+        chats.retryPauses = [.zero, .zero]
+        let (id, attachment) = try recording(pieces: 3, to: scout, in: chats)
+        var text: Task<Void, Never>?
+        await hub.afterNextUpload {
+            let written = try chats.queue("And for two", files: [], to: scout)
+            text = Task { await chats.deliver(written) }
+            await hub.failUploads(1)
+        }
+
+        await chats.deliver(id)
+        await text?.value
+
+        let arrived = await hub.messages.filter { $0.author == .you }.map(\.body)
+        #expect(arrived == ["Voice message", "And for two"])
+        #expect(chats.voiceUpload(of: attachment) == nil, "The Hub has it")
+    }
+
+    /// Progress is what the Hub has received, and starting over does not take it back.
+    @Test func aVoiceUploadOnlyFillsForward() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = await hub.bot
+        chats.retryPauses = [.zero]
+        let (id, attachment) = try recording(pieces: 2, to: scout, in: chats)
+        #expect(chats.voiceUpload(of: attachment)?.progress == 0)
+        await hub.afterNextUpload { await hub.failUploads(1) }
+
+        await chats.deliver(id)
+
+        let failed = try #require(chats.voiceUpload(of: attachment))
+        #expect(failed.progress > 0.9 && failed.progress < 1)
+        #expect(failed.stop == nil, "Nothing is uploading")
+        var during: Double?
+        await hub.afterNextUpload { during = chats.voiceUpload(of: attachment)?.progress }
+        await chats.tryAgain(try #require(chats.messages(of: scout).first { $0.id == id }))
+        #expect(during == failed.progress)
+        #expect(await hub.bodies(saying: "Voice message") == 1)
+    }
+
+    /// Stopped, it stays as not sent, also when the Hub answers again, until the person tries again; the bot gets it once.
+    @Test func aStoppedVoiceUploadWaitsForThePerson() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = await hub.bot
+        let (id, attachment) = try recording(pieces: 3, to: scout, in: chats)
+        await hub.afterNextUpload {
+            let upload = try #require(chats.voiceUpload(of: attachment))
+            let stop = try #require(upload.stop)
+            stop()
+        }
+
+        await chats.deliver(id)
+
+        let stopped = try #require(chats.messages(of: scout).first { $0.id == id })
+        #expect(chats.delivery(of: stopped) == "Not delivered")
+        #expect(chats.unsentReason(of: stopped) == "You stopped the upload.")
+        #expect(chats.voiceUpload(of: attachment)?.stop == nil)
+        try await chats.reload()
+        #expect(await hub.bodies(saying: "Voice message") == 0)
+
+        await chats.tryAgain(stopped)
+        #expect(await hub.bodies(saying: "Voice message") == 1)
+        #expect(await hub.files[attachment.id]?.data.count == attachment.byteCount)
+    }
+
+    /// Stopped while trying again a message the Hub already took, it is sent.
+    @Test func stoppingAVoiceMessageTheHubAlreadyHasLeavesItSent() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = await hub.bot
+        chats.retryPauses = [.zero, .zero]
+        let (id, attachment) = try recording(pieces: 1, to: scout, in: chats)
+        await hub.failSends(1, keeping: true)
+        await hub.afterNextUpload {
+            await hub.afterNextUpload { chats.voiceUpload(of: attachment)?.stop?() }
+        }
+
+        await chats.deliver(id)
+        for _ in 0..<100 where chats.voiceUpload(of: attachment) != nil { try await Task.sleep(for: .milliseconds(20)) }
+
+        let sent = try #require(chats.messages(of: scout).first { $0.id == id })
+        #expect(chats.delivery(of: sent) == "Delivered")
+        #expect(await hub.bodies(saying: "Voice message") == 1)
     }
 
     /// Edit and Send puts a failed message's text and files back to send anew; Delete drops it.

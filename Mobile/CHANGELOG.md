@@ -10,6 +10,7 @@
 ### Fixed
 
 - On-screen controls in a noodlet stay above the home indicator.
+- After you send a voice message, you can write the next one right away. The message’s waveform fills as it uploads, and × stops the upload.
 
 ## [0.78.0] - 2027-01-02
 

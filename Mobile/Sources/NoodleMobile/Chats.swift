@@ -1627,7 +1627,8 @@ enum WidgetLibraryState {
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
         // The Hub answers again: a message that did not go through goes now, if nothing newer has come.
-        for id in unsent.keys { await deliver(id, pauses: [.zero]) }
+        // One whose upload the person stopped waits for them.
+        for id in unsent.keys where unsent[id]?.stopped != true { await deliver(id, pauses: [.zero]) }
         await listings
         await faces
         try Task.checkCancellation()
@@ -1727,6 +1728,36 @@ enum WidgetLibraryState {
         var task: LinkTaskReference?
         /// Why the last try failed.
         var reason: String?
+        /// Whether the person stopped its upload, so it goes only when they try again.
+        var stopped: Bool?
+    }
+
+    /// Voice messages on their way, which what is written after them waits for, so everything arrives in its order.
+    @ObservationIgnored private var voiceDeliveries: [UUID: (conversationID: UUID, task: Task<Void, Never>)] = [:]
+    /// The voice messages whose upload can be stopped.
+    private var uploadingVoice: Set<UUID> = []
+    /// How much of a voice message the Hub has received, which only grows, also when an upload starts over.
+    private var voiceProgress: [UUID: Double] = [:]
+
+    /// How far a voice message has gone up, while the Hub does not have it yet.
+    struct VoiceMessageUpload {
+        let progress: Double
+        /// Nil once it can no longer be stopped, or nothing is uploading.
+        let stop: (@MainActor () -> Void)?
+    }
+
+    func voiceUpload(of attachment: LinkAttachment) -> VoiceMessageUpload? {
+        guard attachment.voice != nil,
+              let id = unsent.first(where: { $0.value.outgoing.attachmentIDs.contains(attachment.id) })?.key else { return nil }
+        let progress = voiceProgress[id] ?? 0
+        guard uploadingVoice.contains(id) else { return VoiceMessageUpload(progress: progress, stop: nil) }
+        return VoiceMessageUpload(progress: progress) { [weak self] in self?.stopUpload(id) }
+    }
+
+    /// The message stays, marked as not sent. The piece on its way is answered first, so trying again starts cleanly.
+    private func stopUpload(_ id: UUID) {
+        guard uploadingVoice.remove(id) != nil else { return }
+        voiceDeliveries[id]?.task.cancel()
     }
 
     /// How far your message got, in the Mac's words.
@@ -1821,26 +1852,66 @@ enum WidgetLibraryState {
 
     func tryAgain(_ message: LinkMessage) async {
         guard canTryAgain(message) else { return }
+        unsent[message.id]?.stopped = nil
+        try? saveUnsent(unsent)
         await deliver(message.id, pauses: [.zero])
     }
 
     /// Tries after each pause until the Hub has the message, and stops once something newer has come.
     /// It goes with the same ID each time, so a Hub that took it already keeps the one copy.
     private func deliver(_ id: UUID, pauses: [Duration]) async {
-        guard !sending.contains(id) else { return }
+        guard !sending.contains(id), let message = unsent[id] else { return }
         sending.insert(id)
         defer { sending.remove(id) }
+        let conversationID = message.outgoing.conversationID
+        let before = voiceDeliveries.values.filter { $0.conversationID == conversationID }.map(\.task)
+        guard message.attachments.contains(where: { $0.voice != nil }) else {
+            for task in before { await task.value }
+            return await attempt(id, pauses: pauses)
+        }
+        // A task of its own, which × can stop.
+        let task = Task {
+            for task in before { await task.value }
+            await attempt(id, pauses: pauses)
+        }
+        voiceDeliveries[id] = (conversationID, task)
+        uploadingVoice.insert(id)
+        await task.value
+        voiceDeliveries[id] = nil
+        uploadingVoice.remove(id)
+    }
+
+    /// Nothing but what waits for this message has come after it.
+    private func isNext(_ id: UUID, in conversationID: UUID) -> Bool {
+        guard let messages = conversations[conversationID], let index = messages.firstIndex(where: { $0.id == id }) else { return false }
+        if index == messages.count - 1 { return true }
+        return voiceDeliveries[id] != nil && messages[(index + 1)...].allSatisfy { sending.contains($0.id) }
+    }
+
+    private func attempt(_ id: UUID, pauses: [Duration]) async {
+        var asked = false
         for pause in pauses {
             try? await Task.sleep(for: pause)
-            guard (try? refreshUnsent()) != nil, let message = unsent[id],
-                  let shown = conversations[message.outgoing.conversationID]?.first(where: { $0.id == id }), isNewest(shown) else { return }
+            guard (try? refreshUnsent()) != nil, let message = unsent[id] else { return }
             let conversationID = message.outgoing.conversationID
+            let isVoice = voiceDeliveries[id] != nil
+            if isVoice, Task.isCancelled { return stopped(id, in: conversationID, asked: asked) }
+            guard isNext(id, in: conversationID) else { return }
             do {
+                if isVoice { uploadingVoice.insert(id) }
                 // Files first: the Hub refuses a message that points at a file it lacks.
                 for attachment in message.attachments {
-                    try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID)
+                    try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID) { arrived in
+                        if isVoice { voiceProgress[id] = max(voiceProgress[id] ?? 0, Double(arrived) / Double(max(1, attachment.byteCount))) }
+                    }
                     try refreshUnsent()
                     guard unsent[id] != nil else { return }
+                }
+                if isVoice {
+                    try Task.checkCancellation()
+                    // Asked for now, the message can no longer be held back.
+                    uploadingVoice.remove(id)
+                    asked = true
                 }
                 guard case .message(let sent) = try await pairing.request(.send(message.outgoing)) else {
                     throw LinkError("The Hub sent an unexpected answer.")
@@ -1855,10 +1926,19 @@ enum WidgetLibraryState {
                 return
             } catch {
                 guard (try? refreshUnsent()) != nil, unsent[id] != nil else { return }
+                if isVoice, Task.isCancelled { return stopped(id, in: conversationID, asked: asked) }
                 unsent[id]?.reason = error.localizedDescription
                 try? saveUnsent(unsent)
             }
         }
+    }
+
+    private func stopped(_ id: UUID, in conversationID: UUID, asked: Bool) {
+        unsent[id]?.reason = "You stopped the upload."
+        unsent[id]?.stopped = true
+        try? saveUnsent(unsent)
+        // An earlier try may have got through with its answer lost: then it is sent, and the Hub's copy says so.
+        if asked { Task { try? await load(conversationID) } }
     }
 
     /// Your messages the Hub now has, as when it took one whose answer was lost, need no sending again.
@@ -1871,6 +1951,7 @@ enum WidgetLibraryState {
         guard (try? saveUnsent(remaining)) != nil else { return }
         for message in arrived {
             guard let sent = unsent.removeValue(forKey: message.id) else { continue }
+            voiceProgress[message.id] = nil
             let stillQueued = unsentFileIDs
             for attachment in sent.attachments {
                 let source = outgoingFileURL(for: attachment)
@@ -1920,6 +2001,7 @@ enum WidgetLibraryState {
         remaining[message.id] = nil
         try saveUnsent(remaining)
         unsent = remaining
+        voiceProgress[message.id] = nil
         let stillQueued = unsentFileIDs
         for attachment in kept.attachments where !stillQueued.contains(attachment.id.uuidString) {
             let file = outgoingFileURL(for: attachment)
@@ -1972,10 +2054,11 @@ enum WidgetLibraryState {
         try JSONEncoder().encode(messages).write(to: unsentURL, options: .atomic)
     }
 
-    /// A recording, sent as the Mac sends one: the audio with its transcript, under "Voice message".
-    func sendVoice(_ audio: URL, voice: LinkVoice, to conversation: some HubConversation) async throws {
-        try await send("", files: [OutgoingFile(url: audio, filename: "Voice message.caf", mediaType: "audio/x-caf",
-                                                            voice: voice)], to: conversation)
+    /// A recording, as the Mac sends one: the audio with its transcript, under "Voice message". It shows at once and
+    /// waits for `deliver`.
+    func queueVoice(_ audio: URL, voice: LinkVoice, to conversation: some HubConversation) throws -> UUID {
+        try queue("", files: [OutgoingFile(url: audio, filename: "Voice message.caf", mediaType: "audio/x-caf",
+                                           voice: voice)], to: conversation)
     }
 
     /// The file on this phone, downloaded from the Hub the first time it is asked for.
@@ -4882,7 +4965,8 @@ struct ChatView: View {
             }
             if recorder.phase != .idle, let thread = chats.thread(threadID) {
                 VoiceRecordingBar(recorder: recorder) { audio, voice in
-                    try await chats.sendVoice(audio, voice: voice, to: thread)
+                    let id = try chats.queueVoice(audio, voice: voice, to: thread)
+                    Task { await chats.deliver(id) }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 4)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
