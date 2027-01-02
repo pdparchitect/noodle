@@ -1608,10 +1608,10 @@ enum WidgetLibraryState {
         async let listings: Void = loadListings()
         guard case .bots(let bots) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         setAgents(pairing.keptPictures(bots))
-        // As the Hub lists them now, not as kept from before.
-        ApprovalNotifications.sync(self)
         // A Hub from before groups does not know the request; it has none to show.
         let listed = (try? await listGroups()) ?? []
+        // As the Hub lists them now, not as kept from before. After the bots on the person's Mac, which have questions too.
+        ApprovalNotifications.sync(self)
         async let faces: Void = fillPictures()
         let failure = await loadChats(bots: bots, groups: listed)
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
@@ -2763,7 +2763,9 @@ struct AgentsView: View {
         let showsAllSpaces = spaces.shown == .all
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
-        let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
+        // In every space, as the noodlet waits for the person and its bot is in none of them.
+        let questions = HostedQuestionEntry.listed(in: chats)
+        let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty || !questions.isEmpty
         let libraryShelves = showsLibrary ? LibraryItem.shelves(libraryItems) : []
         let waiting = showsLibrary ? libraryHubs.filter(\.loadingLibrary) : []
         return Group {
@@ -2778,7 +2780,9 @@ struct AgentsView: View {
                                 .font(.headline)
                                 .padding(.horizontal, 8)
                                 .padding(.top, 8)
-                            VStack(alignment: .leading, spacing: 10) { approvalRows(approvals, elsewhere: elsewhere, grants: grants) }
+                            VStack(alignment: .leading, spacing: 10) {
+                                approvalRows(approvals, questions: questions, elsewhere: elsewhere, grants: grants)
+                            }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 8)
                         }
@@ -2826,7 +2830,7 @@ struct AgentsView: View {
                 List {
                     if showsApprovals {
                         Section {
-                            approvalRows(approvals, elsewhere: elsewhere, grants: grants)
+                            approvalRows(approvals, questions: questions, elsewhere: elsewhere, grants: grants)
                         } header: {
                             ApprovalsHeader(listed: approvals, isDeciding: decidingSeveral, decide: decideSeveral)
                         }
@@ -3260,7 +3264,9 @@ struct AgentsView: View {
     /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
     /// for a while, each to stop. Tapping a call shows it in full to decide.
     @ViewBuilder
-    private func approvalRows(_ approvals: [ApprovalEntry], elsewhere: Int, grants: [ApprovalGrantEntry]) -> some View {
+    private func approvalRows(_ approvals: [ApprovalEntry], questions: [HostedQuestionEntry], elsewhere: Int,
+                              grants: [ApprovalGrantEntry]) -> some View {
+        ForEach(questions) { HostedQuestionRow(entry: $0) }
         ForEach(approvals) { entry in
             Button { decidingApproval = ApprovalChoice(entry: entry, listed: approvals) } label: { ApprovalListRow(entry: entry) }
                 .buttonStyle(.plain)
@@ -3516,6 +3522,12 @@ struct AgentsView: View {
             } else if let notice = hub.libraryState.discardMissingNoodlet(&opening) {
                 widgetNotice = notice
             }
+            return
+        }
+        if hub.hostedMembers.contains(where: { $0.id == route.conversation }) {
+            // A question of a bot on the person's Mac, answered in the list's Approvals.
+            opening = nil
+            navigation.close()
             return
         }
         guard let original = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }

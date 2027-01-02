@@ -106,6 +106,38 @@ struct ApprovalEntry: Identifiable {
     }
 }
 
+/// A permission question a noodlet has open on the person's Mac, which reached this phone through a Hub the bot is shared on.
+/// There is no conversation with that bot here to show it in.
+struct HostedQuestionEntry: Identifiable {
+    let chats: HubChats
+    let member: LinkHostedMember
+    let question: LinkNoodletPermission
+    var id: UUID { question.id }
+
+    /// Each question once: one the Mac itself sent shows in its bot's conversation, and several Hubs may pass on the same.
+    @MainActor static func listed(in hubs: [HubChats]) -> [HostedQuestionEntry] {
+        var seen = Set(hubs.filter(\.isConnected).flatMap(\.agents).flatMap { $0.permissionQuestions ?? [] }.map(\.id))
+        return hubs.filter(\.isConnected).flatMap { chats in
+            chats.hostedMembers.flatMap { member in
+                (member.permissionQuestions ?? []).filter { seen.insert($0.id).inserted }
+                    .map { HostedQuestionEntry(chats: chats, member: member, question: $0) }
+            }
+        }
+    }
+}
+
+struct HostedQuestionRow: View {
+    let entry: HostedQuestionEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(entry.member.draft.name) on your Mac").font(.subheadline.weight(.semibold))
+            NoodletPermissionCard(chats: entry.chats, botID: entry.member.id, question: entry.question)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// What a tap on a held call opens: the call, and those the list showed with it, which its sheet can decide together. One
 /// opened from a notification comes alone, as the person has not seen the others.
 struct ApprovalChoice: Identifiable {
@@ -195,9 +227,17 @@ enum ApprovalNotifications {
         let questions = chats.agents.filter { $0.owner == nil && $0.archivedAt == nil }.flatMap { bot in
             (bot.permissionQuestions ?? []).map { (bot, $0) }
         }
-        let changes = LinkApproval.changes(listed: entries.map(\.approval), known: known, questions: questions.map { $0.1 })
+        let hosted = chats.hostedMembers.flatMap { member in (member.permissionQuestions ?? []).map { (member, $0) } }
+        let changes = LinkApproval.changes(listed: entries.map(\.approval), known: known, questions: questions.map { $0.1 } + hosted.map { $0.1 })
         let topic = PushTopic.topic(for: chats.pairing)
-        for (bot, question) in questions where !question.macOnly && !known.contains(question.id) {
+        // The Mac and a Hub can both tell of one question: it is announced once, and stays while either still has it.
+        let elsewhere = AppBadge.pendingApprovals(besides: directory)
+        for (member, question) in hosted where !question.macOnly && !known.contains(question.id) && !elsewhere.contains(question.id) {
+            let content = HeldCallNotification.permission(question, member: member, topic: topic)
+            let identifier = LinkApproval.notificationIdentifier(question.id)
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+        }
+        for (bot, question) in questions where !question.macOnly && !known.contains(question.id) && !elsewhere.contains(question.id) {
             let content = HeldCallNotification.permission(question, bot: bot, topic: topic)
             let identifier = LinkApproval.notificationIdentifier(question.id)
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
@@ -207,7 +247,7 @@ enum ApprovalNotifications {
             let content = HeldCallNotification.content(approval, botID: entry.bot.id, botName: entry.bot.draft.name, topic: topic)
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: approval.notificationIdentifier, content: content, trigger: nil))
         }
-        Task { await HeldCallNotification.remove(changes.gone) }
+        Task { await HeldCallNotification.remove(changes.gone.subtracting(elsewhere)) }
         guard changes.pending != AppBadge.pendingApprovals(in: directory) else { return }
         AppBadge.setPendingApprovals(changes.pending, in: directory)
         let hubs = directory.deletingLastPathComponent()

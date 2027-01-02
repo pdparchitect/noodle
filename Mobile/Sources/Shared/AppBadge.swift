@@ -42,8 +42,19 @@ enum AppBadge {
     /// folder until it has heard, but no longer counts.
     static func count(hubs: URL) -> Int {
         let folders = (try? FileManager.default.contentsOfDirectory(at: hubs, includingPropertiesForKeys: nil)) ?? []
-        return folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("hub.json").path) }
-            .reduce(0) { $0 + unread(in: $1).count + pendingApprovals(in: $1).count }
+        let joined = folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("hub.json").path) }
+        // A Mac's question can come from the Mac itself and through a Hub, and counts once.
+        let held = joined.reduce(into: Set<UUID>()) { $0.formUnion(pendingApprovals(in: $1)) }
+        return joined.reduce(held.count) { $0 + unread(in: $1).count }
+    }
+
+    /// What waits for the person on the other Hubs beside this one's folder.
+    static func pendingApprovals(besides directory: URL) -> Set<UUID> {
+        let hubs = directory.deletingLastPathComponent()
+        let folders = (try? FileManager.default.contentsOfDirectory(at: hubs, includingPropertiesForKeys: nil)) ?? []
+        return folders.filter { $0.lastPathComponent != directory.lastPathComponent
+            && FileManager.default.fileExists(atPath: $0.appendingPathComponent("hub.json").path) }
+            .reduce(into: []) { $0.formUnion(pendingApprovals(in: $1)) }
     }
 
     /// Word of a reply came: its conversation waits unread. The icon's new number, or nil when the
