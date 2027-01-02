@@ -492,6 +492,10 @@ struct LocalRuntimeTests {
         try await runtime.updateGroup(group, to: draft)
         #expect(runtime.groups.first?.draft.name == "Renamed")
         #expect(runtime.groups.first?.archiveAt == nil)
+        draft.name = "Kept"
+        draft.archiveSchedule = .never
+        try await runtime.updateGroup(group, to: draft)
+        #expect(runtime.groups.first?.draft.name == "Kept")
     }
 
     /// New Group waits for a bot, as on the Mac: it is offered once this PC or a joined Hub has one.

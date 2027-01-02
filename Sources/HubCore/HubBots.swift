@@ -888,7 +888,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// A command is for the keeper. A resolved date is only for the keeper's copy.
     private func checkArchive(_ draft: LinkGroupDraft, keptAs: UUID?) throws {
-        guard draft.archiveSchedule == nil || schedulesGroupArchive else {
+        guard schedulesGroupArchive || draft.archiveSchedule == nil || draft.archiveSchedule == .never else {
             throw LinkError("This Hub doesn’t support automatic archiving.")
         }
         if let keptAs {
