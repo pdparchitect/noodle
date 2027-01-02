@@ -1856,7 +1856,8 @@ enum WidgetLibraryState {
     }
 
     func tryAgain(_ message: LinkMessage) async {
-        guard canTryAgain(message) else { return }
+        // Another window may have deleted it: saving what this one remembers would bring it back.
+        guard (try? refreshUnsent()) != nil, canTryAgain(message), unsent[message.id] != nil else { return }
         unsent[message.id]?.stopped = nil
         try? saveUnsent(unsent)
         await deliver(message.id, pauses: [.zero])
