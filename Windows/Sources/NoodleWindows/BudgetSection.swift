@@ -46,7 +46,7 @@ import WinUI
         for choice in TokenLimit.Unit.allCases { unit.items.append(choice.name(count: 2)) }
         unit.selectedIndex = Int32(TokenLimit.Unit.allCases.firstIndex(of: saved?.unit ?? .weeks) ?? 0)
         for box in [tokens, length] { box.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.changed?() } } }
-        (Xaml.find(root, "Reset") as Button).click.addHandler { [weak self] _, _ in
+        Xaml.onClick(root, "Reset") { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 try? self.runtime.resetBudget(for: self.bot)

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A conversation no longer opens blank when its newest messages have pictures or cards that are still loading.
 - The share button on a noodlet’s card is easy to see on any picture.
 - Sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.
 

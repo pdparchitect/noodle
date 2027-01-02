@@ -1507,6 +1507,7 @@ import Observation
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
+        let stamp = repository.messagesStamp(conversationID: local)
         let existing = try await repository.readMessages(conversationID: local)
         if revisitCards { try await refreshToolRequests(in: thread, messages: existing) }
         var known = Set(existing.map(\.id))
@@ -1581,7 +1582,13 @@ import Observation
             latest = message.createdAt
             if copy.author == .user || (copy.author == .system && message.quietArchiveNotice != true) { arrived.append(copy) }
         }
-        if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
+        if !copies.isEmpty {
+            let order = page.messages.map(\.id), countsPositions = kept || !members.isEmpty
+            try await Task.detached { [copies] in
+                if countsPositions { try repository.append(contentsOf: copies) }
+                else { try repository.append(copies, ordered: order, to: local, known: (existing, stamp)) }
+            }.value
+        }
         if !delivered.isEmpty {
             try await Task.detached { [delivered] in try repository.markDelivered(conversationID: local, messageIDs: delivered) }.value
         }
