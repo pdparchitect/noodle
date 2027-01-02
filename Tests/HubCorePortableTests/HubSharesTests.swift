@@ -28,6 +28,33 @@ import XCTest
         return (bots, repository, owner, agent)
     }
 
+    /// A paired device shows a pause as the Hub words it, so the reason has to change there too. What to sign in to is its owner's.
+    func testADeviceIsToldWhenABotPausedOnUsageIsSignedOut() async throws {
+        let hub = try TestHub(self)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let owner = try hub.access.addUser(named: "Ada")
+        hub.access.move(owner, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex"), for: owner)
+        try hub.bots.start()
+        hub.runtime.checkSignIn = { _ in false }
+        let process = try XCTUnwrap(hub.processes().last)
+        process.snapshot.phase = .failed
+        process.snapshot.failure = .usageLimit
+        process.snapshot.usageResetsAt = Date().addingTimeInterval(86_400)
+        process.launch.onSnapshot(process.snapshot)
+        XCTAssertEqual(try hub.bots.bots(for: owner).first?.pause?.summary, "Paused: usage limit reached")
+        let agents = try hub.repository.loadAgents()
+        hub.runtime.reconcile(agents: agents, repository: hub.repository)
+        for _ in 0..<20 { await Task.yield() }
+        let pause = try XCTUnwrap(hub.bots.bots(for: owner).first?.pause)
+        XCTAssertEqual(pause.summary, "Paused: sign-in needed")
+        XCTAssertTrue(pause.detail?.contains("Codex") == true)
+        XCTAssertTrue(pause.kickable)
+        let agent = try XCTUnwrap(agents.first { $0.id == bot.id })
+        XCTAssertEqual(hub.bots.pause(of: agent, forOwner: false), LinkBotPause(summary: "Paused"), "A guest learns nothing of the login")
+    }
+
     func testHubAndOwnerSeeLoginAndOnlyOwnersChatGetsTheNotice() throws {
         let hub = try TestHub(self)
         let plan = try hub.access.addPlan(named: "Family")
