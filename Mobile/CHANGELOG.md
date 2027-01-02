@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- A notification of a call that waits for you shows its input exactly as it will run, and has Approve only when all of it fits. Open a longer one to read and decide.
+- Approve All is there only when the list shows each of the calls in full, and a call you open says how many values it has.
 - A conversation no longer opens blank when its newest messages have pictures or cards that are still loading.
 - The share button on a noodlet’s card is easy to see on any picture.
 - Sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.

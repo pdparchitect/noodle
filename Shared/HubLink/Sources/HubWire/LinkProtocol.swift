@@ -2233,6 +2233,9 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
     /// The input as one line per value, for the person to read before deciding.
     public var inputLines: [(name: String, value: String)] { CallText.lines(of: input) }
 
+    /// The whole call on its row in a list, after the tool; nil when it does not fit.
+    public var wholeRow: String? { CallText.row(tool: tool, providerTitle: providerTitle, input: input) }
+
     /// What a notification says of it, and whether it may be approved there.
     public func notice(from botName: String) -> ApprovalNotice {
         ApprovalNotice(tool: tool, providerTitle: providerTitle, input: input, reason: reason, botName: botName)

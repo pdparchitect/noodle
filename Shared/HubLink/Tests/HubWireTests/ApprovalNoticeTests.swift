@@ -85,6 +85,19 @@ final class ApprovalNoticeTests: XCTestCase {
         XCTAssertTrue(try notice(["a": "Grüße 👍🏽 ❤️ 👨‍👩‍👧"]).canApprove)
     }
 
+    func testARowIsTheWholeCallOnlyWithOneShortValue() {
+        func row(_ input: String, tool: String = "delete_comment") -> String? {
+            LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Linear", tool: tool, input: input, reason: "r", createdAt: Date()).wholeRow
+        }
+        XCTAssertEqual(row(#"{"id":"NOO-412"}"#), "id: NOO-412")
+        XCTAssertEqual(row(#"{"id":""}"#), "id: (empty)")
+        XCTAssertEqual(row("{}"), "")
+        XCTAssertEqual(row(#"{"body":"**All**\nof it"}"#), "body: **All** ⏎ of it")
+        for more in [#"{"a":"1","b":"2"}"#, #"{"id":"\#(String(repeating: "x", count: 60))"}"#, #"{"id":"x\u202ey"}"#, "no JSON"] { XCTAssertNil(row(more), more) }
+        XCTAssertNil(CallText.count(of: 1))
+        XCTAssertEqual(CallText.count(of: 5), "5 values")
+    }
+
     func testAnInputThatSaysMoreThanItsValuesHasNoApprove() {
         XCTAssertTrue(notice(#"{"a":"1"}"#).canApprove)
         XCTAssertTrue(notice(#"{"a":"https:\/\/a.example"}"#).canApprove)

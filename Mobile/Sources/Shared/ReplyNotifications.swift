@@ -147,6 +147,8 @@ enum ReplyNotification {
 /// ID where a reply's ping names its conversation, so the extension asks the Hub which it is.
 enum HeldCallNotification {
     static let category = "approval"
+    /// A call the notification cannot show in full has no Approve: a tap opens it to read.
+    static let longCategory = "approval-long"
     static let permissionCategory = "noodlet-permission"
 
     /// Permission is decided in the conversation, never by an approval action on the lock screen.
@@ -181,11 +183,10 @@ enum HeldCallNotification {
     static func content(_ approval: LinkApproval, botID: UUID, botName: String, topic: String) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = botName
-        content.subtitle = "Asks to run \(approval.tool) on \(approval.providerTitle)"
-        let input = approval.inputLines.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
-        content.body = MessageSegment.notificationText([input, approval.reason].filter { !$0.isEmpty }.joined(separator: "\n"))
+        let notice = approval.notice(from: botName)
+        content.body = notice.text
         content.sound = .default
-        content.categoryIdentifier = category
+        content.categoryIdentifier = notice.canApprove ? category : longCategory
         content.threadIdentifier = approval.conversationID.uuidString
         content.userInfo = [LinkPush.topicField: topic, LinkPush.conversationField: approval.conversationID.uuidString,
                             approvalKey: approval.id.uuidString, botKey: botID.uuidString]

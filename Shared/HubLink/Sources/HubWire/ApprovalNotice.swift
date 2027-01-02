@@ -22,6 +22,8 @@ public struct ApprovalNotice: Equatable, Sendable {
     /// Of a longer one, and of the bot's reason, this many characters are shown. Of the tool and its service only so many
     /// that they take three lines of 28 characters at most, wherever the lines break, and the next says to open it.
     static let shown = 300, shownReason = 200, shownTool = 28, shownService = 24
+    /// A list shows a call in full on its row only up to this much of it, as on a phone that is two lines.
+    static let longestRow = 60
 
     public init(tool: String, providerTitle: String, input: String, reason: String, botName: String) {
         let (values, isWhole) = CallText.read(input)
@@ -44,6 +46,20 @@ public struct ApprovalNotice: Equatable, Sendable {
 
 /// The words of a call, with nothing left out that a person could not see.
 public enum CallText {
+    /// What follows the tool on a call's row in a list when that is the whole call: one short value under its name, or
+    /// nothing. Nil for any other, of which a row shows the start. Several calls are approved at once only where each has one.
+    public static func row(tool: String, providerTitle: String, input: String) -> String? {
+        guard input.utf8.count <= 4 * ApprovalNotice.longestRow else { return nil }
+        let notice = ApprovalNotice(tool: tool, providerTitle: providerTitle, input: input, reason: "", botName: "")
+        let values = read(input).values
+        guard notice.canApprove, values.count <= 1 else { return nil }
+        let text = values.first.map { "\($0.name): \($0.value.isEmpty ? "(empty)" : line($0.value))" } ?? ""
+        return "\(tool) \(text)".utf8.count <= ApprovalNotice.longestRow ? text : nil
+    }
+
+    /// How much there is to read, above a call of several values, so nobody takes the first for all of it.
+    public static func count(of values: Int) -> String? { values > 1 ? "\(values) values" : nil }
+
     /// The input as one line per value, for the person to read before deciding. One that is no JSON object is shown as it is.
     public static func lines(of input: String) -> [(name: String, value: String)] {
         read(input).values.map { (visible($0.name), visible($0.value)) }
