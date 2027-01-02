@@ -72,7 +72,7 @@ struct BotActivityLink: View {
             Button { open = true } label: {
                 LabeledContent {
                     HStack(spacing: 6) {
-                        if bot.isWorking { Text("Working") }
+                        if chats.phase(of: bot) == .working { Text("Working") }
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
