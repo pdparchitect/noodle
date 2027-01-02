@@ -239,6 +239,8 @@ public final class AgentRuntimeCoordinator {
     public enum Hold: Int, CaseIterable, Sendable {
         /// Someone suspended the bot for a while; it says so before any limit.
         case suspension
+        /// On a Hub, its owner's plan does not lend what it runs on.
+        case plan
         /// On a Hub, its owner used up their plan's tokens.
         case planLimit
         /// It used up its own spending budget.

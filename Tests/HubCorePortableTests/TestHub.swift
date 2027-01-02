@@ -22,10 +22,15 @@ import XCTest
     var notifications = 0
     func notify(immediately: Bool) -> UUID { notifications += 1; return UUID() }
     func promoteNotification(_ id: UUID) {}
-    func heartbeat() {}
-    func wake() {}
+    /// How often it was given a turn without a message.
+    var woken = 0
+    func heartbeat() { woken += 1 }
+    func wake() { woken += 1 }
     func organize() {}
 }
+
+/// The runtime's time, for what it does only hours later.
+@MainActor final class TestClock { var now = Date() }
 
 /// The Hub engine without any Mac services. A device talks to it over loopback QUIC.
 @MainActor final class TestHub {
@@ -40,7 +45,7 @@ import XCTest
     let processes: () -> [StandInProcess]
 
     init(_ test: XCTestCase, applets: (any HubNoodletRunning)? = nil, push: (any CallPushTransport)? = nil,
-         pushes: (any HubPushPublisher)? = nil, alerts: (any CallPushTransport)? = nil, separatePins: Bool = false) throws {
+         pushes: (any HubPushPublisher)? = nil, alerts: (any CallPushTransport)? = nil, separatePins: Bool = false, clock: TestClock? = nil) throws {
         let root = root
         test.addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let suite = "TestHub.\(UUID())"
@@ -54,7 +59,7 @@ import XCTest
                                               launched.append(process)
                                               return process
                                           },
-                                          inspectHost: { _ in throw CancellationError() })
+                                          inspectHost: { _ in throw CancellationError() }, now: { clock?.now ?? Date() })
         repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Hub"), handlesToolRequests: true)
         try repository.prepare()
         access = HubAccess(url: root.appendingPathComponent("access.json"))

@@ -298,6 +298,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.remoteAgentIDs.formUnion(agents.map(\.id).filter { access.host(ofBot: $0) != nil })
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
+        applyPlans(agents)
         loadBudgets()
         // As in NoodleStore, appendNotice targets only the owner's direct conversation, never a guest or group.
         runtime.onHarnessSwitch = { [weak self] id, line in
@@ -341,6 +342,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 self.budgets?.checkExpired()
                 if let agents = try? self.repository.loadAgents() {
                     self.applySuspensions(agents)
+                    self.applyPlans(agents)
                     self.runtime.reconcile(agents: agents, repository: self.repository)
                 }
                 self.runtime.checkHeartbeats()
@@ -506,6 +508,35 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func applySuspensions(_ agents: [AgentRecord]) {
         guard appliesSuspensions else { return }
         let released = runtime.hold(AgentRecord.suspensions(of: agents.filter { access.host(ofBot: $0.id) == nil }), for: .suspension)
+        guard running || watching else { return }
+        for agent in agents where released.contains(agent.id) && agent.archivedAt == nil { runtime.start(agent: agent, repository: repository) }
+    }
+
+    /// When each bot here was first seen running on what its owner's plan does not lend.
+    private var unlentSince: [UUID: Date] = [:]
+    static let unlentGrace: TimeInterval = 5
+
+    /// Holds the bots here whose owner's plan does not lend the harness or model they run on, as after it changed or they
+    /// moved to another, and starts again those it lends again, which then read what came meanwhile. One that runs is held
+    /// only once that has lasted a moment, as an admin may take a harness out of a plan and put it back while editing it.
+    func applyPlans(_ agents: [AgentRecord], now: Date = Date()) {
+        guard !access.isPersonal else { return }
+        let users = Dictionary(uniqueKeysWithValues: access.users.map { ($0.id, $0) })
+        var unlent: [UUID: Date] = [:], held: [UUID: String] = [:]
+        for agent in agents where agent.harnessIdentifier != nil && access.host(ofBot: agent.id) == nil {
+            // Suspending someone stops their bots in its own way.
+            guard let owner = access.owner(ofBot: agent.id).flatMap({ users[$0] }), !owner.isSuspended, !lendsBot(agent, to: owner) else { continue }
+            let since = unlentSince[agent.id] ?? now
+            unlent[agent.id] = since
+            guard !running && !watching || runtime.heldAgents[agent.id] != nil || now.timeIntervalSince(since) >= Self.unlentGrace else { continue }
+            held[agent.id] = "Its owner’s plan does not lend this bot’s harness or model."
+        }
+        unlentSince = unlent
+        for call in Array(calls.values) where held[call.agentID] != nil {
+            let own = access.owner(ofBot: call.agentID) == call.userID
+            finish(call, failure: own ? "Your plan no longer includes what this bot runs on." : "This bot cannot take calls right now.", hangingUp: true)
+        }
+        let released = runtime.hold(held, for: .plan)
         guard running || watching else { return }
         for agent in agents where released.contains(agent.id) && agent.archivedAt == nil { runtime.start(agent: agent, repository: repository) }
     }

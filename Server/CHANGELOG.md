@@ -16,6 +16,7 @@
 ### Fixed
 
 - A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+- When someone’s plan no longer includes what their bot runs on, the bot now really stops, also for planned wake-ups and heartbeats. Once the plan includes it again, the bot starts by itself and reads what came meanwhile.
 
 ## [0.30.0] - 2027-01-02
 
