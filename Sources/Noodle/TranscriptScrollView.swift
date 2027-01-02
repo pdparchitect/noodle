@@ -20,6 +20,7 @@ private struct TranscriptGeometry: Equatable {
     let contentHeight: CGFloat
     let containerHeight: CGFloat
     let farFromEnd: Bool
+    let visibleHeight: CGFloat
 }
 
 /// Records geometry without publishing a SwiftUI update for every scrolled pixel.
@@ -28,6 +29,9 @@ private final class TranscriptViewportRecorder {
     var lastUserViewport: TranscriptViewport?
     /// Whether the last scroll asked for anchored its row at the leading side rather than the middle.
     var anchorsLeading = false
+    /// How far the end of the last row is below the top of what is shown; nil while that row is not built.
+    var endOfRows: CGFloat?
+    var viewportHeight: CGFloat = 0
     init(_ viewport: TranscriptViewport) { self.viewport = viewport }
 }
 
@@ -94,6 +98,9 @@ struct TranscriptScrollView<Content: View>: View {
     /// Changes only when that distance is crossed, not for every scrolled pixel.
     @State private var farFromEnd: Bool
     @State private var isNarrow = false
+    /// Whether nothing of any message is in view.
+    @State private var isBlank = false
+    @State private var timesBlank = 0
     @Environment(\.colorScheme) private var colorScheme
 
     init(initialViewport: TranscriptViewport, lastMessageID: UUID?, lastMessageIsFromUser: Bool,
@@ -124,6 +131,7 @@ struct TranscriptScrollView<Content: View>: View {
                 content
                 // Clearance above the overlaid composer, not an anchor message.
                 Color.clear.frame(height: bottomOverlayHeight + 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { viewportRecorder.endOfRows = $0 }
                     .id(TranscriptScrollTarget.bottom)
             }
             .scrollTargetLayout()
@@ -181,10 +189,12 @@ struct TranscriptScrollView<Content: View>: View {
                 viewport: TranscriptViewport(offset: metrics.offset, isAtBottom: metrics.isAtBottom),
                 contentHeight: geometry.contentSize.height,
                 containerHeight: geometry.containerSize.height,
-                farFromEnd: metrics.isFarFromEnd
+                farFromEnd: metrics.isFarFromEnd,
+                visibleHeight: geometry.visibleRect.height
             )
         } action: { _, updated in
             viewportRecorder.viewport = updated.viewport
+            viewportRecorder.viewportHeight = updated.visibleHeight
             if farFromEnd != updated.farFromEnd { farFromEnd = updated.farFromEnd }
             // A later layout change must not be mistaken for a user scroll.
             if userIsScrolling, followsLatest != updated.viewport.isAtBottom {
@@ -196,6 +206,16 @@ struct TranscriptScrollView<Content: View>: View {
             // Never write ScrollPosition here: native identity anchoring handles
             // reflow without a geometry -> corrective scroll -> geometry loop.
         }
+        // SwiftUI can lose a lazy stack's rows when several at its end grow after they showed, as loading pictures and cards
+        // do: the transcript is at its end, and nothing of it is drawn until it is scrolled (#951). So it is scrolled, and
+        // back. Only then: one that shows any part of a message, or was scrolled away from its end, never moves here.
+        .onScrollTargetVisibilityChange(idType: TranscriptScrollTarget.self, threshold: 0.0001) { shown in
+            let blank = !shown.contains { $0 != .bottom }
+            guard isBlank != blank else { return }
+            isBlank = blank
+            if blank { timesBlank += 1 }
+        }
+        .task(id: timesBlank) { await bringRowsBack() }
         .onScrollPhaseChange { oldPhase, newPhase in
             let wasUserScrolling = oldPhase != .idle && oldPhase != .animating
             let isUserScrolling = newPhase != .idle && newPhase != .animating
@@ -291,6 +311,33 @@ struct TranscriptScrollView<Content: View>: View {
     private func scroll(to target: TranscriptScrollTarget, at edge: VerticalEdge) {
         viewportRecorder.anchorsLeading.toggle()
         position.scrollTo(id: target, anchor: UnitPoint(x: viewportRecorder.anchorsLeading ? 0 : 0.5, y: edge == .top ? 0 : 1))
+    }
+
+    private var mayReturnToEnd: Bool { followsLatest && !userIsScrolling && !Task.isCancelled }
+
+    /// A move of some distance makes the stack build its rows again. Which distance does varies, so the next one is tried
+    /// while nothing shows or the stack still counts twice what grew, which leaves space below the last message.
+    private func bringRowsBack() async {
+        guard timesBlank > 0 else { return }
+        // Opening and switching conversations pass through a moment without rows.
+        try? await Task.sleep(for: .milliseconds(60))
+        guard isBlank, lastMessageID != nil, didRestoreInitialViewport else { return }
+        for distance: CGFloat in [300, 1_200, 500, 2_400, 900, 200] {
+            guard mayReturnToEnd else { return }
+            position.scrollTo(y: max(0, viewportRecorder.viewport.offset - distance))
+            try? await Task.sleep(for: .milliseconds(40))
+            guard mayReturnToEnd else { return }
+            scroll(to: .bottom, at: .bottom)
+            try? await Task.sleep(for: .milliseconds(80))
+            let space = abs((viewportRecorder.endOfRows ?? .infinity) - viewportRecorder.viewportHeight)
+            if !isBlank, viewportRecorder.viewport.isAtBottom, space < 2 { break }
+        }
+        // The rows built again can grow once more.
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard mayReturnToEnd else { return }
+            if !viewportRecorder.viewport.isAtBottom { scroll(to: .bottom, at: .bottom) }
+        }
     }
 
     private func readingViewport() -> TranscriptViewport {
