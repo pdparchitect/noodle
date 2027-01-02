@@ -159,6 +159,19 @@ enum HeldCallNotification {
                             approvalKey: question.id.uuidString]
         return content
     }
+
+    /// The same of a bot on the person's Mac, which has no conversation with them on this Hub: answered in Approvals.
+    static func permission(_ question: LinkNoodletPermission, member: LinkHostedMember, topic: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = member.draft.name
+        content.body = "“\(question.title)” is asking for permission on your Mac. Open Noodle to answer."
+        content.sound = .default
+        content.categoryIdentifier = permissionCategory
+        content.threadIdentifier = member.id.uuidString
+        content.userInfo = [LinkPush.topicField: topic, LinkPush.conversationField: member.id.uuidString,
+                            approvalKey: question.id.uuidString]
+        return content
+    }
     static let approveAction = "approve", declineAction = "decline"
     static let approvalKey = "approval", botKey = "bot"
 
@@ -179,14 +192,23 @@ enum HeldCallNotification {
 
     /// The held call a Hub's ping names, and its bot; nil when the ping is a reply's, or the Hub cannot be reached.
     @MainActor static func held(for route: NotificationRoute, hubs: URL) async -> UNMutableNotificationContent? {
-        guard let directory = PushTopic.directory(of: route.topic, in: hubs),
-              case .bots(let bots)? = try? await HubPairing(directory: directory, deviceName: "").request(.bots) else { return nil }
+        guard let directory = PushTopic.directory(of: route.topic, in: hubs) else { return nil }
+        let pairing = HubPairing(directory: directory, deviceName: "")
+        guard case .bots(let bots)? = try? await pairing.request(.bots) else { return nil }
         for bot in bots where bot.owner == nil {
             if let question = bot.permissionQuestions?.first(where: { $0.id == route.conversation && !$0.macOnly }) {
                 return permission(question, bot: bot, topic: route.topic)
             }
             if let approval = bot.approvals.first(where: { $0.id == route.conversation }) {
                 return content(approval, botID: bot.id, botName: bot.draft.name, topic: route.topic)
+            }
+        }
+        // A reply's ping names a conversation, which needs no second question to the Hub.
+        guard !bots.contains(where: { $0.conversationID == route.conversation }),
+              case .hostedMembers(let members)? = try? await pairing.request(.hostedMembers) else { return nil }
+        for member in members {
+            if let question = member.permissionQuestions?.first(where: { $0.id == route.conversation && !$0.macOnly }) {
+                return permission(question, member: member, topic: route.topic)
             }
         }
         return nil

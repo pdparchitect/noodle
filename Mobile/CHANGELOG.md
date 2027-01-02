@@ -5,6 +5,7 @@
 ### Added
 
 - A bot’s page has Activity, next to Tools, to see what the bot is doing on its Hub.
+- When a noodlet on your Mac asks for permission, you can answer in Approvals, also when this iPhone reaches the bot only through a Hub you share it on. Turn it on for that Hub in Noodle on the Mac.
 
 ### Fixed
 

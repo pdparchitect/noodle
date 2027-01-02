@@ -23,7 +23,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         lock.withLock { pending = (content, contentHandler) }
         Task { @MainActor in
             // The Hub pings a call a bot holds under the call's own ID: it shows as that call, with Approve and Decline.
-            if let held = await HeldCallNotification.held(for: route, hubs: hubs) { return self.finish(holding: held, route: route, hubs: hubs) }
+            if let held = await HeldCallNotification.held(for: route, hubs: hubs) {
+                // The Mac and a Hub can both ping one question: the second takes the first's place, without a sound.
+                if let directory = PushTopic.directory(of: route.topic, in: hubs),
+                   AppBadge.pendingApprovals(besides: directory).contains(route.conversation) {
+                    await HeldCallNotification.remove([route.conversation])
+                    held.sound = nil
+                    held.interruptionLevel = .passive
+                }
+                return self.finish(holding: held, route: route, hubs: hubs)
+            }
             let reply = await ReplyNotification.content(for: route, hubs: hubs)
             // As a message from the bot, with its picture, which also has the share sheet suggest the conversation.
             var intent: INSendMessageIntent?
