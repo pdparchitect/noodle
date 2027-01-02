@@ -158,6 +158,8 @@ public final class AgentRuntimeCoordinator {
     public private(set) var installationErrors: [HarnessProvider: String] = [:]
     private(set) var snapshots: [UUID: AgentRuntimeSnapshot] = [:] {
         didSet {
+            latestSnapshots = snapshots
+            snapshotRevisions.changed(from: oldValue, to: snapshots)
             activity.recordSnapshots(snapshots.filter { oldValue[$0.key] != $0.value })
             for (id, snapshot) in snapshots where snapshot.phase == .failed
                 && (oldValue[id]?.phase != .failed || oldValue[id]?.detail != snapshot.detail) {
@@ -172,6 +174,9 @@ public final class AgentRuntimeCoordinator {
             updateSleepAssertion()
         }
     }
+    /// The same, for `snapshot(for:)`, which observes only its own bot.
+    @ObservationIgnored private var latestSnapshots: [UUID: AgentRuntimeSnapshot] = [:]
+    @ObservationIgnored private let snapshotRevisions = ObservedRevisions()
     public private(set) var preventIdleSleepWhileWorking: Bool
     public private(set) var heartbeatConfiguration: AgentHeartbeatConfiguration
     /// How many days apart a bot with old tasks is asked to look through them; 0 is never.
@@ -1156,7 +1161,8 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func snapshot(for agentID: UUID) -> AgentRuntimeSnapshot {
-        snapshots[agentID] ?? AgentRuntimeSnapshot(
+        snapshotRevisions.read(agentID)
+        return latestSnapshots[agentID] ?? AgentRuntimeSnapshot(
             agentID: agentID,
             phase: .offline,
             detail: "Not started"
