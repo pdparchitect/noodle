@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The share button on a noodlet’s card is easy to see on any picture.
+- Sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.
+
 ## [0.79.0] - 2027-01-02
 
 ### Added

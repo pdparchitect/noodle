@@ -68,7 +68,8 @@ import NoodleCore
         guard !admin || user.isAdmin else { throw LinkError("Only a Hub admin can list all shares.") }
         return copies.compactMap { copy in
             guard admin || copy.permits(user.id) else { return nil }
-            var item = LinkKeptNoodlet(id: copy.id, manifest: copy.manifest, hasControls: copy.hasControls)
+            var item = LinkKeptNoodlet(id: copy.id, manifest: copy.manifest, pictureRevision: pictureStart(of: copy, 4) == nil ? nil : copy.revision,
+                                       hasControls: copy.hasControls)
             let mine = copy.owner == user.id
             let name = access.users.first { $0.id == copy.owner }?.name ?? copy.ownerName
             item.share = .init(ownerID: copy.owner, ownerName: name, sourceID: copy.source,
@@ -80,6 +81,21 @@ import NoodleCore
     private func folder(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString) }
     private func archive(_ copy: Copy) -> URL { folder(copy.id).appendingPathComponent(copy.revision) }
     private func indexed(_ copy: Copy) -> URL { folder(copy.id).appendingPathComponent(copy.revision + ".files") }
+    /// The picture the author put in the noodlet. None is ever taken of the owner's own, which can show what they entered.
+    func picture(of copy: Copy) -> Data? {
+        let limit = 4 << 20
+        guard let data = pictureStart(of: copy, limit + 1), data.count <= limit else { return nil }
+        return data
+    }
+
+    /// Its first bytes, if it is a PNG: a listing only needs to know that there is one.
+    private func pictureStart(of copy: Copy, _ count: Int) -> Data? {
+        guard let file = try? NoodletPath.open("preview.png", in: indexed(copy).appendingPathComponent("Package")) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: count), data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
+        return data
+    }
+
     func open(_ copy: Copy) throws -> FileHandle { try FileHandle(forReadingFrom: archive(copy)) }
 
     func update(_ request: AppletRequest, of copy: Copy) async throws -> AppletResponse {

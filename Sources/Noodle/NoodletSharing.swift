@@ -108,6 +108,8 @@ struct NoodletTransfer: Sendable {
         self.refresh = refresh
     }
 
+    static func away(_ name: String) -> String { "Can’t reach \(name). Check that it’s running and try again." }
+
     static func refusal(_ allowed: Bool?) -> String? {
         switch allowed {
         case nil: "Update this Hub to share noodlets with people."
@@ -188,13 +190,15 @@ private struct NoodletAudience: View {
     @State private var everyone = false
     @State private var selected = Set<UUID>()
     @State private var includeData = false
+    @State private var asked = false
     @State private var ready = false
     @State private var progress: Double?
     @State private var problem: String?
     @State private var confirming = false
     @State private var attempt = 0
 
-    private var refusal: String? { NoodletDestination.refusal(hub.pairing.status?.acceptsNoodlets) }
+    /// Nothing until the Hub was asked: what it last said may be from before it knew sharing, or from before it was away.
+    private var refusal: String? { asked && !hub.pairing.isUnreachable ? NoodletDestination.refusal(hub.pairing.status?.acceptsNoodlets) : nil }
     private var canSave: Bool {
         if removingOnly { return LinkNoodletSharing.narrows(Array(selected), from: copy?.share?.people) }
         return updating || everyone || !selected.isEmpty
@@ -263,9 +267,15 @@ private struct NoodletAudience: View {
 
     private func load() async {
         guard !ready, !item.isPrivate else { return }
-        await hub.pairing.refresh(quietly: true)
-        guard !Task.isCancelled, refusal == nil || managing else { return }
         problem = nil
+        await hub.pairing.refresh(quietly: true)
+        guard !Task.isCancelled else { return }
+        asked = true
+        if hub.pairing.isUnreachable {
+            problem = NoodletDestination.away(hub.name)
+            return
+        }
+        guard refusal == nil || managing else { return }
         do {
             copy = try await currentCopy()
             guard !managing || copy != nil else { throw LinkError("You no longer own this copy.") }

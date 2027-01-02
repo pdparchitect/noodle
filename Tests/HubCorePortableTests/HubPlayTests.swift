@@ -626,6 +626,36 @@ extension HubPlayTests {
         await rejects(guest, .ownNoodlet(id: kept))
     }
 
+    /// The author's own picture comes along with the copy, and only those who may use the copy get it.
+    func testASharedCopyShowsTheAuthorsPicture() async throws {
+        let hub = try TestHub(self, applets: Runner())
+        try await hub.start()
+        let ada = try hub.access.addUser(named: "Ada"), lee = try hub.access.addUser(named: "Lee"), sam = try hub.access.addUser(named: "Sam")
+        hub.access.setAcceptsNoodlets(true)
+        let owner = try await hub.device("Owner", of: ada), guest = try await hub.device("Guest", of: lee)
+        let stranger = try await hub.device("Stranger", of: sam)
+        let source = UUID(), png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + [UInt8](repeating: 7, count: 64))
+        func share(_ extra: [String: Data], version: String) async throws -> LinkKeptNoodlet {
+            let data = try payload(source, people: [lee.id], version: version, extra: extra)
+            _ = try await owner.request(.shareNoodlet(.init(id: UUID(), offset: 0, total: data.count, data: data)))
+            guard case .noodlets(let listed, _, _) = try await guest.request(.noodlets) else { throw LinkError("No list") }
+            return try XCTUnwrap(listed.first)
+        }
+        let plain = try await share([:], version: "first")
+        XCTAssertNil(plain.pictureRevision)
+        let pictured = try await share(["preview.png": png], version: "second")
+        XCTAssertEqual(pictured.id, plain.id)
+        XCTAssertNotNil(pictured.pictureRevision)
+        guard case .picture(let shown) = try await guest.request(.picture(.noodlet(pictured.id))) else { return XCTFail("No picture") }
+        XCTAssertEqual(shown, png)
+        do {
+            _ = try await stranger.request(.picture(.noodlet(pictured.id)))
+            XCTFail("Somebody it isn't shared with got its picture")
+        } catch {}
+        let other = try await share(["preview.png": Data("no picture".utf8)], version: "third")
+        XCTAssertNil(other.pictureRevision)
+    }
+
     func testDisabledSharingOnlyAllowsRemovingPeople() async throws {
         let hub = try TestHub(self, applets: Runner())
         try await hub.start()
