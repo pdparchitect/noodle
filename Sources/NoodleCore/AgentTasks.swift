@@ -90,6 +90,32 @@ public enum AgentTaskLimits {
     public static let finishedKept: TimeInterval = 7 * 86_400
 }
 
+/// A bot's old tasks, handed to it while it is idle so it finishes or drops those that no longer hold.
+public struct AgentTaskReview: Equatable, Sendable {
+    public let agentID: UUID
+    /// The tasks it was given; one it keeps comes up again only after another `oldAfter`.
+    public let taskIDs: [UUID]
+    /// Left for the bot as a wake's note.
+    public let note: String
+
+    /// How long a task goes without a change, or since its last review, before it counts as old.
+    public static let oldAfter: TimeInterval = 2 * 86_400
+    /// At once, the oldest first; the rest wait for the next review.
+    static let most = 20
+
+    /// How many days apart a bot's reviews are, as Settings offers them, with the one chosen; 0 is off.
+    public static func dayOptions(with chosen: Int) -> [Int] { Set([0, 1, 2, 3, 7, chosen]).sorted() }
+
+    public static func dayName(_ days: Int) -> String {
+        switch days {
+        case 0: "Off"
+        case 1: "Every day"
+        case 7: "Every week"
+        default: "Every \(days) days"
+        }
+    }
+}
+
 struct AgentTaskError: LocalizedError {
     let errorDescription: String?
     init(_ description: String) { errorDescription = description }
@@ -178,6 +204,37 @@ extension WorkspaceRepository {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode([AgentTask].self, from: Data(contentsOf: url))
+    }
+
+    /// The review for the first of these bots that has old tasks. `reviewed` says when a task was last looked at.
+    public func taskReview(of agentIDs: [UUID], reviewed: [UUID: Date], now: Date) -> AgentTaskReview? {
+        func lastLook(_ task: AgentTask) -> Date { max(task.updatedAt, reviewed[task.id] ?? .distantPast) }
+        for id in agentIDs {
+            let old = ((try? loadTasks(agentID: id)) ?? [])
+                .filter { !$0.state.isFinished && now.timeIntervalSince(lastLook($0)) >= AgentTaskReview.oldAfter }
+                .sorted { $0.updatedAt < $1.updatedAt }.prefix(AgentTaskReview.most)
+            guard !old.isEmpty, let agents = try? loadAgents(), agents.first(where: { $0.id == id })?.showsTasks == true else { continue }
+            let lines = old.map { task in
+                let waits: String
+                switch task.waitingOn {
+                case .user?: waits = "waiting on your user"
+                case .agent(let other)?:
+                    let agent = agents.first { $0.id == other }
+                    waits = "waiting on " + (agent.map { $0.archivedAt == nil ? $0.displayName : "\($0.displayName), who is archived" } ?? "a bot that is gone")
+                default: waits = task.state.rawValue
+                }
+                return "- \(task.id): \(task.title) (\(waits), unchanged for \(Int(now.timeIntervalSince(task.updatedAt) / 86_400)) days)"
+            }
+            return AgentTaskReview(agentID: id, taskIDs: old.map(\.id), note: """
+                Review these tasks of yours, which have not changed for a while. See --list-tasks for the rest of each:
+                \(lines.joined(separator: "\n"))
+                Decide for each whether it still holds. Mark it done or dropped, or correct its state or note; leave it unchanged if it is right as it is. \
+                If it waits on your user, first look in its conversation for an answer. Only if it still matters and they have not been reminded lately, mention it again, with all such tasks in one message. \
+                If it waits on another bot, ask that bot once in its conversation; drop the task if that bot is archived or gone. \
+                This starts no new work. Do not report the review itself: if nothing changed, finish silently.
+                """)
+        }
+        return nil
     }
 
     private func checkWaitingOn(_ author: MessageAuthor?, agentID: UUID, conversationID: UUID?) throws {

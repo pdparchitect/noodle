@@ -5,6 +5,7 @@
 ### Added
 
 - Permission questions from noodlets on your Mac reach your other devices through the Hub the bot is shared on, once you turn that on in Noodle on the Mac. Only the bot’s owner sees them.
+- Once a day, an idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold. Set `task-review` in noodled.yaml to choose how often, or turn it off.
 
 ### Changed
 

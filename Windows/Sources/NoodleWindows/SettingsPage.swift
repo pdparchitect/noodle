@@ -542,6 +542,11 @@ import WinUI
             UserDefaults.standard.synchronize()
         }
         interval.isEnabled = wake.isEnabled
+        picker("Review old tasks", choices: AgentTaskReview.dayOptions(with: coordinator.taskReviewDays), current: coordinator.taskReviewDays,
+               name: AgentTaskReview.dayName) { days in
+            coordinator.configureTaskReviews(everyDays: days)
+            UserDefaults.standard.synchronize()
+        }
         heading("Bots")
     }
 

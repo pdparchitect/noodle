@@ -174,6 +174,11 @@ public final class AgentRuntimeCoordinator {
     }
     public private(set) var preventIdleSleepWhileWorking: Bool
     public private(set) var heartbeatConfiguration: AgentHeartbeatConfiguration
+    /// How many days apart a bot with old tasks is asked to look through them; 0 is never.
+    public private(set) var taskReviewDays: Int
+    /// When each bot last got a review, and each task was last in one.
+    @ObservationIgnored private var taskReviewDates: [UUID: Date]
+    @ObservationIgnored private var nextTaskReview: Date?
     /// When each bot last finished or abandoned a turn, heartbeat turns included.
     public private(set) var lastActiveDates: [UUID: Date]
     @ObservationIgnored private var sessionStartDates: [UUID: Date]
@@ -541,6 +546,8 @@ public final class AgentRuntimeCoordinator {
             configuration: configuration,
             lastActivity: Self.loadDates(from: defaults, key: Self.lastActivityDatesKey)
         )
+        taskReviewDays = max(0, defaults.object(forKey: Self.taskReviewDaysKey) as? Int ?? 1)
+        taskReviewDates = Self.loadDates(from: defaults, key: Self.taskReviewDatesKey)
         lastActiveDates = Self.loadDates(from: defaults, key: Self.lastActiveDatesKey)
         sessionStartDates = Self.loadDates(from: defaults, key: Self.sessionStartDatesKey)
         lastInteractionDates = Self.loadDates(from: defaults, key: Self.lastInteractionDatesKey)
@@ -710,6 +717,11 @@ public final class AgentRuntimeCoordinator {
         ))
     }
 
+    public func configureTaskReviews(everyDays days: Int) {
+        taskReviewDays = max(0, days)
+        defaults.set(taskReviewDays, forKey: Self.taskReviewDaysKey)
+    }
+
     /// Kept in the bot's agent.json.
     public func setHeartbeatEnabled(_ enabled: Bool, for agentID: UUID, repository: WorkspaceRepository) {
         var disabled = heartbeatConfiguration.disabledAgentIDs
@@ -797,6 +809,8 @@ public final class AgentRuntimeCoordinator {
         defaults.set(data, forKey: Self.fallbacksKey)
     }
 
+    private static let taskReviewDaysKey = "Noodle.taskReview.days"
+    private static let taskReviewDatesKey = "Noodle.taskReview.dates"
     private static let sessionStartDatesKey = "Noodle.session.startDates"
     private static let lastInteractionDatesKey = "Noodle.session.lastInteractionDates"
     private static let lastActivityDatesKey = "Noodle.heartbeat.lastActivityDates"
@@ -818,6 +832,38 @@ public final class AgentRuntimeCoordinator {
         for id in dueIDs {
             // Do not start offline/failed bots or enqueue a heartbeat behind real work.
             processes[id]?.heartbeat()
+        }
+    }
+
+    private static let taskReviewSpacing: TimeInterval = 5 * 60
+    private static let taskReviewIdle: TimeInterval = 30 * 60
+
+    /// Called each second with the wake check: every few minutes, gives the old tasks of one idle bot back to it, so
+    /// bots never all wake at once. It spends no turn on a bot without any.
+    public func checkTaskReviews(repository: WorkspaceRepository) {
+        let date = now()
+        // Not at launch, when every bot is starting and the person has just opened the app.
+        guard let due = nextTaskReview else { return nextTaskReview = date.addingTimeInterval(2 * Self.taskReviewSpacing) }
+        guard taskReviewDays > 0, date >= due else { return }
+        nextTaskReview = date.addingTimeInterval(Self.taskReviewSpacing)
+        let interval = TimeInterval(taskReviewDays) * 86_400, reviewed = taskReviewDates
+        // Heartbeats don't make a bot busy, or one that gets them often would never be idle long enough.
+        let idle = processes.filter { id, process in
+            process.canReceiveHeartbeat && !neverStarts(id) && !changingAccess.contains(id)
+                && date.timeIntervalSince(lastInteractionDates[id] ?? .distantPast) >= Self.taskReviewIdle
+                && date.timeIntervalSince(reviewed[id] ?? .distantPast) >= interval
+        }.keys.sorted { (reviewed[$0] ?? .distantPast, $0.uuidString) < (reviewed[$1] ?? .distantPast, $1.uuidString) }
+        guard !idle.isEmpty else { return }
+        Task { [weak self] in
+            let review = await Task.detached(priority: .utility) { repository.taskReview(of: idle, reviewed: reviewed, now: date) }.value
+            guard let self, let review, !self.isStoppingAll, self.processes[review.agentID]?.canReceiveHeartbeat == true else { return }
+            for id in [review.agentID] + review.taskIDs { self.taskReviewDates[id] = date }
+            // Anything older no longer holds a review back.
+            let kept = max(interval, AgentTaskReview.oldAfter)
+            self.taskReviewDates = self.taskReviewDates.filter { date.timeIntervalSince($0.value) < kept }
+            self.defaults.set(Dictionary(uniqueKeysWithValues: self.taskReviewDates.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
+                              forKey: Self.taskReviewDatesKey)
+            self.wake(review.agentID, note: review.note, repository: repository)
         }
     }
 
