@@ -1709,7 +1709,7 @@ class QuickTestWorkflowTests(unittest.TestCase):
         self.assertEqual(list(triggers), ['workflow_dispatch'])
         inputs = triggers['workflow_dispatch']['inputs']
         self.assertIs(inputs['filter']['required'], True)
-        self.assertEqual(inputs['platform']['options'], ['macos', 'linux', 'windows'])
+        self.assertEqual(inputs['platform']['options'], ['macos', 'macos-27', 'linux', 'windows'])
         self.assertEqual(self.flow['permissions'], {'contents': 'read'})
         self.assertIs(self.flow['concurrency']['cancel-in-progress'], True)
         for name, job in self.jobs.items():
@@ -1736,6 +1736,12 @@ class QuickTestWorkflowTests(unittest.TestCase):
         self.assertEqual(self.plan('Computer/Bridge')['cache-path'], ['Computer/Bridge/.build'])
         self.assertEqual(self.plan('Server', platform='linux')['privileged'], 'true')
         self.assertEqual(self.plan('Terminal', platform='linux')['privileged'], 'false')
+        # The app on macOS 27, on the image and with the Xcode its release job has there.
+        newer, job = self.plan('.', platform='macos-27'), self.release['test-noodle-macos27']
+        self.assertEqual((newer['runner'], newer['lfs'], newer['sandbox'], newer['scratch']), (job['runs-on'], 'true', 'true', ''))
+        self.assertEqual(f"/Applications/Xcode_{newer['xcode']}.app/Contents/Developer", job['env']['DEVELOPER_DIR'])
+        self.assertEqual(self.jobs['macos']['if'], "startsWith(inputs.platform, 'macos')")
+        self.assertIsNone(self.plan('Computer', platform='macos-27'))
         untested = self.plan('Shared/TrustedFiles')
         self.assertEqual((untested['slug'], untested['runner'], untested['scratch']), ('Shared-TrustedFiles', 'macos-26', '.build/quick-Shared-TrustedFiles'))
         self.assertEqual(self.plan('Incubator/Pion', platform='windows')['scratch'], '.build/windows-Incubator-Pion')

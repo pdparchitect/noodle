@@ -7,6 +7,7 @@ name: Quick test
 #
 #   gh workflow run quick-test.yml --ref my-branch -f package=Computer -f filter=MachineTests
 #   gh workflow run quick-test.yml --ref my-branch -f package=Server -f filter=PairingTests -f platform=linux
+#   gh workflow run quick-test.yml --ref my-branch -f filter=TranscriptLayoutTests -f platform=macos-27
 run-name: Quick test ${{ inputs.package || '.' }} on ${{ inputs.platform }} (${{ inputs.filter }})
 
 on:
@@ -23,7 +24,7 @@ on:
       platform:
         description: Where to run them
         type: choice
-        options: [macos, linux, windows]
+        options: [macos, macos-27, linux, windows]
         default: macos
 
 # Every action is pinned by commit SHA, with its release in a comment. No job needs more than reading the
@@ -139,6 +140,11 @@ jobs:
             windows:Terminal)           use runner=windows-2025 scratch=.build/terminal-windows ;;
             windows:Shared/WindowsPOSIX) use runner=windows-2025 scratch=.build/windows-posix ;;
             windows:Server)             use runner=windows-2025 scratch=.build/server-windows ;;
+            # The app on macOS 27, as test-noodle-macos27 sets up. It has no cache there, and leaves main's alone.
+            macos-27:.)                 use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true seed=noodle-build ;;
+            macos-27:*)
+              echo "::error::Only the root package has a macOS 27 setup of its own."
+              exit 1 ;;
             # Packages CI does not test on this platform get its most common setup.
             macos:*)
               echo "::notice::CI does not test $package on macOS; using test-shared's setup."
@@ -206,7 +212,7 @@ jobs:
 
   macos:
     needs: [plan]
-    if: inputs.platform == 'macos'
+    if: startsWith(inputs.platform, 'macos')
     runs-on: ${{ needs.plan.outputs.runner }}
     timeout-minutes: 45
     steps:
