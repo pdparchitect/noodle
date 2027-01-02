@@ -97,7 +97,7 @@ struct CloudKitSubscriptions: PushSubscriptions {
             }
             if !listening.contains(topic) { try? await subscriptions.unsubscribe(topic: topic) }
             do {
-                _ = try await pairing.request(.pushTopic(LinkPushTopic(topic: listening.contains(topic) ? topic : nil)))
+                _ = try await pairing.request(.pushTopic(LinkPushTopic(topic: listening.contains(topic) ? topic : nil, showsHostedQuestions: true)))
                 Self.log.notice("A Hub was told \(listening.contains(topic) ? "where to notify this phone" : "not to notify this phone", privacy: .public)")
             } catch {
                 Self.log.error("A Hub could not be told where to notify this phone: \(error.localizedDescription)")
