@@ -1897,9 +1897,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard access.host(ofBot: agent.id) == nil,
               let owner = access.owner(ofBot: agent.id).flatMap({ id in access.users.first { $0.id == id } }) else { return nil }
         if agent.isSuspended(), let until = agent.suspendedUntil {
-            let summary = AgentRecord.suspension(until: until)
-            return LinkBotPause(summary: summary, until: until == AgentRecord.indefinitely ? nil : until,
-                                detail: forOwner ? "\(summary). Messages wait for it until then, or until you unsuspend it." : nil)
+            // Each device adds the time itself, in its own time zone.
+            let indefinitely = agent.isSuspendedIndefinitely
+            return LinkBotPause(summary: "Suspended", until: indefinitely ? nil : until,
+                                detail: forOwner ? "Messages wait for it until \(indefinitely ? "" : "then, or until ")you unsuspend it." : nil)
         }
         if let wait = tokenLimits?.verificationWait(for: owner.id) {
             return LinkBotPause(summary: "Waiting for usage history", detail: wait)

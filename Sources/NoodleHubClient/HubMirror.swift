@@ -198,7 +198,7 @@ import Observation
                 if !mirror.isConnected {
                     reasons[id] = "Offline: \(name) is not connected to this Mac. Carry on without it."
                 } else if let pause = mirror.pause(ofAgent: id) {
-                    reasons[id] = pause.summary
+                    reasons[id] = pause.shown()
                 }
             }
             for (id, device) in mirror.elsewhere where reasons[id] == nil && mirror.elsewhereAvailable[id] != true {

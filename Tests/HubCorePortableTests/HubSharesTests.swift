@@ -55,6 +55,20 @@ import XCTest
         XCTAssertEqual(hub.bots.pause(of: agent, forOwner: false), LinkBotPause(summary: "Paused"), "A guest learns nothing of the login")
     }
 
+    /// The Hub leaves the time to the device, which may be in another time zone, so it is said once.
+    func testASuspendedBotSaysItsTimeOnce() throws {
+        let (bots, _, _, agent) = try fixture()
+        var suspended = agent
+        suspended.suspendedUntil = Date().addingTimeInterval(3600)
+        let pause = try XCTUnwrap(bots.pause(of: suspended))
+        XCTAssertEqual(pause, LinkBotPause(summary: "Suspended", until: suspended.suspendedUntil,
+                                           detail: "Messages wait for it until then, or until you unsuspend it."))
+        XCTAssertTrue(pause.shown().hasPrefix("Suspended, resumes "), pause.shown())
+        suspended.suspendedUntil = AgentRecord.indefinitely
+        XCTAssertEqual(bots.pause(of: suspended), LinkBotPause(summary: "Suspended", detail: "Messages wait for it until you unsuspend it."))
+        XCTAssertEqual(bots.pause(of: suspended, forOwner: false)?.shown(), "Suspended")
+    }
+
     func testHubAndOwnerSeeLoginAndOnlyOwnersChatGetsTheNotice() throws {
         let hub = try TestHub(self)
         let plan = try hub.access.addPlan(named: "Family")

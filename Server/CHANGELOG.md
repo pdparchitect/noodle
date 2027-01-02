@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- A bot suspended until a time says when it continues only once, in the time zone of the device you look at.
 - The date a group archives itself is easy to read in the chat.
 - On Linux, when bots can’t call because the call helper or Opus is missing, such as after an update, noodled says so as it starts, and so does `noodlectl check`.
 - A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
