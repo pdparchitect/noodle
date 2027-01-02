@@ -30,6 +30,7 @@ import WinUI
     private var sidebarItems: [String: NavigationViewItem] = [:]
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
+    private let launcher = QuickLauncher()
     private var badgeCount = 0
     private let search: AutoSuggestBox
     private let createMenu = MenuFlyout()
@@ -342,6 +343,10 @@ import WinUI
                 items += [nil, ("Quit Noodle", true, { [weak self] in self?.quit() })]
                 return items
             }
+            // From here on the quick launcher opens over any app, also while only the icon shows.
+            notifier.shortcutPressed = { [weak self] in self?.perform(.chooseConversation) }
+            Shortcuts.global = GlobalShortcut(window: notifier.window)
+            Shortcuts.global?.update()
             Task { @MainActor in await runtime.checkHarnesses() }
             // Once the window is up: on an Arm PC, an x64 build offers the Arm one.
             root.loaded.addHandler { [weak self] _, _ in
@@ -373,6 +378,7 @@ import WinUI
                 // Without the icon nothing could bring the window back or quit, so closing quits.
                 guard self.notifier.isShown else {
                     self.quitting = true
+                    self.launcher.discard()
                     self.libraryWindow?.close()
                     for opened in self.windows.values { opened.close() }
                     FileViewer.closeAll()
@@ -405,6 +411,7 @@ import WinUI
     func quit() {
         conversation.drafts.flush()
         quitting = true
+        launcher.discard()
         libraryWindow?.close()
         for opened in windows.values { opened.close() }
         FileViewer.closeAll()
@@ -558,6 +565,7 @@ import WinUI
         case .commandPalette:
             let items = paletteItems(for: Self.paletteConversation(asked: ownWindow, selected: selection))
             Task { @MainActor in await CommandPaletteDialog.show(items, over: root) }
+        case .chooseConversation: launcher.toggle { launcherItems() }
         case .showTasks: showTasks()
         case .showLibrary: showLibraryWindow()
         case .showUsage: showUsage()
@@ -574,6 +582,33 @@ import WinUI
     static func paletteConversation(asked: String?, selected: String?) -> String? {
         guard let asked else { return selected }
         return asked == selected ? asked : nil
+    }
+
+    /// The quick launcher's: bots and groups alone, each opening in a floating window. One suspended until someone
+    /// unsuspends it is left out, as are archived ones, as on the Mac.
+    private func launcherItems() -> [PaletteItem] {
+        let sections = source.sections, drafts = conversation.drafts
+        let suspended = Set(sections.flatMap(\.rows).filter(\.suspendedIndefinitely).map(\.id))
+        var items = PaletteItem.conversations(in: sections, open: { [weak self] in self?.openWindow($0, floating: true) },
+                                              send: { [weak self, source] text, id in
+            Task { @MainActor in
+                do { try await source.send(text, files: [], to: id, interrupt: false) } catch {
+                    // It waits in the message box, where the person can see why and try again.
+                    var unsent = WindowDrafts.Entry()
+                    unsent.draft.text = text
+                    drafts.restore(unsent, in: id)
+                    self?.openWindow(id, floating: true)
+                    guard let root = self?.windows[id]?.pane.root else { return }
+                    await Dialog.tell("That didn’t work", error.localizedDescription, over: root)
+                }
+            }
+        })
+        for index in items.indices where suspended.contains(items[index].id) { items[index].isLeftOut = true }
+        return items + PaletteItem.conversations(in: [ChatSection(title: "Archived", rows: source.archived)], open: { _ in }).map { item in
+            var left = item
+            left.isLeftOut = true
+            return left
+        }
     }
 
     private func paletteItems(for conversation: String?) -> [PaletteItem] {

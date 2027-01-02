@@ -659,6 +659,10 @@ import WinUI
                             self.shortcutProblems[item] = Shortcuts.problem(ShortcutError.invalid)
                             return self.show()
                         }
+                        if item == .chooseConversation, let text = GlobalShortcut.typed(Shortcuts.pressed(code)) {
+                            self.shortcutProblems[item] = GlobalShortcut.words(.types(text), Shortcuts.text(Shortcuts.pressed(code)))
+                            return self.show()
+                        }
                         if let taken = Shortcuts.takenOnWindows(binding) {
                             self.shortcutProblems[item] = "That shortcut is used by \(taken)."
                             return self.show()
@@ -692,7 +696,11 @@ import WinUI
                 reset.click.addHandler { _, _ in MainActor.assumeIsolated { change(item) { try $0.reset(definition) } } }
                 controls.insert(reset, at: 0)
             }
-            let detail = [item.summary, shortcutProblems[item]].compactMap { $0 }.joined(separator: "\n")
+            var problem = shortcutProblems[item]
+            if item == .chooseConversation, problem == nil, let found = Shortcuts.global?.problem, let key = Shortcuts.text(item) {
+                problem = GlobalShortcut.words(found, key)
+            }
+            let detail = [item.summary, problem].compactMap { $0 }.joined(separator: "\n")
             content.children.append(Self.card(item.title, detail, control: actions(controls)))
         }
         shortcut("Settings", Shortcuts.text(Shortcuts.settings))

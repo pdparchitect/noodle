@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, press Ctrl+Alt+Space in any app to find a bot or group. Open its chat over your work, or type @, its name and a message to send one without leaving the app. Change the keys or turn them off in Settings under Keybindings, which also says when another program uses them.
+
 ### Fixed
 
 - On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
