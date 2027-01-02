@@ -2816,7 +2816,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let scout = try #require(chats.agents.first)
         _ = DecodedImages.downsampled(try #require(try await chats.preview(of: attachment, in: scout)), to: 720)
 
-        let renderer = ImageRenderer(content: AttachmentView(chats: chats, thread: .bot(scout), attachment: attachment))
+        // As in a conversation, which opens the picture from its preview. Without that the bubble is disabled and pale.
+        let renderer = ImageRenderer(content: AttachmentView(chats: chats, thread: .bot(scout), attachment: attachment)
+            .environment(\.downloadAttachment) { _ in })
         renderer.scale = 1
         let pixel = try Self.centre(of: try #require(renderer.cgImage))
         #expect(pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60, "The bubble showed \(pixel), not the preview")
