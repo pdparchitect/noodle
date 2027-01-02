@@ -9,6 +9,7 @@ import Glibc
 import WindowsPOSIX
 #endif
 import Foundation
+import HubWire
 import ProductIdentity
 
 /// A tool call held for the person's decision. Only calls to a tool marked destructive are held, such as a connection's
@@ -74,14 +75,11 @@ public struct AgentApproval: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// The input as one line per value, for the person to read before deciding.
-    public var inputLines: [(name: String, value: String)] {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return [] }
-        return object.keys.sorted().map { key in
-            let value = object[key]
-            if let text = value as? String { return (key, text) }
-            let data = value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]) }
-            return (key, data.map { String(decoding: $0, as: UTF8.self) } ?? "")
-        }
+    public var inputLines: [(name: String, value: String)] { CallText.lines(of: input) }
+
+    /// What a notification says of it, and whether it may be approved there.
+    public func notice(from botName: String) -> ApprovalNotice {
+        ApprovalNotice(tool: tool, providerTitle: providerTitle, input: input, reason: reason, botName: botName)
     }
 
     /// The wake note the bot gets once the person decided, as `<tool-alerts>` notes are given.

@@ -1,0 +1,101 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+
+/// What a notification says of a call a bot holds for the person, and whether it may have Approve: only when every part of
+/// the call can be read right there. Whatever is not certain leaves Approve to the app, which shows the call in full.
+public struct ApprovalNotice: Equatable, Sendable {
+    /// The tool and its service, each value of the input under its name on a line of its own, then the bot's reason, as the
+    /// bot's words. It names the tool itself, as a notification cuts its title and subtitle short without a sign.
+    public let text: String
+    public let canApprove: Bool
+
+    /// A notification that has Approve shows at most this much of a call, in UTF-8, as wide characters need more room.
+    static let longest = 150, mostValues = 3
+    /// Of a longer one, and of the bot's reason, this many characters are shown.
+    static let shown = 300, shownReason = 200
+
+    public init(tool: String, providerTitle: String, input: String, reason: String, botName: String) {
+        let (values, isWhole) = CallText.read(input)
+        let parts = [tool, providerTitle] + values.flatMap { [$0.name, $0.value] }
+        let call = (["Asks to run \(CallText.line(tool)) on \(CallText.line(providerTitle))"]
+            + values.map { "\(CallText.line($0.name)): \($0.value.isEmpty ? "(empty)" : CallText.line($0.value))" }).joined(separator: "\n")
+        canApprove = isWhole && values.count <= Self.mostValues && call.utf8.count <= Self.longest
+            && parts.allSatisfy(CallText.isPlain) && ([tool] + values.map(\.name)).allSatisfy(CallText.isName)
+        let why = CallText.line(MessageSegment.notificationText(reason))
+        text = (call.count > Self.shown ? call.prefix(Self.shown) + "…\nOpen it to see all of the call." : call)
+            + (why.isEmpty ? "" : "\n\(CallText.line(botName)) says: \(why.count > Self.shownReason ? why.prefix(Self.shownReason) + "…" : why)")
+    }
+}
+
+/// The words of a call, with nothing left out that a person could not see.
+public enum CallText {
+    /// The input as one line per value, for the person to read before deciding. One that is no JSON object is shown as it is.
+    public static func lines(of input: String) -> [(name: String, value: String)] {
+        read(input).values.map { (visible($0.name), visible($0.value)) }
+    }
+
+    /// The same with the characters as they came, and whether the values are all there is: a name given twice, for example,
+    /// has one value here and may have the other for the service.
+    static func read(_ input: String) -> (values: [(name: String, value: String)], isWhole: Bool) {
+        func json(_ value: Any, _ options: JSONSerialization.WritingOptions = []) -> String? {
+            (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, options])).map { String(decoding: $0, as: UTF8.self) }
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return ([("input", input)], false) }
+        let values = object.keys.sorted().map { key in (key, object[key].flatMap { $0 as? String ?? json($0, .withoutEscapingSlashes) } ?? "") }
+        return (values, input == json(object) || input == json(object, .withoutEscapingSlashes))
+    }
+
+    /// The text with each character that cannot be seen, or that turns the direction of the text around, as its number, such
+    /// as ⟨U+202E⟩. Line breaks and tabs stay.
+    public static func visible(_ text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
+        var shown = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            if isHidden(scalar, after: index > 0 ? scalars[index - 1] : nil, before: index + 1 < scalars.count ? scalars[index + 1] : nil) {
+                let number = String(scalar.value, radix: 16, uppercase: true)
+                shown.append(contentsOf: "⟨U+\(String(repeating: "0", count: max(0, 4 - number.count)))\(number)⟩".unicodeScalars)
+            } else if scalar != "\r" { shown.append(scalar) }
+        }
+        return String(shown)
+    }
+
+    /// On one line, so no value can look like the next one.
+    static func line(_ text: String) -> String {
+        visible(text).replacingOccurrences(of: "\n", with: " ⏎ ").replacingOccurrences(of: "\t", with: " ")
+    }
+
+    /// Whether the text reads as it is: nothing in it is hidden, and nothing runs from right to left, which can change the
+    /// order of what stands beside it.
+    static func isPlain(_ text: String) -> Bool {
+        visible(text).unicodeScalars.elementsEqual(text.unicodeScalars) && !text.unicodeScalars.contains {
+            switch $0.value {
+            case 0x590...0x8FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
+            default: false
+            }
+        }
+    }
+
+    /// Whether a name is one such as tools have, so it cannot pass for a value or a second line.
+    static func isName(_ text: String) -> Bool { text.wholeMatch(of: #/[A-Za-z0-9_.\-]{1,64}/#) != nil }
+
+    private static func isHidden(_ scalar: Unicode.Scalar, after: Unicode.Scalar?, before: Unicode.Scalar?) -> Bool {
+        func isEmoji(_ scalar: Unicode.Scalar?) -> Bool { scalar.map { $0.properties.isEmoji && !$0.isASCII || $0 == "\u{FE0F}" } ?? false }
+        switch scalar {
+        case "\n", "\t": return false
+        // A line break as Windows writes it.
+        case "\r": return before != "\n"
+        // What an emoji is made of.
+        case "\u{FE0E}", "\u{FE0F}": return after?.properties.isEmoji != true
+        case "\u{200D}": return !(isEmoji(after) && isEmoji(before))
+        // An empty Braille cell looks like a space.
+        case "\u{2800}": return true
+        default: break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: return true
+        default: return scalar.properties.isDefaultIgnorableCodePoint
+        }
+    }
+}
