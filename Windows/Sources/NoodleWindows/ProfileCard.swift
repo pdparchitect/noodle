@@ -4,6 +4,7 @@
 import Foundation
 import HubClient
 import HubLink
+import NoodleRuntime
 import ProductIdentity
 import WindowsFoundation
 import WinUI
@@ -125,6 +126,9 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            if let activity = chats.activity(of: bot) {
+                action("Activity") { ActivityWindow.show(subject.chat, name: bot.draft.name, source: activity) }
+            }
             if let usage { action("Usage") { usage(bot.id) } }
             if let work, let hub = chats as? HubChats, hub.canShareBots {
                 action("Share…") { await work.showSharing(bot, on: hub) }
@@ -366,6 +370,9 @@ import WinUI
             }
         }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }
+        if let activity = chats.activity(of: bot) {
+            add("Show Activity") { ActivityWindow.show(subject.chat, name: bot.draft.name, source: activity) }
+        }
         if let usage { add("Show Usage") { usage(bot.id) } }
         menu.items.append(MenuFlyoutSeparator())
         if bot.phase == .ready { add("Organize") { try await chats.organize(bot) } }
@@ -409,7 +416,18 @@ import WinUI
                 Task { @MainActor in await work.changeBackground(for: subject, pickPicture: pickPicture) }
             })
         }
+        if let bot = subject.thread.bot, let activity = chats.activity(of: bot) {
+            edit.append(.command("Show Activity", glyph: "\u{EA37}", on: name) {
+                ActivityWindow.show(subject.chat, name: bot.draft.name, source: activity)
+            })
+        }
         return (edit, delete)
+    }
+
+    /// The name of the bot of the conversation `id`, while its activity can be shown.
+    func activityName(of id: String) -> String? {
+        guard let subject = find(id), let bot = subject.thread.bot, subject.actions.activity(of: bot) != nil else { return nil }
+        return bot.draft.name
     }
 
     // MARK: Acting
@@ -508,6 +526,8 @@ import WinUI
     var notifiesMentions: Bool { get }
     /// How groups notify that were not set on their own.
     var everyGroupNotifications: LinkNotifications { get }
+    /// What one of the person's own bots has been doing; nil where it cannot be shown.
+    func activity(of bot: LinkBot) -> ActivityWindow.Source?
     func members(of group: LinkGroup) -> [LinkBot]
     func chosenNotifications(of group: LinkGroup) -> LinkNotifications?
     func setNotifications(_ level: LinkNotifications, of group: LinkGroup) async throws
@@ -524,4 +544,14 @@ import WinUI
 extension HubChats: ProfileActions {
     var keptOn: String { "the Hub for all your devices" }
     var everyGroupNotifications: LinkNotifications { pairing.status?.groupNotifications ?? .all }
+
+    func activity(of bot: LinkBot) -> ActivityWindow.Source? {
+        guard bot.showsActivity(on: pairing.status) else { return nil }
+        return .init(log: ActivityLog(), follow: { [pairing] log in
+            await pairing.followActivity(of: bot.id) { frame in
+                log.show(activityTitle: frame.activityTitle, modelID: frame.modelID, fallbackLogin: frame.fallbackLogin)
+                for line in frame.lines { log.show(id: line.id, date: line.date, title: line.title, detail: line.detail) }
+            }
+        })
+    }
 }

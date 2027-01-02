@@ -653,6 +653,8 @@ extension LocalRuntime: ProfileActions {
     var notifiesMentions: Bool { true }
     var everyGroupNotifications: LinkNotifications { hub.groupNotifications(for: owner) }
 
+    func activity(of bot: LinkBot) -> ActivityWindow.Source? { .init(log: coordinator.activity.log(for: bot.id)) }
+
     func members(of group: LinkGroup) -> [LinkBot] {
         let bots = self.bots
         return group.draft.botIDs.compactMap { id in bots.first { $0.id == id } }

@@ -330,6 +330,7 @@ import WinUI
             window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
                     ComputerWindow.closeExcept([])
+                    ActivityWindow.update { _ in nil }
                     hubs.stop()
                     runtime.stop()
                 }
@@ -1140,6 +1141,7 @@ import WinUI
         }
         if let tasks, page === tasks.root { tasks.refresh() }
         ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        ActivityWindow.update { (DesktopSource.isLocal($0) ? localCard : card)?.activityName(of: $0) }
         NoodletPlayer.reconcile { pairing, id in hubs?.permitsSharedCopy(id, on: pairing) == true }
         if let library, page === library.root {
             if let space, showsLibrary { library.refresh(in: space) } else { returnToChat() }
