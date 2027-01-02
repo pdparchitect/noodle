@@ -416,6 +416,7 @@ public final class AgentRuntimeCoordinator {
     /// Wake storage is read and written off the main thread, one change per bot at a time.
     @ObservationIgnored private var wakeTasks: [UUID: Task<Void, Never>] = [:]
     private let defaults: UserDefaults
+    private let memory: RuntimeMemory
     @ObservationIgnored private lazy var messageDelivery = MessageDeliveryRouter(defaults: defaults)
 
     private var discovery: HarnessDiscovery
@@ -528,7 +529,7 @@ public final class AgentRuntimeCoordinator {
     /// default into every module that calls the initializer, the copies disagree on their async frame size, and
     /// the linker can pair one copy's code with another's size, which overruns the task allocator (swiftlang/swift#92017).
     public init(discovery: HarnessDiscovery = HarnessDiscovery(), defaults: UserDefaults = .standard,
-         harnesses: HarnessSelection? = nil,
+         memory: RuntimeMemory? = nil, harnesses: HarnessSelection? = nil,
          makeProcess: @escaping @MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess = { $0.makeProcess() },
          connectHarness: @escaping @MainActor (UUID, URL) throws -> any HarnessRuntimeConnection = { _, _ in try ExtendedAgentConnection() },
          inspectHost: (@MainActor (HarnessProvider) async throws -> HarnessHostInspection)? = nil,
@@ -541,23 +542,25 @@ public final class AgentRuntimeCoordinator {
         self.inspectHost = inspectHost ?? { try await HarnessHostInspection.load($0) }
         self.discovery = discovery
         self.defaults = defaults
-        subscriptionUsage = SubscriptionUsageStore(defaults: defaults)
+        let memory = memory ?? RuntimeMemory(defaults: defaults)
+        self.memory = memory
+        subscriptionUsage = SubscriptionUsageStore(memory: memory)
         self.harnesses = harnesses ?? HarnessSelection()
         preventIdleSleepWhileWorking = defaults.bool(forKey: Self.preventIdleSleepDefaultsKey)
         let access = AgentAccessConfiguration.load(from: defaults)
         accessConfiguration = access
         unrestrictedAccessAllowed = access.allowsUnrestrictedAccess
-        let configuration = AgentHeartbeatConfiguration.load(from: defaults)
+        let configuration = memory.heartbeat ?? AgentHeartbeatConfiguration.load(from: defaults)
         heartbeatConfiguration = configuration
         heartbeatScheduler = AgentHeartbeatScheduler(
             configuration: configuration,
-            lastActivity: Self.loadDates(from: defaults, key: Self.lastActivityDatesKey)
+            lastActivity: memory.dates(Self.lastActivityDatesKey)
         )
         taskReviewDays = max(0, defaults.object(forKey: Self.taskReviewDaysKey) as? Int ?? 1)
-        lastActiveDates = Self.loadDates(from: defaults, key: Self.lastActiveDatesKey)
-        sessionStartDates = Self.loadDates(from: defaults, key: Self.sessionStartDatesKey)
-        lastInteractionDates = Self.loadDates(from: defaults, key: Self.lastInteractionDatesKey)
-        if let data = defaults.data(forKey: Self.fallbacksKey), let saved = try? JSONDecoder().decode(SavedFallbacks.self, from: data) {
+        lastActiveDates = memory.dates(Self.lastActiveDatesKey)
+        sessionStartDates = memory.dates(Self.sessionStartDatesKey)
+        lastInteractionDates = memory.dates(Self.lastInteractionDatesKey)
+        if let data = memory.data(Self.fallbacksKey), let saved = try? JSONDecoder().decode(SavedFallbacks.self, from: data) {
             let date = now(), exhausted = saved.exhaustedUntil.filter { $0.value > date }
             usageExhaustedUntil = exhausted
             // Only while the bot's own login is still used up: one that needed signing in may work again by now.
@@ -744,6 +747,7 @@ public final class AgentRuntimeCoordinator {
         heartbeatScheduler.configure(configuration, at: now())
         heartbeatConfiguration = configuration
         configuration.save(to: defaults)
+        memory.heartbeat = configuration
         saveHeartbeatActivityDates()
     }
 
@@ -773,21 +777,11 @@ public final class AgentRuntimeCoordinator {
     }
 
     private func saveLastActiveDates() {
-        defaults.set(
-            Dictionary(uniqueKeysWithValues: lastActiveDates.map {
-                ($0.key.uuidString, $0.value.timeIntervalSince1970)
-            }),
-            forKey: Self.lastActiveDatesKey
-        )
+        memory.set(lastActiveDates, for: Self.lastActiveDatesKey)
     }
 
     private func saveHeartbeatActivityDates() {
-        defaults.set(
-            Dictionary(uniqueKeysWithValues: heartbeatScheduler.lastActivity.map {
-                ($0.key.uuidString, $0.value.timeIntervalSince1970)
-            }),
-            forKey: Self.lastActivityDatesKey
-        )
+        memory.set(heartbeatScheduler.lastActivity, for: Self.lastActivityDatesKey)
     }
 
     private func recordInteraction(for agentID: UUID) {
@@ -796,10 +790,8 @@ public final class AgentRuntimeCoordinator {
     }
 
     private func saveSessionDates() {
-        for (key, dates) in [(Self.sessionStartDatesKey, sessionStartDates), (Self.lastInteractionDatesKey, lastInteractionDates)] {
-            defaults.set(Dictionary(uniqueKeysWithValues: dates.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
-                         forKey: key)
-        }
+        memory.set(sessionStartDates, for: Self.sessionStartDatesKey)
+        memory.set(lastInteractionDates, for: Self.lastInteractionDatesKey)
     }
 
     /// Not "Noodle.harness.fallbacks": HarnessSelection keeps the person's fallback list there.
@@ -812,7 +804,7 @@ public final class AgentRuntimeCoordinator {
 
     private func saveFallbacks() {
         guard let data = try? JSONEncoder().encode(SavedFallbacks(fallbacks: harnessFallbacks, exhaustedUntil: usageExhaustedUntil)) else { return }
-        defaults.set(data, forKey: Self.fallbacksKey)
+        memory.set(data, for: Self.fallbacksKey)
     }
 
     private static let taskReviewDaysKey = "Noodle.taskReview.days"
@@ -821,14 +813,6 @@ public final class AgentRuntimeCoordinator {
     private static let lastActivityDatesKey = "Noodle.heartbeat.lastActivityDates"
     /// Saved heartbeat times seed the dates: a heartbeat turn counts as activity too.
     private static let lastActiveDatesKey = "Noodle.heartbeat.lastDates"
-
-    private static func loadDates(from defaults: UserDefaults, key: String) -> [UUID: Date] {
-        guard let stored = defaults.dictionary(forKey: key) else { return [:] }
-        return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in
-            guard let id = UUID(uuidString: key), let seconds = value as? TimeInterval else { return nil }
-            return (id, Date(timeIntervalSince1970: seconds))
-        })
-    }
 
     public func checkHeartbeats() {
         let readyIDs = Set(processes.filter { $0.value.canReceiveHeartbeat }.map(\.key))
@@ -1982,6 +1966,7 @@ public final class AgentRuntimeCoordinator {
         snapshots = snapshots.mapValues {
             AgentRuntimeSnapshot(agentID: $0.agentID, phase: .offline, detail: "Stopped")
         }
+        memory.writeNow()
     }
 
     public func reconcile(agents: [AgentRecord], repository: WorkspaceRepository, immediately: Bool = false) {

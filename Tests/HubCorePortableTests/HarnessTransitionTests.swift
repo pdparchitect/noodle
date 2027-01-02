@@ -57,7 +57,8 @@ import XCTest
         var notifications = 0
         func notify(immediately: Bool) -> UUID { notifications += 1; return UUID() }
         func promoteNotification(_ id: UUID) {}
-        func heartbeat() {}
+        var heartbeats = 0
+        func heartbeat() { heartbeats += 1 }
         var wakes = 0
         func wake() { wakes += 1 }
         func organize() {}
@@ -77,8 +78,9 @@ import XCTest
         let runtime: AgentRuntimeCoordinator
         let repository: WorkspaceRepository
         let agent: AgentRecord
-        /// `earlier` is one this continues after a restart, with its bots and time but none of its preferences.
-        init(allowExtended: Bool = false, after earlier: Fixture? = nil) throws {
+        /// `earlier` is one this continues after a restart, with its bots and time but none of its preferences; what the
+        /// runtime must remember is in a file, as on a server, if `remembers`.
+        init(allowExtended: Bool = false, after earlier: Fixture? = nil, remembers: Bool = false) throws {
             root = earlier?.root ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             clock = earlier?.clock ?? Clock()
             defaults = UserDefaults(suiteName: suite)!
@@ -90,7 +92,8 @@ import XCTest
             selection.setFallbacks([.claudeCode]); selection.setFallback(on: true)
             let factory = factory, clock = clock
             runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: [.codex: CommandLine.arguments[0], .claudeCode: CommandLine.arguments[0], .openCode: CommandLine.arguments[0]]),
-                defaults: defaults, harnesses: selection, makeProcess: { factory.make($0) },
+                defaults: defaults, memory: remembers ? RuntimeMemory(file: root.appendingPathComponent("runtime-memory.json")) : nil,
+                harnesses: selection, makeProcess: { factory.make($0) },
                 inspectHost: { _ in throw CancellationError() }, sleep: { try await clock.sleep($0) }, now: { clock.date })
         }
         func start() throws -> Process {
@@ -468,6 +471,90 @@ import XCTest
         XCTAssertFalse(second.contains(kept.id.uuidString), "Looked at and kept, it waits as long as an old one again")
         try await reviewTasks(f, after: 86_400, until: 3, of: process)
         XCTAssertTrue(try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note).contains(kept.id.uuidString))
+    }
+
+    /// A server without preferences keeps when each bot had its last heartbeat: a restart brings a quiet bot none before it
+    /// is due, and neither does applying the same settings again, as a server does at each start.
+    func testARestartBringsNoHeartbeatBeforeItIsDue() throws {
+        func started(after earlier: Fixture?, minutes: Int = 60) throws -> (Fixture, Process) {
+            let f = try Fixture(after: earlier, remembers: true)
+            addTeardownBlock { @MainActor in f.cleanUp() }
+            f.runtime.configureHeartbeats(enabled: true, intervalMinutes: minutes)
+            // As at a start: what nothing was kept of counts from its last message, here long ago.
+            f.runtime.seedHeartbeatActivity(for: f.agent.id, at: f.clock.date - 86_400)
+            let process = try f.start()
+            process.canReceiveHeartbeat = true
+            return (f, process)
+        }
+        func beats(_ f: Fixture, _ process: Process, after minutes: Double) -> Int {
+            f.clock.date += minutes * 60
+            f.runtime.checkHeartbeats()
+            return process.heartbeats
+        }
+        func stop(_ f: Fixture, _ process: Process) { f.runtime.stopAll(); process.finishStop(true) }
+
+        let (first, one) = try started(after: nil)
+        XCTAssertEqual(beats(first, one, after: 0), 1, "Quiet for a day")
+        stop(first, one)
+        let (second, two) = try started(after: first)
+        XCTAssertEqual(beats(second, two, after: 20), 0)
+        stop(second, two)
+        let (third, three) = try started(after: second)
+        XCTAssertEqual(beats(third, three, after: 39), 0)
+        XCTAssertEqual(beats(third, three, after: 1), 1, "An hour after the last one, whatever the restarts")
+        stop(third, three)
+        let (fourth, four) = try started(after: third, minutes: 30)
+        XCTAssertEqual(beats(fourth, four, after: 29), 0, "A new interval counts from when it was set")
+        XCTAssertEqual(beats(fourth, four, after: 1), 1)
+    }
+
+    /// What a server remembers is written together a moment after the first change, and at once when it stops. It names each
+    /// login, so only the server's account can read it.
+    func testWhatAServerRemembersIsWrittenTogetherAndForItsAccountOnly() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("memory-\(UUID()).json"), id = UUID()
+        defer { try? FileManager.default.removeItem(at: file) }
+        func exists() -> Bool { FileManager.default.fileExists(atPath: file.path) }
+        let memory = RuntimeMemory(file: file), then = Date(timeIntervalSince1970: 1_800_000_000)
+        memory.set([id: then], for: "a")
+        memory.set([id: then + 1], for: "b")
+        memory.set(Data([1]), for: "c")
+        XCTAssertFalse(exists(), "Not for each change")
+        for _ in 0..<500 where !exists() { try await Task.sleep(for: .milliseconds(10)) }
+        let again = RuntimeMemory(file: file)
+        XCTAssertEqual(again.dates("a"), [id: then])
+        XCTAssertEqual(again.dates("b"), [id: then + 1])
+        XCTAssertEqual(again.data("c"), Data([1]))
+        #if !os(Windows)
+        let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)
+        XCTAssertEqual(mode.intValue & 0o077, 0)
+        #endif
+
+        try FileManager.default.removeItem(at: file)
+        memory.set([id: then], for: "a")
+        memory.writeNow()
+        XCTAssertFalse(exists(), "Nothing has changed")
+        memory.set([id: then + 2], for: "a")
+        memory.writeNow()
+        XCTAssertEqual(RuntimeMemory(file: file).dates("a"), [id: then + 2], "At once when it stops")
+    }
+
+    /// Nor does a server forget after a restart that a login is used up: the bot stays on its fallback.
+    func testARestartKeepsABotOnItsFallback() throws {
+        let f = try Fixture(remembers: true)
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        let process = try f.start()
+        process.fail(.usageLimit, reset: f.clock.date + 86_400)
+        process.finishStop(true)
+        XCTAssertEqual(f.runtime.runningHarness(for: f.agent.id), .claudeCode)
+        f.runtime.stopAll(); f.factory.processes.last?.finishStop(true)
+        let again = try Fixture(after: f, remembers: true)
+        addTeardownBlock { @MainActor in again.cleanUp() }
+        _ = try again.start()
+        XCTAssertEqual(again.runtime.runningHarness(for: f.agent.id), .claudeCode)
+        again.clock.date += 2 * 86_400
+        let later = try Fixture(after: again, remembers: true)
+        addTeardownBlock { @MainActor in later.cleanUp() }
+        XCTAssertNil(later.runtime.runningHarness(for: f.agent.id), "Its own login has usage again")
     }
 
     /// A server that restarts often must not spend a turn on the same tasks each time.
