@@ -835,7 +835,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return try repository.loadConversations()
             .filter { $0.kind == .group && owner(of: $0, among: agents) == user.id && $0.keptOn.map { $0.device == device?.id } ?? true }
             .map { conversation in
-                var listed = group(conversation)
+                var listed = group(conversation, among: agents)
                 listed.reactionCursor = listedCursor(conversation.id)
                 return listed
             }
@@ -3295,12 +3295,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return conversation.guest?.id ?? owner
     }
 
-    private func group(_ conversation: BotConversation) -> LinkGroup {
-        let agents = (try? repository.loadAgents()) ?? []
-        let hosted = conversation.participantIDs.compactMap { id -> LinkHostedMember? in
-            guard access.host(ofBot: id) != nil, let agent = agents.first(where: { $0.id == id }) else { return nil }
-            return hostedMember(agent)
-        }
+    /// `agents` are the bots here, for a listing that read them already.
+    private func group(_ conversation: BotConversation, among agents: [AgentRecord]? = nil) -> LinkGroup {
+        let hostedIDs = conversation.participantIDs.filter { access.host(ofBot: $0) != nil }
+        let agents = hostedIDs.isEmpty ? [] : agents ?? (try? repository.loadAgents()) ?? []
+        let hosted = hostedIDs.compactMap { id in agents.first { $0.id == id }.map(hostedMember) }
         return LinkGroup(id: conversation.id, draft: Self.draft(of: conversation),
                          createdAt: conversation.createdAt, readUpTo: readMarks[conversation.id], archivedAt: conversation.archivedAt,
                          background: background(of: conversation.id), pinnedAt: pins[conversation.id],

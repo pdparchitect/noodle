@@ -302,7 +302,7 @@ import ProductIdentity
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
-        chat.pause = runtime?.pause(of: conversation.id)
+        chat.pause = runtime?.pause(of: conversation, among: store.agents)
         chat.canSharePrivately = runtime != nil && conversation.kind == .direct && conversation.guest == nil
         chat.mentionable = conversation.participants(among: store.agents).compactMap { agent in
             store.chat(of: agent.id).map { ShownMention(bot: agent.id, name: agent.displayName, chat: $0) }

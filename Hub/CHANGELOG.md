@@ -10,6 +10,7 @@
 ### Changed
 
 - Messages reach other devices faster when several people are chatting at once.
+- Devices get their lists of bots and groups faster when a Hub has many of them.
 
 ### Fixed
 

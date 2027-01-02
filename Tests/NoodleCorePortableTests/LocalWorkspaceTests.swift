@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import NoodleCore
+@testable import NoodleCore
 import XCTest
 
 final class LocalWorkspaceTests: XCTestCase {
@@ -29,6 +29,32 @@ final class LocalWorkspaceTests: XCTestCase {
         drafts.clear(local)
         writer.flush()
         XCTAssertTrue(ConversationDrafts(repository: repository)[local].isEmpty)
+    }
+
+    /// Every listing asks for each bot's tasks and held calls, so they must not go through all conversations each time.
+    func testTasksAndHeldCallsLookOnlyAtTheirOwnConversations() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let made = WorkspaceRepository(rootURL: root)
+        try made.prepare()
+        let alfred = try made.createAgent(named: "Alfred").agent, oscar = try made.createAgent(named: "Oscar").agent
+        let groups = try ["Offsite", "House"].map {
+            try made.createGroup(named: $0, participantIDs: [alfred.id, oscar.id], existingAgents: [alfred, oscar])
+        }
+        for group in groups {
+            _ = try made.addTask(agentID: alfred.id, title: "Venue", conversationID: group.id)
+            _ = try made.addApproval(AgentApprovalRequest(agentID: alfred.id, conversationID: group.id, provider: "mail", providerTitle: "Mail",
+                                                          tool: "send", input: "{}", reason: "To book it"))
+        }
+        let repository = WorkspaceRepository(rootURL: root)
+        for id in [alfred.id, oscar.id] {
+            XCTAssertEqual(try repository.currentTasks(agentID: id).count, id == alfred.id ? 2 : 0)
+            XCTAssertEqual(try repository.currentApprovals(agentID: id).count, id == alfred.id ? 2 : 0)
+        }
+        XCTAssertEqual(repository.conversationRecords.reads, 0)
+        try repository.deleteConversation(id: groups[0].id)
+        XCTAssertEqual(try repository.currentTasks(agentID: alfred.id).map(\.conversationID), [groups[1].id])
+        XCTAssertEqual(try repository.currentApprovals(agentID: alfred.id).map(\.conversationID), [groups[1].id])
     }
 
     func testDraftAbsenceRestartsAfterChatReturns() throws {

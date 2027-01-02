@@ -252,7 +252,6 @@ extension WorkspaceRepository {
     private func updateApprovals<Value>(agentID: UUID, now: Date, _ change: (inout [AgentApproval]) throws -> Value) throws -> Value {
         let package = storage(for: agentID).package
         guard FileManager.default.fileExists(atPath: package.path) else { throw WorkspaceError.missingAgent(agentID) }
-        let threads = Set(try loadConversations().map(\.id))
         let descriptor = systemOpen(package.appendingPathComponent(".approvals.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { systemClose(descriptor) }
@@ -261,7 +260,7 @@ extension WorkspaceRepository {
         let original = try loadApprovals(agentID: agentID)
         let stamp = Self.approvalSeconds(now)
         var approvals = original.compactMap { approval -> AgentApproval? in
-            guard approval.conversationID.map(threads.contains) ?? true,
+            guard approval.conversationID.map(hasConversation) ?? true,
                   !(approval.state.isFinished && now.timeIntervalSince(approval.updatedAt) > AgentApprovalLimits.finishedKept) else { return nil }
             var approval = approval
             if approval.state == .pending, now.timeIntervalSince(approval.createdAt) > AgentApprovalLimits.pendingKept {

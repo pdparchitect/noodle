@@ -315,6 +315,11 @@ public struct WorkspaceRepository: Sendable {
         conversationsURL.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
     }
 
+    /// Whether the conversation is still there, without reading any. Its folder says so even while its file is replaced.
+    func hasConversation(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: conversationDirectory(id: id).path)
+    }
+
     public func attachmentsDirectory(conversationID: UUID) -> URL {
         conversationDirectory(id: conversationID).appendingPathComponent("Attachments", isDirectory: true)
     }

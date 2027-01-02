@@ -288,7 +288,6 @@ extension WorkspaceRepository {
     private func updateTasks<Value>(agentID: UUID, now: Date, _ change: (inout [AgentTask]) throws -> Value) throws -> Value {
         let package = storage(for: agentID).package
         guard FileManager.default.fileExists(atPath: package.path) else { throw WorkspaceError.missingAgent(agentID) }
-        let threads = Set(try loadConversations().map(\.id))
         let descriptor = systemOpen(package.appendingPathComponent(".tasks.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { systemClose(descriptor) }
@@ -296,7 +295,7 @@ extension WorkspaceRepository {
         defer { flock(descriptor, LOCK_UN) }
         let original = try loadTasks(agentID: agentID)
         var tasks = original.filter { task in
-            (task.conversationID.map(threads.contains) ?? true)
+            (task.conversationID.map(hasConversation) ?? true)
                 && !(task.state.isFinished && now.timeIntervalSince(task.updatedAt) > AgentTaskLimits.finishedKept)
         }
         let value = try change(&tasks)
