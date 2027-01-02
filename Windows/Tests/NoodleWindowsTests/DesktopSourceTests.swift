@@ -14,6 +14,74 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func hideSuspendedKeepsUnreadSearchAndPinState() throws {
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub, spaceList: nil, defaults: defaults)
+        #expect(!desktop.hidesSuspended)
+        desktop.hidesSuspended = true
+        #expect(DesktopSource(local: pc, remote: hub, spaceList: nil, defaults: defaults).hidesSuspended)
+        var pinned = row(id, 5, pinned: true), unread = row(remoteID, 4)
+        pinned.suspendedIndefinitely = true
+        unread.suspendedIndefinitely = true
+        unread.isUnread = true
+        let sections = [ChatSection(title: "Pinned", rows: [pinned]), ChatSection(title: "Bots", rows: [unread])]
+        let split = ChatSection.sidebar(sections, hideSuspended: true, searching: false)
+        #expect(split.visible == [sections[1]])
+        #expect(split.suspended == [pinned])
+        #expect(ChatSection.sidebar(sections, hideSuspended: true, searching: true).visible == sections)
+        #expect(ChatSection.sidebar(sections, hideSuspended: false, searching: false).visible == sections)
+        pinned.suspendedIndefinitely = false
+        let back = ChatSection.sidebar([ChatSection(title: "Pinned", rows: [pinned])], hideSuspended: true, searching: false)
+        #expect(back.suspended.isEmpty && back.visible.first?.rows.first?.isPinned == true)
+    }
+
+    @Test func suspendedPinsKeepTheirSlotAndMutedRepliesReturnWithoutABadge() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let pc = Source(), hub = Source()
+        let list = SpaceList(file: folder.appendingPathComponent("spaces.json"), save: AtomicFile.write)
+        let desktop = DesktopSource(local: pc, remote: hub, spaceList: list, defaults: defaults)
+        let space = try list.add(named: "Work")
+        let ids = [UUID(), UUID(), UUID()]
+        let members = ids.map { CustomSpace.Member(hub: nil, id: $0) }
+        for member in members {
+            try list.setMember(true, member, of: space.id)
+            try list.setPinned(true, member, in: space.id)
+        }
+        var rows = ids.map { row($0.uuidString, 1) }
+        rows[1].suspendedIndefinitely = true
+        pc.sections = [ChatSection(title: "Bots", rows: rows)]
+        desktop.choose(.custom(space.id))
+        desktop.hidesSuspended = true
+        try await desktop.movePin(rows[2].id, onto: rows[0].id, in: .custom(space.id))
+        #expect(list.space(space.id)?.pins == [members[2], members[1], members[0]])
+        rows[1].mutedUnread = true
+        pc.sections = [ChatSection(title: "Bots", rows: rows)]
+        let sidebar = ChatSection.sidebar(desktop.sections(in: desktop.shownSpace), hideSuspended: true, searching: false)
+        #expect(sidebar.suspended.isEmpty)
+        #expect(sidebar.visible.first?.rows.map(\.id) == rows.reversed().map(\.id))
+        #expect(sidebar.visible.first?.rows.first(where: { $0.id == rows[1].id })?.isUnread == false)
+    }
+
+    @Test func onlyIndefinitelySuspendedMembersHideAGroup() {
+        let suspended = Date.distantFuture
+        let timed = Date().addingTimeInterval(3600)
+        func hidden(_ members: [Date?], count: Int) -> Bool {
+            SuspendedChats.allSuspended(members, expected: count, archived: { $0 == nil },
+                                        indefinitely: { $0 == suspended })
+        }
+        #expect(hidden([suspended, suspended], count: 2))
+        #expect(hidden([suspended, nil], count: 2))
+        #expect(!hidden([timed, suspended], count: 2))
+        #expect(!hidden([suspended], count: 2))
+        #expect(!hidden([nil], count: 1))
+        #expect(!hidden([], count: 0))
+    }
+
     @Test func onlyReadReceiptsKeepSidebarRowsInPlace() {
         let a = row("a", 2), b = row("b", 1)
         var unread = a
