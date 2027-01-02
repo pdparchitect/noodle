@@ -12,6 +12,7 @@ public struct WorkingRing: NSViewRepresentable {
     let color: NSColor
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.backgroundProminence) private var backgroundProminence
 
     /// A dynamic `color` follows the appearance.
     public init(lineWidth: CGFloat, color: NSColor = .controlAccentColor) {
@@ -23,7 +24,9 @@ public struct WorkingRing: NSViewRepresentable {
 
     public func updateNSView(_ view: RingView, context: Context) {
         _ = colorScheme
-        view.configure(lineWidth: lineWidth, color: color, turning: !reduceMotion)
+        // On a list's selected row, which has the accent color itself, it is as white as the row's text.
+        view.configure(lineWidth: lineWidth, color: backgroundProminence == .increased ? .alternateSelectedControlTextColor : color,
+                       turning: !reduceMotion)
     }
 
     public final class RingView: NSView {
