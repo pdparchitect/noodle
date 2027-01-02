@@ -995,7 +995,8 @@ import WinUI
             if let error = users.error { list.children.append(Self.text(error)) }
             for user in users.users {
                 let tags = LinkUserTag.tags(isAdmin: user.isAdmin, isSuspended: user.isSuspended).map(\.title)
-                let words = ([user.name, users.planName(of: user)].compactMap { $0 } + tags).joined(separator: " · ")
+                let noHarness = users.plans.first { $0.id == user.plan }?.noHarness == true
+                let words = ([user.name, users.planName(of: user), noHarness ? "No Harness" : nil].compactMap { $0 } + tags).joined(separator: " · ")
                 var controls: [FrameworkElement] = [button("Invite…") { [self] in
                     guard let invitation = await users.invite(user) else {
                         return await Dialog.tell("That didn't work", users.error ?? "The Hub made no invitation.", over: over)
