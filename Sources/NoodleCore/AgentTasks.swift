@@ -185,7 +185,14 @@ extension WorkspaceRepository {
 
     /// The bot's tasks, oldest first, once finished ones past their week are cleared.
     public func currentTasks(agentID: UUID, now: Date = Date()) throws -> [AgentTask] {
-        try updateTasks(agentID: agentID, now: now) { $0 }
+        // Every listing asks for every bot, so the lock is taken only once there is something to clear.
+        if let tasks = try? loadTasks(agentID: agentID), tasks.allSatisfy({ isKept($0, now: now) }) { return tasks }
+        return try updateTasks(agentID: agentID, now: now) { $0 }
+    }
+
+    private func isKept(_ task: AgentTask, now: Date) -> Bool {
+        (task.conversationID.map(hasConversation) ?? true)
+            && !(task.state.isFinished && now.timeIntervalSince(task.updatedAt) > AgentTaskLimits.finishedKept)
     }
 
     /// Puts a copy of a bot's tasks in place, as a Hub lists them for a bot it runs. Returns whether they changed.
@@ -199,6 +206,11 @@ extension WorkspaceRepository {
 
     /// The bot's tasks as stored, oldest first, without clearing anything.
     public func loadTasks(agentID: UUID) throws -> [AgentTask] {
+        try taskRecords.value(ofFile: tasksURL(agentID: agentID).path) { try readTasks(agentID: agentID) } ?? []
+    }
+
+    /// From the file itself, never what is remembered: a change builds on it, so one missed here would be lost for good.
+    private func readTasks(agentID: UUID) throws -> [AgentTask] {
         let url = tasksURL(agentID: agentID)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let decoder = JSONDecoder()
@@ -293,11 +305,8 @@ extension WorkspaceRepository {
         defer { systemClose(descriptor) }
         guard flock(descriptor, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
         defer { flock(descriptor, LOCK_UN) }
-        let original = try loadTasks(agentID: agentID)
-        var tasks = original.filter { task in
-            (task.conversationID.map(hasConversation) ?? true)
-                && !(task.state.isFinished && now.timeIntervalSince(task.updatedAt) > AgentTaskLimits.finishedKept)
-        }
+        let original = try readTasks(agentID: agentID)
+        var tasks = original.filter { isKept($0, now: now) }
         let value = try change(&tasks)
         if tasks != original {
             let encoder = JSONEncoder()

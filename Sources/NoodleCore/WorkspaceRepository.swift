@@ -166,6 +166,10 @@ public struct WorkspaceRepository: Sendable {
     public let handlesToolRequests: Bool
     let agentRecords = FileRecordCache<AgentRecord>()
     let conversationRecords = FileRecordCache<BotConversation>()
+    /// Each bot's agent.json, tasks and held calls, which every listing of the bots asks for.
+    let configurationRecords = FileRecordCache<AgentConfiguration>()
+    let taskRecords = FileRecordCache<[AgentTask]>()
+    let approvalRecords = FileRecordCache<[AgentApproval]>()
     let attachmentRecords = FileRecordCache<ConversationAttachment>()
     let transcriptReads = TranscriptReads()
 
@@ -583,8 +587,14 @@ public struct WorkspaceRepository: Sendable {
         return true
     }
 
+    /// For what listings show. What a bot is allowed is always read from its file.
+    private func configuration(_ layout: AgentStorageLayout) throws -> AgentConfiguration {
+        try configurationRecords.value(ofFile: layout.configuration.path) { try AgentConfiguration.load(from: layout) }
+            ?? AgentConfiguration.load(from: layout)
+    }
+
     public func loadAgentBackstory(_ agent: AgentRecord) throws -> String {
-        try AgentConfiguration.load(from: storage(for: agent.id)).requireBackstory()
+        try configuration(storage(for: agent.id)).requireBackstory()
     }
 
     public func loadAgentPreferences(_ agent: AgentRecord) throws -> String {
@@ -629,7 +639,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     public func loadAgentHarnessProfile(_ agent: AgentRecord) throws -> UUID? {
-        try AgentConfiguration.load(from: storage(for: agent.id)).harnessProfile
+        try configuration(storage(for: agent.id)).harnessProfile
     }
 
     public func updateAgentHarnessProfile(_ agent: AgentRecord, profile: UUID?) throws {
@@ -640,7 +650,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     public func loadAgentVoice(_ agent: AgentRecord) throws -> String? {
-        try AgentConfiguration.load(from: storage(for: agent.id)).voice
+        try configuration(storage(for: agent.id)).voice
     }
 
     public func updateAgentVoice(_ agent: AgentRecord, voice: String?) throws {
@@ -776,7 +786,7 @@ public struct WorkspaceRepository: Sendable {
                 agentRecords.read()
                 try layout.restoreMissingFolders()
                 try layout.validate()
-                let configuration = try AgentConfiguration.load(from: layout)
+                let configuration = try configuration(layout)
                 _ = try configuration.requireBackstory()
                 if let stamp { agentRecords.store(configuration.agent, at: package, stamp: stamp) }
                 agents.append(configuration.agent)
@@ -788,7 +798,11 @@ public struct WorkspaceRepository: Sendable {
                                               helpURL: (error as? AgentStorageError)?.helpURL))
             }
         }
-        agentRecords.keep(packages.map(\.path))
+        let kept = packages.map(\.path)
+        agentRecords.keep(kept)
+        configurationRecords.keep(kept.map { $0 + "/agent.json" })
+        taskRecords.keep(kept.map { $0 + "/tasks.json" })
+        approvalRecords.keep(kept.map { $0 + "/approvals.json" })
         return (agents.sorted { $0.createdAt < $1.createdAt },
                 setAside.sorted { ($0.displayName ?? "", $0.id?.uuidString ?? "") < ($1.displayName ?? "", $1.id?.uuidString ?? "") })
     }
@@ -2584,6 +2598,16 @@ final class FileRecordCache<Value: Sendable>: @unchecked Sendable {
 
     func store(_ value: Value, at folder: String, stamp: [Int64]) {
         lock.withLock { records[folder] = (stamp, value) }
+    }
+
+    /// What `load` makes of a file, asked again only once the file changed; nil when there is none.
+    func value(ofFile path: String, load: () throws -> Value) rethrows -> Value? {
+        guard let stamp = Self.stamp(directories: [], files: [path]) else { return nil }
+        if let known = value(at: path, stamp: stamp) { return known }
+        read()
+        let value = try load()
+        store(value, at: path, stamp: stamp)
+        return value
     }
 
     /// A stamp that depends on what was read, taken again from the remembered copy.

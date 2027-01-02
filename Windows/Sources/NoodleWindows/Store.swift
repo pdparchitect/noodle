@@ -55,8 +55,9 @@ import ProductIdentity
         self.runtime = runtime
         repository = runtime?.repository ?? WorkspaceRepository(rootURL: folder)
         // Read here, so the window opens with the conversations.
-        let bots = runtime?.bots ?? []
-        apply(Result { try Store(repository: repository, pinnedIDs: runtime?.pinnedConversations(among: bots)) }, bots: bots)
+        let conversations = (try? repository.loadConversations()) ?? []
+        let bots = runtime?.bots(among: (try? repository.loadAgents()) ?? [], conversations: conversations) ?? []
+        apply(Result { try Store(repository: repository, pinnedIDs: runtime?.pinnedConversations(among: conversations)) }, bots: bots)
         runtime?.hub.onChange = { [weak self] _, _ in self?.refresh() }
     }
 
@@ -78,8 +79,12 @@ import ProductIdentity
     }
 
     private func readInBackground() async {
-        // Listed once for the read, as listing them reads each bot's files.
-        let repository = repository, bots = runtime?.bots ?? [], pinned = runtime?.pinnedConversations(among: bots)
+        let repository = repository
+        // A read that fails here fails for the store as well, which says so.
+        let (agents, conversations) = await Task.detached(priority: .userInitiated) {
+            ((try? repository.loadAgents()) ?? [], (try? repository.loadConversations()) ?? [])
+        }.value
+        let bots = runtime?.bots(among: agents, conversations: conversations) ?? [], pinned = runtime?.pinnedConversations(among: conversations)
         apply(await Task.detached(priority: .userInitiated) { Result { try Store(repository: repository, pinnedIDs: pinned) } }.value,
               bots: bots)
         changed?()

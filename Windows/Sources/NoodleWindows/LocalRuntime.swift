@@ -544,6 +544,9 @@ extension LocalRuntime: ConversationActions {
 extension LocalRuntime: ConversationEditing {
     var schedulesGroupArchive: Bool { true }
     var bots: [LinkBot] { (try? hub.bots(for: owner)) ?? [] }
+    func bots(among agents: [AgentRecord], conversations: [BotConversation]) -> [LinkBot] {
+        (try? hub.bots(for: owner, among: agents, conversations: conversations)) ?? []
+    }
     var groups: [LinkGroup] { (try? hub.groups(for: owner)) ?? [] }
 
     func harnesses(keeping draft: LinkBotDraft?) -> [LinkHarness] {
@@ -602,9 +605,8 @@ extension LocalRuntime: ConversationEditing {
 
 extension LocalRuntime {
     /// The conversations pinned here, in the order they were pinned, with this PC's bots as listed already.
-    func pinnedConversations(among bots: [LinkBot]) -> [Foundation.UUID] {
-        let pins = bots.compactMap { bot in bot.pinnedAt.map { (bot.conversationID, $0) } }
-            + groups.compactMap { group in group.pinnedAt.map { (group.id, $0) } }
+    func pinnedConversations(among conversations: [BotConversation]) -> [Foundation.UUID] {
+        let pins = conversations.filter(\.isShownHere).compactMap { chat in hub.pinnedAt(chat.id).map { (chat.id, $0) } }
         return pins.sorted { $0.1 < $1.1 }.map(\.0)
     }
 

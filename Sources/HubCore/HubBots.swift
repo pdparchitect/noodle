@@ -649,8 +649,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The user's own bots, then those shared with them.
     public func bots(for user: HubUser) throws -> [LinkBot] {
-        let conversations = try repository.loadConversations()
-        let agents = try repository.loadAgents().filter { !isHidden($0.id) }
+        try bots(for: user, among: repository.loadAgents(), conversations: repository.loadConversations())
+    }
+
+    /// The same among the bots and conversations here, for an app that read them already, away from its main thread.
+    public func bots(for user: HubUser, among agents: [AgentRecord], conversations: [BotConversation]) throws -> [LinkBot] {
+        let agents = agents.filter { !isHidden($0.id) }
         let shared = access.sharing.bots(among: conversations)
         // A bot one of their devices hosts is that device's to show.
         var owned = try agents.filter {
@@ -3408,8 +3412,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The calls the bot holds for its owner's approval, each with the conversation it was asked in.
     private func approvals(of agent: AgentRecord, direct: UUID, conversations: [BotConversation]) -> [LinkApproval] {
+        let pending = ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }
+        guard !pending.isEmpty else { return [] }
         let threads = Set(conversations.filter { $0.guest == nil }.map(\.id))
-        return ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map { approval in
+        return pending.map { approval in
             LinkApproval(id: approval.id, conversationID: approval.conversationID.flatMap { threads.contains($0) ? $0 : nil } ?? direct,
                          providerTitle: approval.providerTitle, tool: approval.tool, toolDescription: approval.toolDescription,
                          input: approval.input, reason: approval.reason, createdAt: approval.createdAt)
@@ -3419,8 +3425,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The bot's open and waiting tasks, each with the conversation to write about it in, and the message there it is
     /// about when that conversation is its own.
     private func tasks(of agent: AgentRecord, direct: UUID, conversations: [BotConversation]) -> [LinkTask] {
+        let current = (try? repository.currentTasks(agentID: agent.id)) ?? []
+        guard !current.isEmpty else { return [] }
         let threads = Set(conversations.filter { $0.guest == nil }.map(\.id))
-        return ((try? repository.currentTasks(agentID: agent.id)) ?? []).compactMap { task in
+        return current.compactMap { task in
             let state: LinkTask.State
             switch task.state {
             case .open: state = .open
