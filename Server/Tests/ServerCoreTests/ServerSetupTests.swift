@@ -122,12 +122,23 @@ final class ServerSetupTests: XCTestCase {
         return machine
     }
 
+    /// Setup over a server that runs is how one updates it: the new program is in place before the server starts anew.
+    func testAnUpdateRestartsTheServerWithTheNewProgram() throws {
+        let ran = try setupWithProfile(probe: 0).ran.map { $0.joined(separator: " ") }
+        let installed = try XCTUnwrap(ran.lastIndex { $0.hasPrefix("install -m 755") && $0.hasSuffix(paths().installed.path) })
+        let reloaded = try XCTUnwrap(ran.firstIndex(of: "systemctl daemon-reload"))
+        let restarted = try XCTUnwrap(ran.firstIndex(of: "systemctl restart noodled"))
+        XCTAssertLessThan(installed, reloaded)
+        XCTAssertLessThan(reloaded, restarted)
+        XCTAssertTrue(ran.contains("systemctl enable noodled"))
+    }
+
     func testSandboxProbeRunsFromRootAndUnexpectedStatusIsExplainedOnce() throws {
         let machine = try setupWithProfile(probe: 126)
         XCTAssertTrue(machine.ran.contains(["/usr/bin/env", "-C", "/", "/usr/sbin/runuser", "-u", "noodled", "--",
                                             paths().installed.path, "--probe-sandbox"]))
         XCTAssertEqual(machine.said.filter { $0.contains("probe exit 126") }.count, 1)
-        XCTAssertTrue(machine.ran.contains(["systemctl", "enable", "--now", "noodled"]))
+        XCTAssertTrue(machine.ran.contains(["systemctl", "restart", "noodled"]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths().profile.path))
         let working = try setupWithProfile(probe: 0)
         XCTAssertFalse(working.said.contains { $0.contains("probe exit") })
@@ -148,7 +159,7 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertTrue(first.said.contains { $0.contains("Loaded the AppArmor profile") })
         let second = try setupWithProfile(status: 1)
         XCTAssertTrue(second.said.contains { $0.contains("Could not load") })
-        XCTAssertTrue(second.ran.contains(["systemctl", "enable", "--now", "noodled"]))
+        XCTAssertTrue(second.ran.contains(["systemctl", "restart", "noodled"]))
         XCTAssertEqual(try Data(contentsOf: paths().profile), expected)
     }
 
@@ -321,7 +332,7 @@ final class ServerSetupTests: XCTestCase {
             machine.allowAlerts = asked
             try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
             let ran = machine.ran.map { $0.joined(separator: " ") }
-            let start = try XCTUnwrap(ran.firstIndex { $0.contains("systemctl enable --now noodled") })
+            let start = try XCTUnwrap(ran.firstIndex { $0.contains("systemctl restart noodled") })
             let alerts = ran.firstIndex { $0.contains("noodlectl alerts on") }
             XCTAssertEqual(alerts != nil, asked)
             if let alerts { XCTAssertGreaterThan(alerts, start) }
@@ -363,7 +374,8 @@ final class ServerSetupTests: XCTestCase {
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login claude-code --config \(paths().configuration.path)",
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
-            "systemctl enable --now noodled",
+            "systemctl enable noodled",
+            "systemctl restart noodled",
             // The admin is added as noodlectl adds anyone, once the server runs.
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user invite Ada --qr --config \(paths().configuration.path)",

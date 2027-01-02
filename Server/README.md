@@ -161,7 +161,8 @@ sudo install -m 644 noodled.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```
 
-Running `sudo noodled/noodled setup` from the new download does the same and keeps your configuration.
+Running `sudo noodled/noodled setup` from the new download does the same, restart included, and keeps your configuration.
+Up to 0.30.0, setup left the old version running: restart the service yourself after it.
 
 ## Other Linux distributions
 

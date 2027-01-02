@@ -432,10 +432,12 @@ public struct ServerSetup {
         }
     }
 
-    /// Starts the server, then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
+    /// Starts the server, and anew when it ran already: enabling it alone would leave the version from before an update
+    /// running. Then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
     private func start(_ configuration: ServerConfiguration, admin: String?, alerts: Bool) throws {
         try runOrFail(["systemctl", "daemon-reload"])
-        try runOrFail(["systemctl", "enable", "--now", "noodled"])
+        try runOrFail(["systemctl", "enable", "noodled"])
+        try runOrFail(["systemctl", "restart", "noodled"])
         guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
