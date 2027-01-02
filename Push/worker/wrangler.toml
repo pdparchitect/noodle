@@ -25,7 +25,7 @@ crons = ["*/5 * * * *"]
 enabled = true
 
 # Per-address limits at the edge (src/index.ts keys them by IPv4 address or IPv6 /64), before a request
-# reaches the container. They match PushLimits: 10 registrations and 30 rings a minute. The namespace
+# reaches the container. They match PushLimits: 10 registrations, 30 rings and 120 alerts a minute. The namespace
 # IDs are numbers this account picks; they only need to be unique within it.
 [[ratelimits]]
 name = "REGISTER_LIMITER"
@@ -36,6 +36,11 @@ simple = { limit = 10, period = 60 }
 name = "RING_LIMITER"
 namespace_id = "1242"
 simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "ALERT_LIMITER"
+namespace_id = "1244"
+simple = { limit = 120, period = 60 }
 
 [[ratelimits]]
 name = "ADDRESS_LIMITER"

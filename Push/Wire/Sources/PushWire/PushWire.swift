@@ -18,6 +18,12 @@ import Foundation
 // 3. To ring, the Hub posts a `PushRingRequest` to `/v1/ring` carrying that grant, signed by the Hub,
 //    and gets back a `PushRingResult`. The phone receives a `PushCallPayload` in the VoIP push, which
 //    names the ringing Hub by its key's hash.
+//
+// Alerts, for what waits for a person away from their Hub, go the same way with the phone's notification token: each
+// step is signed under a name of its own, so a token or grant for one kind of push never serves another, and the Hub
+// posts to `/v1/alert`. The words are Push's own; the phone fetches what it is about from the Hub.
+//
+// A phone that leaves a Hub posts a `PushRevocation` to `/v1/revoke`, which ends every grant it gave that Hub.
 
 /// Which APNs host a token belongs to. The phone's build decides: debug builds get sandbox tokens.
 public enum PushAPNsEnvironment: String, Codable, Sendable, CaseIterable {
@@ -29,7 +35,9 @@ public enum PushAPNsEnvironment: String, Codable, Sendable, CaseIterable {
 public struct PushRegistration: Codable, Sendable, Equatable {
     /// True only for WidgetKit. Missing on existing VoIP registrations.
     public var widgets: Bool?
-    /// The raw bytes from PushKit or WidgetKit.
+    /// True only for the app's own notification token.
+    public var alerts: Bool?
+    /// The raw bytes from PushKit, WidgetKit or UIKit.
     public var token: Data
     public var environment: PushAPNsEnvironment
     /// The phone's `LinkIdentity` public key (x9.63).
@@ -39,7 +47,7 @@ public struct PushRegistration: Codable, Sendable, Equatable {
     public var signature: Data
 
     enum CodingKeys: String, CodingKey {
-        case widgets, token, environment = "env", deviceKey, timestamp = "ts", signature = "sig"
+        case widgets, alerts, token, environment = "env", deviceKey, timestamp = "ts", signature = "sig"
     }
 
     public init(token: Data, environment: PushAPNsEnvironment, deviceKey: Data, timestamp: Int64, signature: Data) {
@@ -52,17 +60,18 @@ public struct PushRegistration: Codable, Sendable, Equatable {
 
     /// A registration signed by the phone's key.
     public static func signed(token: Data, environment: PushAPNsEnvironment, timestamp: Int64,
-                              widgets: Bool = false, by key: P256.Signing.PrivateKey) throws -> PushRegistration {
+                              widgets: Bool = false, alerts: Bool = false, by key: P256.Signing.PrivateKey) throws -> PushRegistration {
         var registration = PushRegistration(token: token, environment: environment,
                                             deviceKey: key.publicKey.x963Representation, timestamp: timestamp, signature: Data())
         registration.widgets = widgets ? true : nil
+        registration.alerts = alerts ? true : nil
         registration.signature = try key.signature(for: registration.signedBytes).rawRepresentation
         return registration
     }
 
     /// What `signature` covers.
     public var signedBytes: Data {
-        PushSigning.message(widgets == true ? "noodle-widget-register-v1" : "noodle-push-register-v1",
+        PushSigning.message(alerts == true ? "noodle-alert-register-v1" : widgets == true ? "noodle-widget-register-v1" : "noodle-push-register-v1",
                             [token, Data(environment.rawValue.utf8), deviceKey, PushSigning.bytes(timestamp)])
     }
 
@@ -83,6 +92,7 @@ public struct PushRegistered: Codable, Sendable, Equatable {
 public struct CallGrant: Codable, Sendable, Hashable {
     /// Signed separately from call grants, so the Hub cannot switch delivery types.
     public var widgets: Bool?
+    public var alerts: Bool?
     /// The sealed token from Push.
     public var sealed: Data
     /// The phone's key, which signed this grant. Push checks it is the key the token was sealed for.
@@ -94,7 +104,7 @@ public struct CallGrant: Codable, Sendable, Hashable {
     public var signature: Data
 
     enum CodingKeys: String, CodingKey {
-        case widgets, sealed, deviceKey, hubKey, expiresAt = "exp", signature = "sig"
+        case widgets, alerts, sealed, deviceKey, hubKey, expiresAt = "exp", signature = "sig"
     }
 
     public init(sealed: Data, deviceKey: Data, hubKey: Data, expiresAt: Int64, signature: Data) {
@@ -107,17 +117,19 @@ public struct CallGrant: Codable, Sendable, Hashable {
 
     /// A grant for the Hub with `hubKey`, signed by the phone's key.
     public static func signed(sealed: Data, hubKey: Data, expiresAt: Int64,
-                              widgets: Bool = false, by key: P256.Signing.PrivateKey) throws -> CallGrant {
+                              widgets: Bool = false, alerts: Bool = false, by key: P256.Signing.PrivateKey) throws -> CallGrant {
         var grant = CallGrant(sealed: sealed, deviceKey: key.publicKey.x963Representation, hubKey: hubKey,
                               expiresAt: expiresAt, signature: Data())
         grant.widgets = widgets ? true : nil
+        grant.alerts = alerts ? true : nil
         grant.signature = try key.signature(for: grant.signedBytes).rawRepresentation
         return grant
     }
 
     /// What `signature` covers.
     public var signedBytes: Data {
-        PushSigning.message(widgets == true ? "noodle-widget-grant-v1" : "noodle-push-grant-v1", [sealed, deviceKey, hubKey, PushSigning.bytes(expiresAt)])
+        PushSigning.message(alerts == true ? "noodle-alert-grant-v1" : widgets == true ? "noodle-widget-grant-v1" : "noodle-push-grant-v1",
+                            [sealed, deviceKey, hubKey, PushSigning.bytes(expiresAt)])
     }
 
     public var hasValidSignature: Bool {
@@ -172,6 +184,107 @@ public struct PushRingRequest: Codable, Sendable, Equatable {
     /// Whether the Hub the grant names signed this request.
     public var hasValidSignature: Bool {
         PushSigning.isValid(signature, by: grant.hubKey, for: signedBytes)
+    }
+}
+
+/// `POST /v1/alert`, sent by a Hub for each away device that granted it alerts.
+public struct PushAlertRequest: Codable, Sendable, Equatable {
+    public var grant: CallGrant
+    /// New for every alert, so a repeated request alerts once.
+    public var id: UUID
+    /// How long APNs may keep it for a phone it cannot reach.
+    public var secondsLeft: Int
+    /// 32 bytes that are the same for one chat on one phone and mean nothing to Push: a newer alert replaces the last.
+    public var collapse: Data
+    /// Seconds since 1970 when the Hub signed this.
+    public var timestamp: Int64
+    /// What it is about, encrypted with the phone's key. Push and Apple cannot read it.
+    public var blob: Data
+    public var signature: Data
+
+    enum CodingKeys: String, CodingKey {
+        case grant, id, secondsLeft, collapse, timestamp = "ts", blob, signature = "sig"
+    }
+
+    public static let collapseLength = 32
+
+    /// An alert request signed by the Hub's key, which must be the key `grant` names.
+    public static func signed(grant: CallGrant, id: UUID, secondsLeft: Int, collapse: Data, timestamp: Int64, blob: Data,
+                              by key: P256.Signing.PrivateKey) throws -> PushAlertRequest {
+        var request = PushAlertRequest(grant: grant, id: id, secondsLeft: secondsLeft, collapse: collapse,
+                                       timestamp: timestamp, blob: blob, signature: Data())
+        request.signature = try key.signature(for: request.signedBytes).rawRepresentation
+        return request
+    }
+
+    public var signedBytes: Data {
+        PushSigning.message("noodle-push-alert-v1", [
+            grant.signedBytes, grant.signature, PushSigning.bytes(id), PushSigning.bytes(Int64(secondsLeft)), collapse,
+            PushSigning.bytes(timestamp), blob,
+        ])
+    }
+
+    /// Whether the Hub the grant names signed this request.
+    public var hasValidSignature: Bool {
+        PushSigning.isValid(signature, by: grant.hubKey, for: signedBytes)
+    }
+}
+
+/// What an alert carries beside the words the person sees until the phone has asked the Hub.
+public struct PushAlertPayload: Codable, Sendable, Equatable {
+    public var id: UUID
+    /// Seconds since 1970.
+    public var expiresAt: Int64
+    /// `PushCallPayload.hubHash(for:)` of the key that signed the request.
+    public var hub: Data
+    /// `PushAlertRequest.blob`, untouched.
+    public var blob: Data
+
+    enum CodingKeys: String, CodingKey {
+        case id, expiresAt = "exp", hub, blob
+    }
+
+    public init(id: UUID, expiresAt: Int64, hub: Data, blob: Data) {
+        self.id = id
+        self.expiresAt = expiresAt
+        self.hub = hub
+        self.blob = blob
+    }
+}
+
+/// `POST /v1/revoke`, a phone's note about one Hub: no grant of any kind it gave that Hub with an end up to `expiresAt`
+/// counts any more. The phone signs it as it leaves the Hub, while it still has its key for it, and keeps it until then:
+/// Push holds it in memory only, so the phone sends it again if a push from that Hub still comes. Joining the Hub again
+/// under the same key, it posts a later note whose `expiresAt` is 0, which lifts the first.
+public struct PushRevocation: Codable, Sendable, Equatable {
+    /// One of the sealed tokens the grants carried, which shows the note is from a phone registered here.
+    public var sealed: Data
+    public var deviceKey: Data
+    public var hubKey: Data
+    /// Seconds since 1970: no earlier than the last grant's end, or 0 to lift an earlier note.
+    public var expiresAt: Int64
+    /// Seconds since 1970 when the phone signed this. Of two notes the later one counts.
+    public var timestamp: Int64
+    public var signature: Data
+
+    enum CodingKeys: String, CodingKey {
+        case sealed, deviceKey, hubKey, expiresAt = "exp", timestamp = "ts", signature = "sig"
+    }
+
+    public static func signed(sealed: Data, hubKey: Data, expiresAt: Int64, timestamp: Int64,
+                              by key: P256.Signing.PrivateKey) throws -> PushRevocation {
+        var revocation = PushRevocation(sealed: sealed, deviceKey: key.publicKey.x963Representation, hubKey: hubKey,
+                                        expiresAt: expiresAt, timestamp: timestamp, signature: Data())
+        revocation.signature = try key.signature(for: revocation.signedBytes).rawRepresentation
+        return revocation
+    }
+
+    public var signedBytes: Data {
+        PushSigning.message("noodle-push-revoke-v1", [sealed, deviceKey, hubKey, PushSigning.bytes(expiresAt), PushSigning.bytes(timestamp)])
+    }
+
+    public var hasValidSignature: Bool {
+        PushSigning.isValid(signature, by: deviceKey, for: signedBytes)
     }
 }
 
