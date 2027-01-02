@@ -940,12 +940,16 @@ final class NoodleStore {
 
     struct SidebarSections {
         var unread: [BotConversation], pinned: [Pinned], bots: [BotConversation], groups: [BotConversation]
+        /// Out of the way at the end, while the person hides them.
+        var suspended: [BotConversation] = []
     }
 
     /// Pins always sit on top, in their order, whatever the order; the rest come
     /// newest message first. An Unread section takes the unread ones out of the others until they are read.
-    func sidebarSections(_ order: ConversationOrder) -> SidebarSections {
-        let listed = filteredConversations, byID = Dictionary(listed.map { ($0.id, $0) }) { first, _ in first }
+    func sidebarSections(_ order: ConversationOrder, hidesSuspended: Bool = false) -> SidebarSections {
+        let suspended = hidesSuspended ? filteredConversations.filter { hidesAsSuspended($0) } : []
+        let hidden = Set(suspended.map(\.id))
+        let listed = filteredConversations.filter { !hidden.contains($0.id) }, byID = Dictionary(listed.map { ($0.id, $0) }) { first, _ in first }
         // The Library is asked only for pins that are no conversation.
         var listings: [CustomSpace.Member: LibraryListing]?
         let pinned = shownPins.compactMap { pin -> Pinned? in
@@ -961,8 +965,16 @@ final class NoodleStore {
             unread: sections.unread,
             pinned: pinned,
             bots: sections.rest.filter { $0.kind == .direct },
-            groups: sections.rest.filter { $0.kind == .group }
+            groups: sections.rest.filter { $0.kind == .group },
+            suspended: suspended.sorted { lastMessageDate(of: $0) > lastMessageDate(of: $1) }
         )
+    }
+
+    /// A new message brings one back, also in a muted group.
+    private func hidesAsSuspended(_ conversation: BotConversation) -> Bool {
+        let suspended = SuspendedChats.allSuspended(conversation.participants(among: agents), expected: conversation.participantIDs.count,
+                                                    archived: { $0.archivedAt != nil }, indefinitely: \.isSuspendedIndefinitely)
+        return SuspendedChats.hides(suspended, enabled: true, unread: hasUnreadMessages(in: conversation))
     }
 
     func lastMessageDate(of conversation: BotConversation) -> Date {
