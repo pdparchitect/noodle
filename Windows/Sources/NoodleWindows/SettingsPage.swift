@@ -861,6 +861,11 @@ import WinUI
                     await NoodletSharing.administer(chats, hubs: self.hubs, root: self.root)
                 }))
             }
+            commands.append(("Connection Details…", { [weak self] in
+                guard let self else { return }
+                let endpoints = (chats.pairing.hub?.endpoints ?? []) + (chats.pairing.hub?.deviceEndpoints ?? [])
+                await HubConnectionDetails.show(chats.pairing.routeHistory, endpoints: endpoints, isConnected: chats.isConnected, over: self.over)
+            }))
             commands.append(("Leave Hub…", { [weak self] in await self?.leave(chats) }))
             var controls: [FrameworkElement] = []
             if status?.canPairDevices == true {
@@ -951,10 +956,19 @@ import WinUI
         </ContentDialog>
         """, over: over)
         let invitation: TextBox = Xaml.find(dialog, "Invitation"), problem: TextBlock = Xaml.find(dialog, "Problem")
-        while await Dialog.show(dialog) == .primary {
-            guard let error = await hubs.join(invitation.text) else { return show() }
-            problem.text = error
-            problem.visibility = .visible
+        while true {
+            switch await Dialog.show(dialog) {
+            case .primary:
+                guard let error = await hubs.join(invitation.text) else { return show() }
+                problem.text = error
+                problem.visibility = .visible
+                // Only a Hub that no address reached; an invitation that is no longer valid says so itself.
+                dialog.secondaryButtonText = hubs.hubs.memberships.unreachableInvitation == nil ? "" : "Connection Details…"
+            case .secondary:
+                guard let tried = hubs.hubs.memberships.unreachableInvitation, let history = hubs.hubs.memberships.joiningRoutes else { return }
+                await HubConnectionDetails.show(history, endpoints: tried.endpoints, isConnected: false, over: over)
+            default: return
+            }
         }
     }
 

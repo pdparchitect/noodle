@@ -12,6 +12,8 @@ All notable changes to Noodle are documented here, following
 - On Mac, when a noodlet asks for permission, you can also answer on an iPhone that reaches the bot only through a Hub you share it on. Turn it on for a Hub you trust in Settings. Nobody you share the bot with sees the question.
 - Once a day, an idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold. Choose how often in Settings under Bots, or turn it off.
 - On Mac and Windows, choose Hide Suspended Bots in the list menu to move bots and groups you have suspended into a Suspended section. They come back when they have a new message, and search still finds them.
+- On Windows, open Connection Details from a Hub’s menu in Settings to see how Noodle reaches the Hub, or the likely reason why it can’t. Copy a report without addresses or names to ask for help.
+- On Windows, advice for a Hub that can’t be reached takes into account whether the PC is offline or connected to Tailscale.
 
 ### Fixed
 

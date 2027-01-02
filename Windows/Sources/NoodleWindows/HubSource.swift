@@ -368,18 +368,8 @@ import ProductIdentity
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
     private func unreachable(_ chats: HubChats) -> ShownChat.Unreachable? {
         guard !chats.isConnected, chats.error != nil, let hub = chats.pairing.hub else { return nil }
-        // A PC is taken to be online: Windows tells an app little about its networks without asking it more.
-        let device = HubTroubleshooting.Device(isOnline: true, isOnWiFi: false, isOnTailnet: false, isLocalNetworkDenied: false)
-        let advice = HubTroubleshooting.advice(for: hub.endpoints + hub.deviceEndpoints, on: device).map { advice -> String in
-            switch advice {
-            case .goOnline: "This PC is offline. Connect it to a network."
-            case .allowLocalNetwork: "Let Noodle through Windows Firewall on this network."
-            case .joinSameWiFi: "Make sure this PC is on the same network as the computer your Hub runs on."
-            case .connectTailscale: "Away from that network? Connect Tailscale."
-            case .wakeHubMac: "Make sure the computer your Hub runs on is awake and its Hub is running."
-            case .tryAgain: "Your Hub answers now. Try again."
-            }
-        }
+        let endpoints = hub.endpoints + hub.deviceEndpoints
+        let advice = HubConnectionDetails.advice(for: endpoints, on: .thisPC(reaching: endpoints))
         return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: advice)
     }
 
