@@ -59,6 +59,8 @@ final class ApprovalNoticeTests: XCTestCase {
         // A device that shows less than this call needs has the same words for it.
         let short = try notice(["title": "Weekly notes"])
         XCTAssertTrue(short.canApprove)
+        XCTAssertEqual(short.call, "Asks to run create_issue on Linear\ntitle: Weekly notes")
+        XCTAssertEqual(short.text, short.call + "\nAlfred says: As you asked")
         XCTAssertEqual(short.openText, "Asks to run create_issue on Linear\nOpen to see the whole call.\ntitle: Weekly notes\nAlfred says: As you asked")
     }
 

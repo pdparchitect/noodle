@@ -10,6 +10,8 @@ public struct ApprovalNotice: Equatable, Sendable {
     /// bot's words. It names the tool itself, as a notification cuts its title and subtitle short without a sign.
     /// Without Approve, `openText`.
     public let text: String
+    /// The same without the reason, never shortened: what has to be readable where Approve can be pressed.
+    public let call: String
     /// What to show where Approve is left to the app, as also when a device finds that `text` does not fit there. It says so
     /// before the input, in the first four lines, as a closed notification may show no more.
     public let openText: String
@@ -27,10 +29,11 @@ public struct ApprovalNotice: Equatable, Sendable {
         func start(_ text: String, _ length: Int) -> String { text.count > length ? text.prefix(length - 1) + "…" : text }
         let name = CallText.line(tool), service = CallText.line(providerTitle), asks = "Asks to run \(name) on \(service)"
         let input = values.map { "\(CallText.line($0.name)): \($0.value.isEmpty ? "(empty)" : CallText.line($0.value))" }.joined(separator: "\n")
-        let call = input.isEmpty ? asks : "\(asks)\n\(input)"
+        call = input.isEmpty ? asks : "\(asks)\n\(input)"
         canApprove = isWhole && values.count <= Self.mostValues && call.utf8.count <= Self.longest
             && parts.allSatisfy(CallText.isPlain) && ([tool] + values.map(\.name)).allSatisfy(CallText.isName)
-        let why = CallText.line(MessageSegment.notificationText(reason))
+        // Hidden characters first, as reading Markdown replaces some of them.
+        let why = CallText.line(MessageSegment.notificationText(CallText.visible(reason)))
         let says = why.isEmpty ? [] : ["\(CallText.line(botName)) says: \(start(why, Self.shownReason))"]
         openText = (["Asks to run \(start(name, Self.shownTool)) on \(start(service, Self.shownService))", "Open to see the whole call."]
             + (input.isEmpty ? [] : [start(input, Self.shown)]) + says)
