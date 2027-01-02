@@ -16,6 +16,7 @@ All notable changes to Noodle are documented here, following
 
 - On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
 - On Mac, the sidebar shows that a bot is working on its selected row, too.
+- On Mac, what you write to a bot on a Hub while the Mac is offline comes after what was said meanwhile, as on your other devices.
 - On Mac, the share button on a noodlet’s card is easy to see on any picture.
 - On Mac, sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.
 - On Windows, quitting Noodle no longer makes it forget when bots last had a heartbeat or which logins have run out of usage.
