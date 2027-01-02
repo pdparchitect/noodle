@@ -54,13 +54,12 @@ jobs:
       # To recognize a push that merges a pull request which already passed CI.
       pull-requests: read
       checks: read
-      # To find an earlier pass of Pion on the same pull request.
+      # To find earlier passes on the same pull request.
       actions: read
     outputs:
       # The suites this run tests: "checks" and NAME for each test-NAME job. PRs can also select the compile-only jobs.
       suites: ${{ steps.scope.outputs.suites }}
       windows_matrix: ${{ steps.scope.outputs.windows_matrix }}
-      pion_key: ${{ steps.scope.outputs.pion_key }}
       noodle: ${{ steps.versions.outputs.noodle }}
       computer: ${{ steps.versions.outputs.computer }}
       applet: ${{ steps.versions.outputs.applet }}
@@ -86,6 +85,14 @@ jobs:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-scope.py
+      # What each job of this run tests, for the next update of the pull request.
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v6
+        with:
+          name: suite-sources
+          path: suite-sources.json
+          if-no-files-found: ignore
+          retention-days: 2
       - name: Require public distribution
         if: github.event_name != 'pull_request' && steps.versions.outputs.any == 'true'
         env:
@@ -627,8 +634,7 @@ jobs:
       - run: bash scripts/compile-incubator-app.sh Rook
 
   compile-pion:
-    # With the fingerprint of what it compiles, which scripts/ci-scope.py looks for on the next update.
-    name: Compile Pion${{ needs.versions.outputs.pion_key && format(' ({0})', needs.versions.outputs.pion_key) }}
+    name: Compile Pion
     needs: [versions]
     if: github.event_name == 'pull_request' && contains(fromJSON(needs.versions.outputs.suites), 'pion')
     runs-on: xcode-27
