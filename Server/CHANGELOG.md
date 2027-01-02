@@ -4,7 +4,6 @@
 
 ### Added
 
-- A bot on your Mac that’s shared through this Hub can ask you for approval on your other devices, once you turn that on in Noodle on the Mac. Only you see it, one call at a time. The Hub keeps nothing of it.
 - A plan can lend no harness, with `harnesses: []`. People on it use shared bots, groups and bots from their own Mac. `noodlectl user plan` and `noodlectl check` name the bots that would stop.
 
 ### Fixed
