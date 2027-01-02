@@ -5,6 +5,7 @@ import Foundation
 import HubCore
 import HubLink
 import NoodleCore
+@testable import NoodleRuntime
 import XCTest
 
 /// A group on the Hub with the Hub's bots and a bot that runs on its owner's Mac, over loopback QUIC.
@@ -208,6 +209,44 @@ import XCTest
         f.hub.bots.checkForChanges()
         XCTAssertNil(try f.hub.bots.groups(for: f.ada).first?.archiveWarningID)
         XCTAssertEqual(wakes(f, of: f.alfred), 0)
+    }
+
+    func testQuietOnlyRecoveryLeavesNoticesUnreadButRecoversMessagesAndReactions() async throws {
+        let f = try await fixture()
+        let repository = f.hub.repository
+        let group = try await group(LinkGroupDraft(name: "Day", botIDs: [f.alfred], archiveSchedule: .oneDay), from: f.mac)
+        func needsRecovery() -> Bool {
+            AgentRuntimeCoordinator.needsUnreadRecovery(for: f.alfred, repository: repository)
+        }
+        XCTAssertFalse(needsRecovery())
+        let notice = try XCTUnwrap(repository.latestMessages(for: f.alfred, consuming: false).first)
+        XCTAssertEqual(notice.message.quietArchiveNotice, true)
+        _ = try repository.setReaction(conversationID: group.id, messageID: notice.message.id,
+                                       author: .user, emoji: "👍", present: true)
+        XCTAssertTrue(needsRecovery(), "A reaction to a quiet line still counts")
+        XCTAssertEqual(try repository.latestMessages(for: f.alfred).count, 2)
+        XCTAssertFalse(needsRecovery())
+        try repository.setGroupArchiveSchedule(.never, conversationID: group.id)
+        XCTAssertFalse(needsRecovery())
+        _ = try repository.sendUserMessage(conversationID: group.id, body: "Still there?")
+        XCTAssertTrue(needsRecovery(), "A quiet line cannot hide the next message")
+        let unread = try repository.latestMessages(for: f.alfred)
+        XCTAssertEqual(unread.count, 2)
+        XCTAssertEqual(unread.last?.message.body, "Still there?")
+        XCTAssertFalse(needsRecovery())
+    }
+
+    func testQuietKeptCopyDoesNotTriggerRecovery() async throws {
+        let f = try await fixture()
+        let draft = LinkGroupDraft(name: "Kept", botIDs: [f.alfred], keptAs: UUID(), keptArchiveAt: Date().addingTimeInterval(7200))
+        let made = try await group(draft, from: f.mac)
+        var edit = made.draft
+        edit.keptArchiveAt = nil
+        edit.keptArchiveCleared = true
+        _ = try await f.mac.request(.updateGroup(id: made.id, edit))
+        XCTAssertFalse(AgentRuntimeCoordinator.needsUnreadRecovery(for: f.alfred, repository: f.hub.repository))
+        let unread = try f.hub.repository.latestMessages(for: f.alfred)
+        XCTAssertEqual(unread.map { $0.message.quietArchiveNotice }, [true, true])
     }
 
     func testOverdueHubGroupWaitsForHostedMember() async throws {

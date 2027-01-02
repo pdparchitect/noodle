@@ -919,7 +919,8 @@ public struct WorkspaceRepository: Sendable {
             group.archiveAt = deadline
             group.archiveWarningID = nil
             group.updatedAt = Date()
-            let notice = ChatMessage(conversationID: group.id, author: .system, body: group.archiveNotice, delivery: .delivered)
+            var notice = ChatMessage(conversationID: group.id, author: .system, body: group.archiveNotice, delivery: .delivered)
+            notice.quietArchiveNotice = true
             try saveGroup(group, with: notice)
             return group
         }

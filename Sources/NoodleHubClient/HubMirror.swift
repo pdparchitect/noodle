@@ -1551,6 +1551,7 @@ import Observation
             }
             copy.share = message.share
             copy.toolRequest = mirroredRequest(message, in: thread)
+            if author == .system { copy.quietArchiveNotice = message.quietArchiveNotice }
             // A new mirror gets existing badges without manufacturing new reaction events.
             if !message.reactions.isEmpty {
                 copy.reactions = mirroredReactions(message.reactions, in: copy).map {

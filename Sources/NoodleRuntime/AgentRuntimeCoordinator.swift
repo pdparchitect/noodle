@@ -2476,6 +2476,14 @@ public final class AgentRuntimeCoordinator {
         if snapshot.phase != .working, heldAgents[agentID] != nil { hold(agentID) }
     }
 
+    /// Leave quiet schedule notices for the next turn. A reaction to one is a separate event.
+    nonisolated static func needsUnreadRecovery(for id: UUID, repository: WorkspaceRepository) -> Bool {
+        guard let unread = try? repository.latestMessages(for: id, consuming: false) else { return false }
+        return unread.contains {
+            $0.reactionChange != nil || $0.message.author != .system || $0.message.quietArchiveNotice != true
+        }
+    }
+
     private func recoverUnreadMessages(
         for agent: AgentRecord,
         process: (any AgentRuntimeProcess)?,
@@ -2484,7 +2492,7 @@ public final class AgentRuntimeCoordinator {
         guard let process else { return }
         Task { [weak self, weak process] in
             let hasUnread = await Task.detached {
-                (try? repository.latestMessages(for: agent.id, consuming: false).isEmpty == false) ?? false
+                Self.needsUnreadRecovery(for: agent.id, repository: repository)
             }.value
             guard let self, let process,
                   self.processes[agent.id].map(ObjectIdentifier.init) == ObjectIdentifier(process) else { return }
