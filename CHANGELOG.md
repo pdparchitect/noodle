@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.127.0] - 2027-01-02
+
 ### Added
 
 - On Windows, press Ctrl+Alt+Space in any app to find a bot or group. Open its chat over your work, or type @, its name and a message to send one without leaving the app. Change the keys or turn them off in Settings under Keybindings, which also says when another program uses them.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.88.0] - 2027-01-02
+
 ### Added
 
 - A plan can lend no harness. People on it use shared bots, groups and bots from their own Mac.

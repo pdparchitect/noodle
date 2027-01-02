@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2027-01-02
+
 ### Added
 
 - A plan can lend no harness, with `harnesses: []`. People on it use shared bots, groups and bots from their own Mac. `noodlectl user plan` and `noodlectl check` name the bots that would stop.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.80.0] - 2027-01-02
+
 ### Fixed
 
 - A notification of a call that waits for you shows its input exactly as it will run, and has Approve only when all of it fits. Open a longer one to read and decide.
