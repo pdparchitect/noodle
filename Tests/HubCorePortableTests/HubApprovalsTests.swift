@@ -118,7 +118,7 @@ import XCTest
         desk.reload(agent: f.agent.id)
         let held = try XCTUnwrap(desk.pending([f.agent]).first?.approval)
 
-        async let phone: Void = f.bots.decideApproval(LinkApprovalDecision(botID: f.agent.id, approvalID: held.id, approve: true), for: f.owner)
+        async let phone = f.bots.decideApproval(LinkApprovalDecision(botID: f.agent.id, approvalID: held.id, approve: true), for: f.owner)
         async let here = desk.settle(held.id, of: f.agent.id, approve: true)
         let outcomes = await [(try? phone) != nil, (try? here) != nil]
         XCTAssertEqual(outcomes.filter { $0 }.count, 1, "one decision wins")

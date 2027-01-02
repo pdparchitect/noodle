@@ -22,10 +22,13 @@ public struct LinkCallPush: Codable, Equatable, Sendable {
     public var grant: CallGrant?
     /// 32 random bytes the device made for this Hub alone.
     public var callKey: Data?
+    /// With `replyPush`, whether the device shows held calls listed in `hostedMembers`. The Hub alerts no other device of one.
+    public var showsHostedApprovals: Bool?
 
-    public init(grant: CallGrant?, callKey: Data?) {
+    public init(grant: CallGrant?, callKey: Data?, showsHostedApprovals: Bool? = nil) {
         self.grant = grant
         self.callKey = callKey
+        self.showsHostedApprovals = showsHostedApprovals
     }
 
     /// Where Noodle Push answers.

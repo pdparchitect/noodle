@@ -852,14 +852,19 @@ import ProductIdentity
         let pending = bots.pendingApprovalIDs(of: user), known = pushedApprovals[user] ?? []
         guard pending != known else { return }
         pushedApprovals[user] = pending
-        for id in pending.subtracting(known) { alertDevices(of: user, .held, about: id) }
+        // Calls that bots on the user's own devices hold are told only to devices that show them.
+        let calls = Set(bots.hostedApprovals(of: user).compactMap(\.approval?.id))
+        for id in pending.subtracting(known) {
+            alertDevices(of: user, .held, about: id) { !calls.contains(id) || $0.showsHostedApprovals == true }
+        }
         guard let pushes else { return }
         let devices = access.devices.filter { $0.user == user && $0.pushTopic != nil }
         let away = devices.filter { !isFollowing($0) }
         let hosted = Set(bots.hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
         Task {
             for id in pending.subtracting(known) {
-                for device in away where !hosted.contains(id) || device.showsHostedQuestions == true {
+                for device in away where (!hosted.contains(id) || device.showsHostedQuestions == true)
+                    && (!calls.contains(id) || device.showsHostedApprovals == true) {
                     do { try await pushes.publish(topic: device.pushTopic!, conversation: id, unread: 1) }
                     catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription)") }
                 }
@@ -901,11 +906,12 @@ import ProductIdentity
 
     /// Alerts the user's devices that are away and gave a grant for it. What a phone still shows once it is read or decided
     /// elsewhere goes when the phone next connects, as an alert cannot be taken back.
-    private func alertDevices(of user: UUID, _ kind: LinkAlert.Kind, about id: UUID, message: UUID? = nil) {
+    private func alertDevices(of user: UUID, _ kind: LinkAlert.Kind, about id: UUID, message: UUID? = nil,
+                              if shows: (HubDevice) -> Bool = { _ in true }) {
         guard alerts, let alertPusher else { return }
         let alert = LinkAlert(kind: kind, conversationID: id, messageID: message,
                               expiresAt: Int64(now().addingTimeInterval(LinkAlert.lifetime).timeIntervalSince1970))
-        for device in access.devices where device.user == user && !isFollowing(device) {
+        for device in access.devices where device.user == user && !isFollowing(device) && shows(device) {
             guard let push = device.replyPush, push.expiresAt > now(), access.user(for: device)?.isSuspended == false else { continue }
             Task { [weak self] in
                 let result = await alertPusher.alert(alert, with: push)
@@ -1134,8 +1140,7 @@ import ProductIdentity
             return try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
                 ? .done : .alreadyAnswered
         case .decideApproval(let decision):
-            try await hubBots().decideApproval(decision, for: try user(key))
-            return .done
+            return try await hubBots().decideApproval(decision, for: try user(key)) ? .done : .alreadyAnswered
         case .allowApprovals(let allowance):
             try await hubBots().allowApprovals(allowance, for: try user(key))
             return .done
@@ -1235,7 +1240,9 @@ import ProductIdentity
             return .status(status(for: try paired(key)))
         case .pushTopic(let registration):
             let topic = registration.topic.flatMap { (1...128).contains($0.count) ? $0 : nil }
-            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: try paired(key))
+            let device = try paired(key)
+            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: device)
+            access.setShowsHostedApprovals(registration.showsHostedApprovals, for: device)
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
         case .addressReader:
@@ -1285,6 +1292,7 @@ import ProductIdentity
             guard alerts || (push.grant == nil && device.replyPush != nil) else { throw LinkError(LinkProtocol.unknownRequest) }
             let kept = try push.checked(device: device.key, hub: self.key, now: now(), alerts: true)
             access.setReplyPush(kept.map { HubCallPush(grant: $0.grant, callKey: $0.callKey) }, for: device)
+            access.setShowsHostedApprovals(push.showsHostedApprovals, for: device)
             Self.pushLog.notice("A device \(kept == nil ? "stopped alerts" : "takes alerts", privacy: .public) through Noodle Push while away")
             return .done
         case .toolCatalog:
@@ -1580,6 +1588,9 @@ import ProductIdentity
         case .questions(let open):
             try bots.setHostedQuestions(open, on: device)
             return .done
+        case .approvals(let open):
+            try bots.setHostedApprovals(open, on: device)
+            return .done
         case .claimDecision(let id):
             try bots.claimHostedDecision(id, on: device)
             return .done
@@ -1811,6 +1822,7 @@ import ProductIdentity
             result.replyPushExpiresAt = device.replyPush?.expiresAt
         }
         result.takesHostedQuestions = !access.isPersonal && bots != nil
+        result.takesHostedApprovals = result.takesHostedQuestions
         if let user, access.lendsNoHarness(to: user) { result.noHarness = true }
         result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }

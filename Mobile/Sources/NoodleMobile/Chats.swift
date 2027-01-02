@@ -1583,7 +1583,7 @@ enum WidgetLibraryState {
         case .callStopped(let id):
             calls.stopRinging(id)
             return
-        case .hostedNote, .hostedDecision:
+        case .hostedNote, .hostedDecision, .hostedApprovalDecision:
             // Only a device that runs bots gets these.
             return
         }

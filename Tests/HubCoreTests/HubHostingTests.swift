@@ -735,4 +735,88 @@ import XCTest
         try JSONEncoder().encode(LinkIdentity().publicKey).write(to: kept)
         XCTAssertFalse(f.hosting().passesQuestions, "Turned on for another Hub")
     }
+
+    private func held(_ input: String = #"{"to":"bob@example.com"}"#) -> LinkApproval {
+        LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Mail", tool: "send", input: input, reason: "Bob asked",
+                     createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    /// A call one of this Mac's bots holds reaches its owner's phone through the Hub, and the decision there is taken here once,
+    /// for the very call the phone showed. A call too long to read there is not sent.
+    func testTheOwnerDecidesACallFromThisMacOnAPhone() async throws {
+        let f = try await fixture()
+        let ada = try XCTUnwrap(f.hub.access.users.first { $0.name == "Ada" })
+        let phone = HubPairing(directory: f.folder.appendingPathComponent("Phone"), deviceName: "Phone")
+        await phone.join(try f.link.invite(ada).url().absoluteString)
+        let hosting = f.hosting(), call = held(), long = held(String(repeating: "x", count: 5_000))
+        var open = [(bot: f.alfred.id, approval: call), (bot: f.alfred.id, approval: long), (bot: UUID(), approval: held())]
+        var decided: [Bool] = []
+        hosting.approvals = { open }
+        hosting.answerApproval = { decision in decided.append(decision.approve); open = [] }
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        let events = try await f.mac.subscribe()
+        let following = Task { for try await event in events { if case .hostedApprovalDecision(let decision) = event { await hosting.decide(decision) } } }
+        addTeardownBlock { following.cancel() }
+        guard case .status = try await f.mac.request(.status) else { return XCTFail("no status") }
+        hosting.isConnected = true
+        try hosting.setPassesApprovals(true)
+        await hosting.step()
+        XCTAssertNil(hosting.error)
+        guard case .hostedMembers(let members) = try await phone.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(members.map { $0.approvals?.map(\.input) }, [[call.input]], "Only of bots kept on the Hub")
+        XCTAssertEqual(members.map(\.approvalsOnDevice), [1])
+        let approve = LinkRequest.decideApproval(LinkApprovalDecision(botID: f.alfred.id, approvalID: call.id, approve: true))
+        let answer = try await phone.request(approve), again = try await phone.request(approve)
+        XCTAssertEqual(answer, .done)
+        XCTAssertEqual(again, .alreadyAnswered)
+        XCTAssertEqual(decided, [true])
+
+        // The same call with another input, one in time no longer, and one that never waited here.
+        open = [(bot: f.alfred.id, approval: call)]
+        let shown = try XCTUnwrap(LinkHostedApproval(botID: f.alfred.id, call).approval)
+        var other = shown
+        other.input = "{}"
+        await hosting.decide(LinkHostedApprovalDecision(botID: f.alfred.id, approval: other, approve: true, secondsLeft: 15))
+        await hosting.decide(LinkHostedApprovalDecision(botID: f.alfred.id, approval: shown, approve: true, secondsLeft: 0))
+        await hosting.decide(LinkHostedApprovalDecision(botID: UUID(), approval: shown, approve: true, secondsLeft: 15))
+        XCTAssertEqual(decided, [true])
+
+        // Turned off, it takes back what the Hub shows.
+        await hosting.step()
+        try hosting.setPassesApprovals(false)
+        await hosting.step()
+        guard case .hostedMembers(let after) = try await phone.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(after.map(\.approvals), [nil])
+        XCTAssertEqual(after.map(\.approvalsOnDevice), [nil])
+    }
+
+    /// Calls and questions each have their own switch, off at first and kept for this Hub alone. While calls do not pass, the
+    /// Hub hears of none, and a decision it sends anyway changes nothing.
+    func testAHubDecidesNoCallUntilTheUserAllowsIt() async throws {
+        let f = try await fixture(), hosting = f.hosting(), call = held()
+        var decided = 0
+        hosting.approvals = { [(bot: f.alfred.id, approval: call)] }
+        hosting.answerApproval = { _ in decided += 1 }
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        let events = try await f.mac.subscribe()
+        let following = Task { for try await _ in events {} }
+        addTeardownBlock { following.cancel() }
+        guard case .status = try await f.mac.request(.status) else { return XCTFail("no status") }
+        hosting.isConnected = true
+        try hosting.setPassesQuestions(true)
+        XCTAssertFalse(hosting.passesApprovals, "Questions alone")
+        await hosting.step()
+        guard case .hostedMembers(let members) = try await f.mac.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(members.map(\.approvals), [nil])
+        let shown = try XCTUnwrap(LinkHostedApproval(botID: f.alfred.id, call).approval)
+        await hosting.decide(LinkHostedApprovalDecision(botID: f.alfred.id, approval: shown, approve: true, secondsLeft: 15))
+        XCTAssertEqual(decided, 0)
+
+        try hosting.setPassesApprovals(true)
+        try hosting.setPassesQuestions(false)
+        XCTAssertTrue(f.hosting().passesApprovals)
+        XCTAssertFalse(f.hosting().passesQuestions)
+        try JSONEncoder().encode(LinkIdentity().publicKey).write(to: f.folder.appendingPathComponent("answers-approvals.json"))
+        XCTAssertFalse(f.hosting().passesApprovals, "Turned on for another Hub")
+    }
 }
