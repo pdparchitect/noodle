@@ -887,6 +887,8 @@ struct NoodletButtonsOverlay: ViewModifier {
             ZStack(alignment: .top) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // On-screen controls stay above the home indicator, which the page lies under.
+                    .safeAreaPadding(.bottom, safe.bottom)
                     .clipped()
                     .padding(.top, visible ? pageTop : 0)
                 if visible {
@@ -920,6 +922,8 @@ struct NoodletButtonsOverlay: ViewModifier {
             // it to the safe area cut off its last row.
             .ignoresSafeArea(.container, edges: .vertical)
         }
+        // The page makes its own room for the keyboard, and the controls stay where they are.
+        .ignoresSafeArea(.keyboard)
     }
 
     func body(content: Content) -> some View {
