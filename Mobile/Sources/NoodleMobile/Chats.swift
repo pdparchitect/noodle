@@ -2480,6 +2480,11 @@ struct AgentsView: View {
             navigation.path.append(link)
             returns.append((navigation.stack, source))
         }
+        opener.library = { section, search in
+            librarySection = section
+            librarySearch = search
+            showingLibrary = true
+        }
         return presentations(Group {
             if layout == .split {
                 split(rows)
@@ -3688,6 +3693,7 @@ struct ChatCreation {
 @MainActor final class ThreadOpener {
     var open: (HubChats, UUID) -> Void = { _, _ in }
     var fromSheet: (HubChats, UUID, ProfileSource) -> Void = { _, _, _ in }
+    var library: (LibrarySection?, String) -> Void = { _, _ in }
 }
 
 enum ProfileSource {

@@ -143,7 +143,7 @@ import UIKit
             UIColor.green.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
         }
-        let file = try await NoodletPreview.file(item.uuid, revision: "first", kind: "png", in: previews) { _ in (png, true) }
+        let file = try await NoodletPreview.file(item.uuid, revision: "first", kind: "png", in: previews) { @Sendable _ in (png, true) }
         let source = BotWidgetPublisher.Source(pins: [Self.hub: [item.id]], artwork: [
             .init(item: item, library: library, manifest: manifest, cache: root,
                   pictureRevision: "first", previewFolder: root.lastPathComponent)

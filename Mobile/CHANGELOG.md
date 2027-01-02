@@ -19,6 +19,7 @@
 - Open Chat and Call Agent could fail to open Noodle from Spotlight, Shortcuts or the Agent control.
 - Starting a voice message could briefly freeze the screen while the microphone got ready.
 - The bottom of a noodlet was cut off and left a black bar above the home indicator.
+- Done in a noodlet opened from Library leads back to Library, in the category and search you came from.
 - A category in Library now has Done too, so you can close Library without going back first.
 - Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
 

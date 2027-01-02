@@ -394,7 +394,8 @@ struct LibraryScreen: View {
         .onChange(of: opening?.id) {
             guard let item = opening else { return }
             dismiss()
-            player?.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: items) }
+            let back = opener.map { opener in { [section = path.last, search] in opener.library(section, search) } }
+            player?.open(item.chats, item.live, back: back) { LibraryItemScreen(item: item, beside: items) }
         }
     }
 

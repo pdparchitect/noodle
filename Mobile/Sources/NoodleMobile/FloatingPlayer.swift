@@ -171,6 +171,8 @@ struct FloatingStage<Content: View>: View {
         var source: LinkSource?
         var title: String
         let view: AnyView
+        /// Where Done leads, as back to Library. Gone once the person has moved on to something else.
+        var back: (() -> Void)?
     }
 
     private(set) var active: Session?
@@ -191,17 +193,18 @@ struct FloatingStage<Content: View>: View {
     var visible: Bool { active != nil && !separate && !systemPicture }
     var coversChat: Bool { visible && !small }
 
-    func open(_ hub: AnyObject?, _ item: LiveItem?, @ViewBuilder view: () -> some View) {
+    func open(_ hub: AnyObject?, _ item: LiveItem?, back: (() -> Void)? = nil, @ViewBuilder view: () -> some View) {
         let owner = hub.map(ObjectIdentifier.init)
         if let active, active.source == item?.id, active.hub == owner {
             // The system can finish dismissing PiP after we have already reopened the stream.
             stopSystemPicture?()
             stopSystemPicture = nil
             separate = false
+            self.active?.back = back
             restore()
             return
         }
-        pending = Session(hub: owner, source: item?.id, title: item?.title ?? "Play", view: AnyView(view()))
+        pending = Session(hub: owner, source: item?.id, title: item?.title ?? "Play", view: AnyView(view()), back: back)
         if active == nil { replace() }
     }
 
@@ -228,6 +231,7 @@ struct FloatingStage<Content: View>: View {
 
     func replace() {
         guard let next = pending else { return }
+        active?.back = nil
         close()
         endEditing()
         if mountedID == nil { active = next } else { queued = next }
@@ -240,6 +244,8 @@ struct FloatingStage<Content: View>: View {
     }
 
     func close() {
+        let back = small || separate || onTV ? nil : active?.back
+        defer { back?() }
         active = nil
         pending = nil
         queued = nil
@@ -255,7 +261,10 @@ struct FloatingStage<Content: View>: View {
     func keepJoined(_ hubs: [ObjectIdentifier]) {
         if let hub = queued?.hub, !hubs.contains(hub) { queued = nil }
         if let hub = pending?.hub, !hubs.contains(hub) { pending = nil }
-        if let hub = active?.hub, !hubs.contains(hub) { close() }
+        if let hub = active?.hub, !hubs.contains(hub) {
+            active?.back = nil
+            close()
+        }
     }
 
     var canMinimize: Bool {
@@ -265,6 +274,7 @@ struct FloatingStage<Content: View>: View {
     func minimize() {
         guard canMinimize else { return }
         endEditing()
+        active?.back = nil
         small = true
     }
 
