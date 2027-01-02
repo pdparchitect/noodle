@@ -626,8 +626,8 @@ import NoodleCore
                 return model.grown.contains(last) && model.visible.contains(last) && atBottom(scroll)
             }
             try await settle()
-            // Rows lost as they grew come back a moment later (`bringRowsBack`).
-            try await waitUntil(within: .seconds(3)) { model.visible.contains(last) }
+            // Rows lost as they grew come back a moment later (`bringRowsBack`), which ends at the end.
+            try await waitUntil(within: .seconds(3)) { model.visible.contains(last) && findScroll(window.contentView!).map(atBottom) == true }
             let scroll = try XCTUnwrap(findScroll(window.contentView!))
             print("[transcript] grown to \(grown): newest shown=\(model.visible.contains(last)) rows shown=\(model.visible.count)"
                 + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
@@ -669,6 +669,58 @@ import NoodleCore
             XCTAssertTrue(try drawsMessages(content), "Nothing is drawn: \(state)")
             XCTAssertTrue(atBottom(scroll), "Not at its end: \(state)")
         }
+    }
+
+    /// Looks closer at a chat whose rows are said to show but are not drawn (#951): what the window has there, and what
+    /// brings them back. It only prints.
+    func testWhatABlankChatIsMissing() async throws {
+        func look(_ name: String, _ models: [GrowingTranscriptModel]) async throws {
+            let windows = models.map { window(GrowingTranscriptFixture(model: $0)) }
+            defer { for window in windows { window.close(); window.contentView = nil } }
+            try await Task.sleep(for: .seconds(4))
+            for (index, window) in windows.enumerated() {
+                let content = window.contentView!, scroll = findScroll(content)!, document = scroll.documentView!
+                let drawn = try drawsMessages(content)
+                print("[951] \(name) chat \(index + 1) (\(models[index].ids.count) messages): drawn=\(drawn) atEnd=\(atBottom(scroll)) said=\(models[index].visible.count)"
+                    + " offset=\(scroll.contentView.bounds.minY) of \(document.frame.height) seen=\(window.occlusionState.contains(.visible)) scale=\(window.backingScaleFactor)")
+                guard !drawn else { continue }
+                func list(_ view: NSView, _ depth: Int) {
+                    let place = view.convert(view.bounds, to: scroll.contentView)
+                    guard depth < 7, place.intersects(scroll.contentView.bounds) else { return }
+                    print("[951]   \(String(repeating: " ", count: depth))\(type(of: view)) \(Int(place.minY))+\(Int(place.height)) hidden=\(view.isHidden)"
+                        + " layers=\(view.layer?.sublayers?.count ?? 0) contents=\(view.layer?.contents != nil)")
+                    view.subviews.prefix(8).forEach { list($0, depth + 1) }
+                }
+                list(document, 0)
+                func drawnAfter(_ step: String, _ action: () -> Void) async throws -> Bool {
+                    action()
+                    try await Task.sleep(for: .milliseconds(600))
+                    let drawn = try drawsMessages(content)
+                    print("[951]   \(step): drawn=\(drawn) offset=\(scroll.contentView.bounds.minY) said=\(models[index].visible.count)")
+                    return drawn
+                }
+                if try await drawnAfter("waiting", {}) { continue }
+                if try await drawnAfter("drawn again", { content.needsDisplay = true; document.needsDisplay = true; content.displayIfNeeded() }) { continue }
+                if try await drawnAfter("laid out again", { document.needsLayout = true; content.needsLayout = true; content.layoutSubtreeIfNeeded() }) { continue }
+                if try await drawnAfter("in front", { window.orderFrontRegardless() }) { continue }
+                let end = scroll.contentView.bounds.origin
+                func move(_ distance: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: end.x, y: end.y - distance)); scroll.reflectScrolledClipView(scroll.contentView) }
+                if try await drawnAfter("one point up", { move(1) }) { continue }
+                if try await drawnAfter("and back", { move(0) }) { continue }
+                if try await drawnAfter("300 points up", { move(300) }) { move(0); _ = try await drawnAfter("and back from there", {}); continue }
+                _ = try await drawnAfter("another size", { window.setContentSize(NSSize(width: 761, height: 620)) })
+            }
+        }
+        func model(_ grown: CGFloat, _ rows: Int, _ delay: Int, _ count: Int) -> GrowingTranscriptModel {
+            GrowingTranscriptModel(count: count, grownHeight: grown, growing: rows, delay: delay)
+        }
+        for round in 1...4 {
+            try await look("stacked \(round)", [model(460, 3, 150, 160), model(800, 3, 150, 160), model(460, 3, 150, 40), model(460, 6, 150, 160),
+                                                model(460, 1, 150, 160), model(300, 3, 150, 160), model(460, 3, 0, 160), model(460, 12, 150, 160),
+                                                model(460, 3, 150, 25), model(460, 3, 150, 60), model(800, 2, 400, 40), model(460, 3, 600, 160)])
+        }
+        for round in 1...5 { try await look("alone \(round)", [model(460, 3, 150, 40)]) }
+        try await look("forty only", (0..<12).map { _ in model(460, 3, 150, 40) })
     }
 
     private func scrollUp(_ scroll: NSScrollView) async throws {
