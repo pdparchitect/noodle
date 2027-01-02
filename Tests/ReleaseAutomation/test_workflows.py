@@ -1,9 +1,11 @@
 """Exercise the real workflow dependency conditions, without GitHub or secrets."""
+import contextlib
 import datetime
 import itertools
 import fnmatch
 import hashlib
 import importlib.util
+import io
 import json
 import plistlib
 import os
@@ -12,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -1017,8 +1020,7 @@ class ScopeGateTests(unittest.TestCase):
             ]
             if app == 'pion':
                 # Its name and steps are what scripts/ci-scope.py reads of an earlier pass.
-                self.assertEqual(job['name'], "Compile Pion${{ needs.versions.outputs.pion_key && "
-                                              "format(' ({0})', needs.versions.outputs.pion_key) }}")
+                self.assertEqual(job['name'], 'Compile Pion')
                 steps[1]['name'] = self.scope.PION_STEPS[0]
                 pins = job['steps'][2]
                 self.assertIn('pins=' + self.scope.PION_PINS + '\n', pins['run'])
@@ -1172,7 +1174,7 @@ class ScopeHistoryTests(unittest.TestCase):
         direct = self.commit('Direct', 'Sources/direct.swift')
         self.green(direct, head)
         self.assertEqual(self.push(direct, self.base), self.scope.EVERYTHING)
-    def pull_request_run(self, *paths, release='true'):
+    def pull_request_run(self, *paths, release='true', draft='false'):
         # GitHub tests a pull request as a merge of its branch into main.
         branch = f'pull-{len(self.git("branch").splitlines())}'
         self.git('checkout', '-q', '-b', branch, 'main')
@@ -1181,7 +1183,7 @@ class ScopeHistoryTests(unittest.TestCase):
         self.git('checkout', '-q', '--detach', 'main')
         self.git('merge', '-q', '--no-ff', '-m', 'Test merge', branch)
         try:
-            return self.scope.scope({'GITHUB_EVENT_NAME': 'pull_request', 'RELEASE': release}, self.root)[0]
+            return self.scope.scope({'GITHUB_EVENT_NAME': 'pull_request', 'RELEASE': release, 'DRAFT': draft}, self.root)[0]
         finally:
             self.git('checkout', '-q', 'main')
 
@@ -1374,11 +1376,19 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         path = 'Browser/Sources/Tabs.swift'
         self.assertEqual(self.pull_request_run(path, release='false'), ['checks', 'browser', 'pion'])
         self.assertEqual(self.pull_request_run(path, release='true'), [*self.scope.EVERYTHING, 'pion'])
+        # A draft compiles neither app. Marked as ready it runs again, which the workflow listens for.
+        self.assertEqual(self.pull_request_run(path, release='false', draft='true'), ['checks', 'browser'])
+        flow = workflow('release.yml')
+        self.assertEqual(flow.get('on', flow.get('true'))['pull_request']['types'], ['opened', 'synchronize', 'reopened', 'ready_for_review'])
+        choose = next(step for step in flow['jobs']['versions']['steps'] if step.get('id') == 'scope')
+        self.assertEqual(choose['env']['DRAFT'], '${{ github.event.pull_request.draft }}')
+        # Main requires "CI passed", which a draft's run must not give to the commit.
+        self.assertEqual(flow['jobs']['ci-passed']['name'], "CI passed${{ github.event.pull_request.draft && ' (draft)' || '' }}")
         before = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.push(self.commit('Tabs', path), before), ['checks', 'browser'])
 
     def pion_update(self, *paths, branch='update', remove=None):
-        """A pull request that changes Pion and then `paths`, as its merge commit, and the fingerprint of that."""
+        """A pull request that changes Pion and then `paths`, as its merge commit, and the hash of Pion's files in that."""
         if not (self.root / self.scope.PION_PINS).exists():
             project = self.root / 'Incubator/Pion/Project.swift'
             project.parent.mkdir(parents=True)
@@ -1396,10 +1406,12 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         head = self.git('rev-parse', 'HEAD')
         self.git('checkout', '-q', '--detach', 'main')
         self.git('merge', '-q', '--no-ff', '-m', 'Test merge', head)
-        key = self.scope.fingerprint('Incubator/Pion', self.scope.graph(self.root), self.root)
-        return key
+        return self.hashes()['pion']
 
-    def test_pions_fingerprint_changes_with_anything_it_may_build(self):
+    def hashes(self):
+        return self.scope.sources(self.scope.graph(self.root), self.root)
+
+    def test_pions_hash_changes_with_anything_it_may_build(self):
         first = self.pion_update()
         self.assertRegex(first, '^[0-9a-f]{16}$')
         self.assertEqual(self.pion_update(), first, 'Another merge of the same files')
@@ -1420,57 +1432,106 @@ class PathScopeHistoryTests(ScopeHistoryTests):
             seen.add(key)
         self.assertNotIn(self.pion_update(remove='Sources/Core.swift'), seen, 'A file taken away')
 
-    def test_pion_is_reused_only_from_a_proven_pass_of_the_same_files(self):
-        key = self.pion_update('Mobile/Sources/Chat.swift')
+    def test_a_suites_hash_changes_with_exactly_the_files_that_run_it(self):
+        # One rule decides both, so no suite is left out after a change that would have run it.
+        for path in ('Browser/Sources/Tabs.swift', 'Mobile/Sources/Chat.swift', 'Sources/Core.swift', 'Mobile/VERSION', 'README.md',
+                     'scripts/mobile.sh', 'scripts/ci-scope.py', '.github/workflows/release.yml', 'Somewhere/new.txt'):
+            before = self.hashes()
+            self.commit(f'Changed {path}', path)
+            after = self.hashes()
+            runs = self.scope.affected([path], self.scope.graph(self.root))
+            self.assertEqual({suite for suite in self.scope.SUITES if before[suite] != after[suite]}, set(runs) - {'checks'}, path)
+        # The workflows' own Python tests run in the checks, which are never left out.
+        before = self.hashes()
+        self.commit('Changed', 'Tests/ReleaseAutomation/test_new.py')
+        self.assertEqual(self.hashes(), before)
+        self.assertNotIn('checks', before)
+
+    def reuse(self, run={}, kept={}, suites=('checks', 'hub', 'windows', 'pion', 'rook'), environment={}, answers={}, later=None, **jobs):
+        """What is left out when run 5 kept `kept` and had `jobs`, each passed but for what is given, and then run 7 `later`."""
         now = datetime.datetime.now(datetime.timezone.utc)
-        environment = {'GITHUB_REPOSITORY': 'example/noodle', 'GITHUB_HEAD_REF': 'update', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '9'}
-        suites = ['checks', 'mobile', 'pion']
+        self.now = lambda hours: (now - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        hashes = {'hub': 'h1', 'windows': 'w1', 'pion': 'p1', 'mobile': 'm1'}
+        names = {'hub': 'test-hub', 'pion': 'Compile Pion', 'debug': 'test-windows (debug, windows-2025)',
+                 'release': 'test-windows (release, windows-2025)', 'rook': 'Compile Rook'}
+        finished = [{'name': name, 'status': 'completed', 'conclusion': 'success', 'html_url': f'https://example.com/{job}',
+                     'completed_at': self.now(2), 'steps': [{'name': step, 'conclusion': 'success'} for step in self.scope.PION_STEPS],
+                     **jobs.get(job, {})} for job, name in names.items()]
+        self.scope.kept_sources = lambda repository, run: {**hashes, **kept}
+        self.scope.windows_matrix = lambda environment: {'include': [
+            {'configuration': name, 'runner': 'windows-2025'} for name in ('debug', 'release')]}
+        run = {'id': 5, 'event': 'pull_request', 'head_branch': 'update', 'conclusion': 'cancelled',
+               'head_repository': {'full_name': 'example/noodle'}, **run}
+        self.answers = {
+            'workflows/release.yml/runs?': {'workflow_runs': [{**run, 'id': 7}, run] if later else [run]},
+            'actions/runs/7/jobs': {'jobs': later}, 'actions/runs/5/jobs': {'jobs': finished}, **answers}
+        environment = {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REPOSITORY': 'example/noodle', 'GITHUB_HEAD_REF': 'update',
+                       'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '9', **environment}
+        return self.scope.passed(list(suites), hashes, environment, now)
 
-        def stamp(ago):
-            return (now - ago).strftime('%Y-%m-%dT%H:%M:%SZ')
+    def test_a_pull_request_reuses_only_proven_passes_of_the_same_files(self):
+        # A run stopped by the next push still proves what had passed in it. Rook and the checks always run.
+        everything = {'hub': 'https://example.com/hub', 'windows': 'https://example.com/debug', 'pion': 'https://example.com/pion'}
+        self.assertEqual(self.reuse(), everything)
+        self.assertEqual(self.reuse(suites=['checks', 'hub']), {'hub': everything['hub']}, 'Only what this run would test')
+        self.assertEqual(self.reuse(suites=['checks', 'mobile']), {}, 'No such job there')
 
-        def ask(run={}, job={}, steps={}, environment=environment, **answers):
-            conclusions = {'Set up job': 'success', **dict.fromkeys(self.scope.PION_STEPS, 'success'), **steps}
-            self.answers = {
-                'workflows/release.yml/runs?': {'workflow_runs': [{
-                    'id': 5, 'event': 'pull_request', 'head_branch': 'update', 'conclusion': 'cancelled',
-                    'head_repository': {'full_name': 'example/noodle'}, **run}]},
-                'actions/runs/5/jobs': {'jobs': [{'name': 'Compile Rook', 'status': 'completed', 'conclusion': 'success', 'steps': []}, {
-                    'name': f'Compile Pion ({key})', 'status': 'completed', 'conclusion': 'success', 'html_url': 'https://example.com/job',
-                    'completed_at': stamp(datetime.timedelta(hours=2)),
-                    'steps': [{'name': name, 'conclusion': result} for name, result in conclusions.items()], **job}]},
-                **answers}
-            return self.scope.reuse_pion(suites, environment, self.root)
+        def without(*suites):
+            return {suite: page for suite, page in everything.items() if suite not in suites}
 
-        # A run stopped by the next push still proves what had passed in it.
-        self.assertEqual(ask(), (['checks', 'mobile'], key, 'Pion compiled from the same files: https://example.com/job'))
-
-        compiles = (suites, key, '')
-        self.assertEqual(ask(job={'name': 'Compile Pion (0123456789abcdef)'}), compiles, 'Other files')
-        self.assertEqual(ask(job={'name': 'Compile Pion'}), compiles, 'A pass from before fingerprints')
+        self.assertEqual(self.reuse(kept={'hub': 'h0'}), without('hub'), 'Other files')
         for conclusion in ('failure', 'cancelled', 'skipped', None):
-            self.assertEqual(ask(job={'conclusion': conclusion}), compiles, conclusion)
-        self.assertEqual(ask(job={'status': 'in_progress'}), compiles)
+            for job, suite in [('hub', 'hub'), ('release', 'windows'), ('pion', 'pion')]:
+                self.assertEqual(self.reuse(**{job: {'conclusion': conclusion}}), without(suite), (job, conclusion))
+        self.assertEqual(self.reuse(hub={'status': 'in_progress'}), without('hub'))
+        self.assertEqual(self.reuse(release={'name': 'test-windows (release, windows-11-arm)'}), without('windows'), 'Another processor')
+        for hours, when in [(25, 'Too long ago'), (-1, 'Not yet')]:
+            self.reuse()
+            self.assertEqual(self.reuse(hub={'completed_at': self.now(hours)}), without('hub'), when)
         for step in self.scope.PION_STEPS:
-            self.assertEqual(ask(steps={step: 'skipped'}), compiles, step)
-        self.assertEqual(ask(job={'completed_at': stamp(datetime.timedelta(hours=25))}), compiles, 'Too long ago')
-        self.assertEqual(ask(job={'completed_at': stamp(-datetime.timedelta(hours=1))}), compiles, 'Not yet')
-        self.assertEqual(ask(run={'head_repository': {'full_name': 'someone/noodle'}}), compiles, 'A fork')
-        self.assertEqual(ask(run={'head_repository': None}), compiles, 'A deleted fork')
-        self.assertEqual(ask(run={'head_branch': 'other'}), compiles)
-        self.assertEqual(ask(run={'event': 'push'}), compiles)
-        self.assertEqual(ask(environment={**environment, 'GITHUB_RUN_ID': '5'}), compiles, 'This very run')
-        self.assertEqual(ask(environment={**environment, 'GITHUB_RUN_ATTEMPT': '2'}), compiles, 'Run again by hand')
-        self.assertEqual(ask(environment={}), compiles)
-        broken = [subprocess.CalledProcessError(1, ['gh']), OSError(), {}, {'jobs': None}, {'jobs': [{}]}]
-        for answer in broken:
-            self.assertEqual(ask(**{'actions/runs/5/jobs': answer}), compiles, answer)
-            self.assertEqual(ask(**{'workflows/release.yml/runs?': answer}), compiles, answer)
+            steps = [{'name': name, 'conclusion': 'skipped' if name == step else 'success'} for name in self.scope.PION_STEPS]
+            self.assertEqual(self.reuse(pion={'steps': steps}), without('pion'), step)
+        for run in [{'head_repository': {'full_name': 'someone/noodle'}}, {'head_repository': None}, {'head_branch': 'other'},
+                    {'event': 'push'}]:
+            self.assertEqual(self.reuse(run), {}, run)
+        for environment in [{'GITHUB_RUN_ID': '5'}, {'GITHUB_RUN_ATTEMPT': '2'}, {'GITHUB_EVENT_NAME': 'push'}, {'GITHUB_HEAD_REF': ''},
+                            {'GITHUB_REPOSITORY': ''}]:
+            self.assertEqual(self.reuse(environment=environment), {}, environment)
+        for answer in [subprocess.CalledProcessError(1, ['gh']), OSError(), {}, {'jobs': None}, {'jobs': [{}]}]:
+            for question in ('actions/runs/5/jobs', 'workflows/release.yml/runs?'):
+                self.assertEqual(self.reuse(answers={question: answer}), {}, answer)
 
-        # Nothing is asked where Pion does not compile, and no pass counts until its package versions are committed.
-        self.assertEqual(self.scope.reuse_pion(['checks'], environment, self.root), (['checks'], '', ''))
-        self.pion_update(remove=self.scope.PION_PINS)
-        self.assertEqual(ask(), (suites, '', ''))
+    def test_only_the_last_time_a_suite_ran_on_these_files_counts(self):
+        hub = {'name': 'test-hub', 'status': 'completed', 'completed_at': None, 'steps': []}
+        for conclusion, pages in [('failure', {}), ('skipped', {'hub': 'https://example.com/hub'}), ('cancelled', {'hub': 'https://example.com/hub'})]:
+            self.assertEqual(self.reuse(suites=['hub'], later=[{**hub, 'conclusion': conclusion}]), pages, conclusion)
+
+    def test_a_run_keeps_its_hashes_and_says_what_it_left_out(self):
+        page = 'https://example.com/hub'
+        github = {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_OUTPUT': str(self.root / 'output'), 'GITHUB_STEP_SUMMARY': str(self.root / 'summary')}
+        with patch.multiple(self.scope, ROOT=self.root, scope=lambda environment: (['checks', 'hub', 'mobile'], 'a reason'),
+                            resolves=lambda *revision: True, windows_matrix=lambda environment: {}, graph=lambda: {}, sources=lambda nodes: {'hub': 'h1'},
+                            passed=lambda suites, hashes, environment: {'hub': page}),                 patch.dict(os.environ, github), contextlib.redirect_stdout(io.StringIO()) as log:
+            self.scope.main()
+        self.assertIn('suites=["checks", "mobile"]', (self.root / 'output').read_text())
+        self.assertIn(f'- hub: [the job that passed]({page})', (self.root / 'summary').read_text())
+        self.assertIn('::notice title=Not tested again::hub: ', log.getvalue())
+        self.assertEqual(json.loads((self.root / 'suite-sources.json').read_text()), {'hub': 'h1'})
+
+        def download(command, **options):
+            self.assertEqual(command[:4], ['gh', 'run', 'download', '5'])
+            self.assertEqual(command[command.index('--name') + 1], self.scope.SOURCES)
+            (Path(command[command.index('--dir') + 1]) / 'suite-sources.json').write_text(self.kept)
+        with patch.object(self.scope.subprocess, 'run', download):
+            for self.kept, hashes in [('{"hub": "h1"}', {'hub': 'h1'}), ('[]', {}), ('no JSON', {})]:
+                self.assertEqual(self.scope.kept_sources('example/noodle', 5), hashes)
+        for error in (subprocess.CalledProcessError(1, ['gh']), subprocess.TimeoutExpired(['gh'], 60), OSError()):
+            with patch.object(self.scope.subprocess, 'run', side_effect=error):
+                self.assertEqual(self.scope.kept_sources('example/noodle', 5), {})
+        # The workflow puts that file where the next update of the pull request looks for it.
+        upload = next(step for step in workflow('release.yml')['jobs']['versions']['steps'] if 'upload-artifact' in step.get('uses', ''))
+        self.assertEqual(upload['if'], "github.event_name == 'pull_request'")
+        self.assertEqual((upload['with']['name'], upload['with']['path']), (self.scope.SOURCES, f'{self.scope.SOURCES}.json'))
 
     def test_pull_request_runs_what_its_merge_changes(self):
         self.assertEqual(self.pull_request_run('Browser/Sources/Tabs.swift', release='false'), ['checks', 'browser'])

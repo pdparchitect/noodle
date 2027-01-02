@@ -9,12 +9,14 @@ A push to main that only lands a pull request whose last run passed CI runs none
 already ran them. Other pushes run what they change. A release pull request, changing only VERSION and
 CHANGELOG.md files, runs none either: the release run on main tests everything before publishing. The
 result is the JSON list `suites`: "checks" for the checks job and NAME for each test-NAME job,
-and on pull requests the affected compile-NAME jobs.
+and on pull requests the affected compile-NAME jobs, once the pull request is no draft.
 
-Compiling Pion takes half an hour, so an update to a pull request reuses a pass from the last day that compiled exactly
-the same files. Its job carries their fingerprint, `pion_key`, in its name, where GitHub keeps what passed. Whatever this
-cannot prove compiles again, and running a run again compiles too.
+An update to a pull request does not test again what passed on the same files in the last day: each run keeps
+`sources`, a hash of the files each suite can depend on, and the next one leaves out the suites whose last job for
+those files passed, naming that job. Whatever this cannot prove runs, and running a run again runs everything.
+Nothing else reuses a pass: main tests everything a release needs.
 """
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import fnmatch
 import hashlib
@@ -23,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import urllib.parse
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,11 +72,14 @@ SUITES = {
 EVERYTHING = ["checks", *SUITES]
 PR_APPS = {"rook": "Incubator/Rook", "pion": "Incubator/Pion"}
 COMPILE_SCRIPT = "scripts/compile-incubator-app.sh"
-# The package versions Pion's workspace builds with. Until they are committed each build may choose others, so none is reused.
+# The package versions Pion's workspace builds with. A build that chose others stands for no later one.
 PION_PINS = "Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 PION_STEPS = ("Compile", "Package versions were the committed ones")
-# The runner's image and its Metal compiler change without a commit, so a pass soon counts no more.
+# The runner's image and its Metal compiler change without a commit, and an unsteady test shows only when it runs,
+# so a pass soon counts no more.
 REUSE_FOR = datetime.timedelta(days=1)
+# The artifact, and the file in it, where a run keeps the hash of each suite's files.
+SOURCES = "suite-sources"
 # Python, for the workflows and the coverage report; nothing compiles it.
 NEVER_COMPILED = ("Tests/ReleaseAutomation/", "Tests/CoverageReporting/")
 # The same files the workflow's trigger leaves out: they never start a run, so they never widen one.
@@ -220,59 +226,89 @@ def affected(paths, nodes=None):
     return [suite for suite in EVERYTHING if suite in selected]
 
 
-def fingerprint(project, nodes, root=ROOT):
-    """What a build of `project` can depend on: every file, but for documents and packages it does not use."""
-    packages, built = closure([project], nodes), nodes.get(project, (set(), set()))[1]
-
-    def counts(path):
-        if any(inside(path, source) for source in built):
-            return True
-        if path.startswith(NEVER_COMPILED) or any(fnmatch.fnmatchcase(path, pattern) for pattern in IGNORED):
-            return False
-        return owner(path, nodes) in packages
-
+def sources(nodes, root=ROOT):
+    """Each suite's hash of the files it can depend on: those a change to which would run it, and Pion's."""
+    packages, built = closure([PR_APPS["pion"]], nodes), nodes.get(PR_APPS["pion"], (set(), set()))[1]
+    files = {suite: [] for suite in [*SUITES, "pion"]}
     # Each line is a file's mode, its content's hash and its path.
-    lines = [line for line in git("ls-tree", "-r", "-z", "HEAD", root=root).split("\0")
-             if line and counts(line.split("\t", 1)[1])]
-    return hashlib.sha256("\0".join(lines).encode()).hexdigest()[:16]
+    for line in git("ls-tree", "-r", "-z", "HEAD", root=root).split("\0"):
+        path = line.partition("\t")[2]
+        if not path:
+            continue
+        ignored = path.startswith(NEVER_COMPILED) or any(fnmatch.fnmatchcase(path, pattern) for pattern in IGNORED)
+        if any(inside(path, source) for source in built) or not ignored and owner(path, nodes) in packages:
+            files["pion"].append(line)
+        if not ignored:
+            for suite in affected([path], nodes):
+                if suite in files:
+                    files[suite].append(line)
+    return {suite: hashlib.sha256("\0".join(lines).encode()).hexdigest()[:16] for suite, lines in files.items()}
 
 
-def compiled_pion(key, environment, now=None):
-    """The earlier job on this branch that compiled exactly this, as its page, or None to compile."""
+def kept_sources(repository, run):
+    """What sources() gave in an earlier run, or nothing."""
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(["gh", "run", "download", str(run), "--repo", repository, "--name", SOURCES, "--dir", folder],
+                           check=True, capture_output=True, timeout=60)
+            kept = json.loads((Path(folder) / f"{SOURCES}.json").read_text())
+            return kept if isinstance(kept, dict) else {}
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return {}
+
+
+def proof(suite, jobs, environment, now):
+    """The page of a suite's job among a run's when it passed, None when it did not finish there, or False."""
+    names = [f"test-{suite}"]
+    if suite == "windows":
+        names = [f"test-windows ({job['configuration']}, {job['runner']})" for job in windows_matrix(environment)["include"]]
+    elif suite == "pion":
+        names = ["Compile Pion"]
+    found = [job for job in jobs if job["name"] in names and job["status"] == "completed" and job["conclusion"] in ("success", "failure")]
+    if any(job["conclusion"] == "failure" for job in found):
+        return False
+    if {job["name"] for job in found} != set(names):
+        return None
+    for job in found:
+        ended = datetime.datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+        if not now - REUSE_FOR <= ended <= now:
+            return None
+        if suite == "pion" and not {step["name"] for step in job["steps"] if step["conclusion"] == "success"}.issuperset(PION_STEPS):
+            return None
+    return found[0]["html_url"]
+
+
+def passed(suites, hashes, environment, now=None):
+    """The suites an earlier run of this pull request's branch passed on the same files, each with that job's page."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     repository, branch = environment.get("GITHUB_REPOSITORY", ""), environment.get("GITHUB_HEAD_REF", "")
-    if environment.get("GITHUB_RUN_ATTEMPT") != "1" or not repository or not branch:
-        return None
+    if environment.get("GITHUB_EVENT_NAME") != "pull_request" or environment.get("GITHUB_RUN_ATTEMPT") != "1" or not repository or not branch:
+        return {}
+    pages, open_ = {}, [suite for suite in suites if suite in hashes]
     try:
         since = (now - REUSE_FOR).strftime("%Y-%m-%dT%H:%M:%SZ")
-        runs = gh(f"repos/{repository}/actions/workflows/release.yml/runs?" + urllib.parse.urlencode(
-            {"event": "pull_request", "branch": branch, "created": ">=" + since, "per_page": 20}))["workflow_runs"]
-        for run in runs:
-            # A fork's branch may have the same name.
-            if run["event"] != "pull_request" or run["head_branch"] != branch or str(run["id"]) == environment.get("GITHUB_RUN_ID") \
-                    or (run.get("head_repository") or {}).get("full_name") != repository:
+        runs = [run["id"] for run in gh(f"repos/{repository}/actions/workflows/release.yml/runs?" + urllib.parse.urlencode(
+                    {"event": "pull_request", "branch": branch, "created": ">=" + since, "per_page": 20}))["workflow_runs"]
+                # A fork's branch may have the same name.
+                if run["event"] == "pull_request" and run["head_branch"] == branch and str(run["id"]) != environment.get("GITHUB_RUN_ID")
+                and (run.get("head_repository") or {}).get("full_name") == repository]
+        with ThreadPoolExecutor(5) as pool:
+            kept = list(pool.map(lambda run: kept_sources(repository, run), runs))
+        # The newest first: only the last time a suite ran on these files counts, and it must have passed.
+        for run, before in zip(runs, kept):
+            same = [suite for suite in open_ if before.get(suite) == hashes[suite]]
+            if not same:
                 continue
-            for job in gh(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=all&per_page=100")["jobs"]:
-                if job["name"] != f"Compile Pion ({key})" or job["status"] != "completed" or job["conclusion"] != "success":
-                    continue
-                passed = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
-                ended = datetime.datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
-                if passed.issuperset(PION_STEPS) and now - REUSE_FOR <= ended <= now:
-                    return job["html_url"]
+            jobs = gh(f"repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100")["jobs"]
+            for suite in same:
+                page = proof(suite, jobs, environment, now)
+                if page is not None:
+                    open_.remove(suite)
+                if page:
+                    pages[suite] = page
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    return None
-
-
-def reuse_pion(suites, environment, root=ROOT):
-    """The suites without Pion when an earlier pass stands for it, its fingerprint, and why it is left out."""
-    if "pion" not in suites or not resolves("HEAD^2", root) or not git("ls-files", "--", PION_PINS, root=root):
-        return suites, "", ""
-    key = fingerprint(PR_APPS["pion"], graph(root), root)
-    page = compiled_pion(key, environment)
-    if not page:
-        return suites, key, ""
-    return [suite for suite in suites if suite != "pion"], key, f"Pion compiled from the same files: {page}"
+    return pages
 
 
 def changed(base, head="HEAD", root=ROOT):
@@ -335,6 +371,8 @@ def scope(environment, root=ROOT):
             return [], "a release pull request: the release run on main tests every suite before publishing"
         nodes = graph(root)
         suites = EVERYTHING if environment.get("RELEASE") == "true" else affected(paths, nodes)
+        if environment.get("DRAFT") == "true":
+            return list(suites), "the draft's changes: Pion and Rook compile once it is ready for review"
         return [*suites, *pr_compiles(paths, nodes)], "the pull request's changes"
     if environment.get("RELEASE") == "true":
         return list(EVERYTHING), "a release is being validated: every suite runs"
@@ -361,19 +399,28 @@ def windows_matrix(environment, root=ROOT):
 
 def main():
     suites, reason = scope(os.environ)
-    suites, key, reused = reuse_pion(suites, os.environ)
-    if reused:
-        reason += f". {reused}"
+    pages = {}
+    # Only a pull request's merge can reuse a pass, and keeps what its own passes stand for.
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and resolves("HEAD^2"):
+        hashes = sources(graph())
+        (ROOT / f"{SOURCES}.json").write_text(json.dumps(hashes))
+        pages = passed(suites, hashes, os.environ)
+        suites = [suite for suite in suites if suite not in pages]
     output = f"suites={json.dumps(suites)}\n"
-    output += f"pion_key={key}\n"
     output += f"windows_matrix={json.dumps(windows_matrix(os.environ))}\n"
     print(output + reason)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as file:
             file.write(output)
+    summary = f"Test suites: {', '.join(suites) or 'none'} ({reason}).\n"
+    if pages:
+        print(f"::notice title=Not tested again::{', '.join(pages)}: passed on the same files in an earlier run of this "
+              "pull request. The summary links each one.")
+        summary += "\n**Not tested again**, as each passed on the same files in an earlier run of this pull request:\n\n"
+        summary += "".join(f"- {suite}: [the job that passed]({page})\n" for suite, page in pages.items())
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
-            file.write(f"Test suites: {', '.join(suites) or 'none'} ({reason}).\n")
+            file.write(summary)
 
 
 if __name__ == "__main__":
