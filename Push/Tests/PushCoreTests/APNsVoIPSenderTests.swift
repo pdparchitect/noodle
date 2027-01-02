@@ -94,4 +94,26 @@ final class APNsVoIPSenderTests: XCTestCase {
         let delivery = await sender.send(push)
         XCTAssertEqual(delivery, .unreachable)
     }
+
+    /// The words are Push's own, and Apple keeps the newest alert of each chat until it ends.
+    func testAnAlertCarriesFixedWordsAndReplacesTheLastOfItsChat() async throws {
+        let client = MockAPNsClient()
+        let sender = APNsVoIPSender(topic: "test.mobile.voip", clients: [.production: client], timeout: .seconds(1))
+        let payload = PushAlertPayload(id: UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!, expiresAt: 1_800_086_400,
+                                       hub: Data(repeating: 0xAB, count: 32), blob: Data([1, 2, 3]))
+        let delivery = await sender.alert(AlertPush(token: Data([0xab]), environment: .production, collapse: Data(repeating: 7, count: 32), payload: payload))
+        XCTAssertEqual(delivery, .sent)
+        let sent = try XCTUnwrap(client.sent.first)
+        XCTAssertEqual(sent.headers, ["apns-push-type": "alert", "apns-topic": "test.mobile", "apns-priority": "10",
+                                      "apns-expiration": "1800086400", "apns-collapse-id": Data(repeating: 7, count: 32).base64EncodedString()])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(sent.headers["apns-collapse-id"]).utf8.count, 64)
+        XCTAssertEqual(Set(sent.body.keys), ["aps", "id", "exp", "hub", "blob"])
+        let aps = try XCTUnwrap(sent.body["aps"] as? [String: Any])
+        XCTAssertEqual(Set(aps.keys), ["alert", "sound", "mutable-content"])
+        XCTAssertEqual(aps["alert"] as? [String: String], ["title": "Noodle", "body": "Something new from your bots"])
+        XCTAssertEqual(aps["sound"] as? String, "default")
+        XCTAssertEqual(aps["mutable-content"] as? Int, 1)
+        let body = try JSONSerialization.data(withJSONObject: sent.body)
+        XCTAssertEqual(try JSONDecoder().decode(PushAlertPayload.self, from: body), payload, "The phone reads it from the push as it came")
+    }
 }

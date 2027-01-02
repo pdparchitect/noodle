@@ -1326,6 +1326,12 @@ enum WidgetLibraryState {
         conversationRevisions[conversationID]?.value &+= 1
     }
 
+    /// Whether it waits for someone to unsuspend it: a suspended bot's conversation, or a group whose bots all are.
+    func isSuspendedIndefinitely(_ thread: HubThread) -> Bool {
+        if let bot = thread.bot { return bot.isSuspendedIndefinitely }
+        return thread.group.map { SuspendedChats.allSuspended(in: $0, members: members(of: $0)) } ?? false
+    }
+
     /// The group's bots this phone knows, in the group's order, those one of the user's devices runs among them.
     func members(of group: LinkGroup) -> [LinkBot] { group.draft.botIDs.compactMap { agent($0) ?? hostedBot($0) } }
 
@@ -1577,7 +1583,7 @@ enum WidgetLibraryState {
         case .callStopped(let id):
             calls.stopRinging(id)
             return
-        case .hostedNote:
+        case .hostedNote, .hostedDecision:
             // Only a device that runs bots gets these.
             return
         }
@@ -1602,10 +1608,10 @@ enum WidgetLibraryState {
         async let listings: Void = loadListings()
         guard case .bots(let bots) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         setAgents(pairing.keptPictures(bots))
-        // As the Hub lists them now, not as kept from before.
-        ApprovalNotifications.sync(self)
         // A Hub from before groups does not know the request; it has none to show.
         let listed = (try? await listGroups()) ?? []
+        // As the Hub lists them now, not as kept from before. After the bots on the person's Mac, which have questions too.
+        ApprovalNotifications.sync(self)
         async let faces: Void = fillPictures()
         let failure = await loadChats(bots: bots, groups: listed)
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
@@ -1621,7 +1627,12 @@ enum WidgetLibraryState {
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
         // The Hub answers again: a message that did not go through goes now, if nothing newer has come.
-        for id in unsent.keys { await deliver(id, pauses: [.zero]) }
+        // One whose upload the person stopped waits for them. Started in their order, so what was written behind a voice
+        // message waits for it again, as when the app ended during its upload.
+        let waiting = unsent.filter { $0.value.stopped != true }
+            .sorted { ($0.value.createdAt ?? .distantPast) < ($1.value.createdAt ?? .distantPast) }
+            .map { entry in Task { await deliver(entry.key, pauses: [.zero]) } }
+        for delivery in waiting { await delivery.value }
         await listings
         await faces
         try Task.checkCancellation()
@@ -1721,6 +1732,37 @@ enum WidgetLibraryState {
         var task: LinkTaskReference?
         /// Why the last try failed.
         var reason: String?
+        /// Whether the person stopped its upload, so it goes only when they try again.
+        var stopped: Bool?
+    }
+
+    /// Voice messages on their way, and what was written behind them, each waiting for those before it, so everything
+    /// arrives in its order.
+    @ObservationIgnored private var line: [UUID: (conversationID: UUID, task: Task<Void, Never>)] = [:]
+    /// The voice messages whose upload can be stopped.
+    private var uploadingVoice: Set<UUID> = []
+    /// How much of a voice message the Hub has received, which only grows, also when an upload starts over.
+    private var voiceProgress: [UUID: Double] = [:]
+
+    /// How far a voice message has gone up, while the Hub does not have it yet.
+    struct VoiceMessageUpload {
+        let progress: Double
+        /// Nil once it can no longer be stopped, or nothing is uploading.
+        let stop: (@MainActor () -> Void)?
+    }
+
+    func voiceUpload(of attachment: LinkAttachment) -> VoiceMessageUpload? {
+        guard attachment.voice != nil,
+              let id = unsent.first(where: { $0.value.outgoing.attachmentIDs.contains(attachment.id) })?.key else { return nil }
+        let progress = voiceProgress[id] ?? 0
+        guard uploadingVoice.contains(id) else { return VoiceMessageUpload(progress: progress, stop: nil) }
+        return VoiceMessageUpload(progress: progress) { [weak self] in self?.stopUpload(id) }
+    }
+
+    /// The message stays, marked as not sent. The piece on its way is answered first, so trying again starts cleanly.
+    private func stopUpload(_ id: UUID) {
+        guard uploadingVoice.remove(id) != nil else { return }
+        line[id]?.task.cancel()
     }
 
     /// How far your message got, in the Mac's words.
@@ -1814,27 +1856,78 @@ enum WidgetLibraryState {
     }
 
     func tryAgain(_ message: LinkMessage) async {
-        guard canTryAgain(message) else { return }
+        // Another window may have deleted it: saving what this one remembers would bring it back.
+        guard (try? refreshUnsent()) != nil, canTryAgain(message), unsent[message.id] != nil else { return }
+        unsent[message.id]?.stopped = nil
+        try? saveUnsent(unsent)
         await deliver(message.id, pauses: [.zero])
     }
 
     /// Tries after each pause until the Hub has the message, and stops once something newer has come.
     /// It goes with the same ID each time, so a Hub that took it already keeps the one copy.
     private func deliver(_ id: UUID, pauses: [Duration]) async {
-        guard !sending.contains(id) else { return }
+        guard !sending.contains(id), let message = unsent[id] else { return }
         sending.insert(id)
         defer { sending.remove(id) }
+        let conversationID = message.outgoing.conversationID
+        let before = line.filter { $0.value.conversationID == conversationID }
+        let isVoice = message.attachments.contains { $0.voice != nil }
+        guard isVoice || !before.isEmpty else { return await attempt(id, pauses: pauses) }
+        // Only what was just written joins the line, never one that did not go through before something newer came.
+        guard let messages = conversations[conversationID], let index = messages.firstIndex(where: { $0.id == id }),
+              index == messages.count - 1 || (isUntried(id) && messages[(index + 1)...].allSatisfy { isUntried($0.id) }) else { return }
+        // A task of its own, which × can stop for a voice message.
+        let task = Task {
+            for earlier in before.values { await earlier.task.value }
+            await attempt(id, pauses: pauses, behind: Set(before.keys))
+        }
+        line[id] = (conversationID, task)
+        if isVoice { uploadingVoice.insert(id) }
+        await task.value
+        line[id] = nil
+        uploadingVoice.remove(id)
+    }
+
+    /// Whether nothing newer has come. In the line, what waits behind a message is not newer, nor is what went before it,
+    /// which the Hub may date later than this one was written.
+    private func isNext(_ id: UUID, in conversationID: UUID, behind earlier: Set<UUID>) -> Bool {
+        guard let messages = conversations[conversationID], let index = messages.firstIndex(where: { $0.id == id }) else { return false }
+        return messages[(index + 1)...].allSatisfy {
+            earlier.contains($0.id) || (line[id] != nil && (line[$0.id] != nil || isUntried($0.id)))
+        }
+    }
+
+    /// Written, but not tried yet: it joins the line a moment later.
+    private func isUntried(_ id: UUID) -> Bool { unsent[id].map { $0.reason == nil } ?? false }
+
+    private func attempt(_ id: UUID, pauses: [Duration], behind earlier: Set<UUID> = []) async {
+        var asked = false
+        // Written in time and only held up by the line, it goes once whatever came meanwhile, such as the bot's answer.
+        var waited = !earlier.isEmpty
         for pause in pauses {
             try? await Task.sleep(for: pause)
-            guard (try? refreshUnsent()) != nil, let message = unsent[id],
-                  let shown = conversations[message.outgoing.conversationID]?.first(where: { $0.id == id }), isNewest(shown) else { return }
+            // Stopped in another window, it waits for the person here too; Try Again takes that back first.
+            guard (try? refreshUnsent()) != nil, let message = unsent[id], message.stopped != true else { return }
             let conversationID = message.outgoing.conversationID
+            let isVoice = message.attachments.contains { $0.voice != nil }
+            if isVoice, Task.isCancelled { return stopped(id, in: conversationID, asked: asked) }
+            guard waited || isNext(id, in: conversationID, behind: earlier) else { return }
+            waited = false
             do {
+                if isVoice { uploadingVoice.insert(id) }
                 // Files first: the Hub refuses a message that points at a file it lacks.
                 for attachment in message.attachments {
-                    try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID)
+                    try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID) { arrived in
+                        if isVoice { voiceProgress[id] = max(voiceProgress[id] ?? 0, Double(arrived) / Double(max(1, attachment.byteCount))) }
+                    }
                     try refreshUnsent()
-                    guard unsent[id] != nil else { return }
+                    guard let kept = unsent[id], kept.stopped != true else { return }
+                }
+                if isVoice {
+                    try Task.checkCancellation()
+                    // Asked for now, the message can no longer be held back.
+                    uploadingVoice.remove(id)
+                    asked = true
                 }
                 guard case .message(let sent) = try await pairing.request(.send(message.outgoing)) else {
                     throw LinkError("The Hub sent an unexpected answer.")
@@ -1849,10 +1942,19 @@ enum WidgetLibraryState {
                 return
             } catch {
                 guard (try? refreshUnsent()) != nil, unsent[id] != nil else { return }
+                if isVoice, Task.isCancelled { return stopped(id, in: conversationID, asked: asked) }
                 unsent[id]?.reason = error.localizedDescription
                 try? saveUnsent(unsent)
             }
         }
+    }
+
+    private func stopped(_ id: UUID, in conversationID: UUID, asked: Bool) {
+        unsent[id]?.reason = "You stopped the upload."
+        unsent[id]?.stopped = true
+        try? saveUnsent(unsent)
+        // An earlier try may have got through with its answer lost: then it is sent, and the Hub's copy says so.
+        if asked { Task { try? await load(conversationID) } }
     }
 
     /// Your messages the Hub now has, as when it took one whose answer was lost, need no sending again.
@@ -1865,6 +1967,7 @@ enum WidgetLibraryState {
         guard (try? saveUnsent(remaining)) != nil else { return }
         for message in arrived {
             guard let sent = unsent.removeValue(forKey: message.id) else { continue }
+            voiceProgress[message.id] = nil
             let stillQueued = unsentFileIDs
             for attachment in sent.attachments {
                 let source = outgoingFileURL(for: attachment)
@@ -1914,6 +2017,7 @@ enum WidgetLibraryState {
         remaining[message.id] = nil
         try saveUnsent(remaining)
         unsent = remaining
+        voiceProgress[message.id] = nil
         let stillQueued = unsentFileIDs
         for attachment in kept.attachments where !stillQueued.contains(attachment.id.uuidString) {
             let file = outgoingFileURL(for: attachment)
@@ -1966,10 +2070,11 @@ enum WidgetLibraryState {
         try JSONEncoder().encode(messages).write(to: unsentURL, options: .atomic)
     }
 
-    /// A recording, sent as the Mac sends one: the audio with its transcript, under "Voice message".
-    func sendVoice(_ audio: URL, voice: LinkVoice, to conversation: some HubConversation) async throws {
-        try await send("", files: [OutgoingFile(url: audio, filename: "Voice message.caf", mediaType: "audio/x-caf",
-                                                            voice: voice)], to: conversation)
+    /// A recording, as the Mac sends one: the audio with its transcript, under "Voice message". It shows at once and
+    /// waits for `deliver`.
+    func queueVoice(_ audio: URL, voice: LinkVoice, to conversation: some HubConversation) throws -> UUID {
+        try queue("", files: [OutgoingFile(url: audio, filename: "Voice message.caf", mediaType: "audio/x-caf",
+                                           voice: voice)], to: conversation)
     }
 
     /// The file on this phone, downloaded from the Hub the first time it is asked for.
@@ -2389,6 +2494,8 @@ struct AgentsView: View {
     @AppStorage(ConversationOrder.key) private var conversationOrder = ConversationOrder.standard.rawValue
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
+    @State private var showsSuspended = false
     /// The spaces the person made, kept on this phone.
     private let spaceList = SpaceList.phone
     /// Carries them to the person's other devices through iCloud.
@@ -2643,6 +2750,8 @@ struct AgentsView: View {
         var pinned: [HomePin<Row>] = []
         var unread: [Row] = []
         var rest: [Row] = []
+        /// Out of the way at the end, while the person hides them.
+        var suspended: [Row] = []
 
         var searching: Bool { search != nil }
         /// Top to bottom, as Next and Previous Conversation go through them.
@@ -2663,11 +2772,17 @@ struct AgentsView: View {
             return listing
         }
         // As in Messages: pins in circles above the rest.
+        let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
+        let isUnread = { (row: Row) in row.chats.countsAsUnread(row.thread) }
+        // A new message brings one back, also in a muted group.
+        let isHidden = { [hidesSuspended] (row: Row) in
+            SuspendedChats.hides(row.chats.isSuspendedIndefinitely(row.thread), enabled: hidesSuspended, unread: row.chats.isUnread(row.thread))
+        }
+        listing.suspended = order.arranged(rows.filter(isHidden), isUnread: isUnread)
+        let rows = rows.filter { !isHidden($0) }
         listing.pinned = pinned(rows)
         let isPinned = isPinned
         let others = rows.filter { !isPinned($0) }
-        let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
-        let isUnread = { (row: Row) in row.chats.countsAsUnread(row.thread) }
         let unread = order.unread(others, isUnread: isUnread)
         listing.unread = unread
         listing.rest = order.arranged(others.filter { row in !unread.contains { $0.id == row.id } }, isUnread: isUnread)
@@ -2747,7 +2862,9 @@ struct AgentsView: View {
         let showsAllSpaces = spaces.shown == .all
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
-        let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
+        // In every space, as the noodlet waits for the person and its bot is in none of them.
+        let questions = HostedQuestionEntry.listed(in: chats)
+        let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty || !questions.isEmpty
         let libraryShelves = showsLibrary ? LibraryItem.shelves(libraryItems) : []
         let waiting = showsLibrary ? libraryHubs.filter(\.loadingLibrary) : []
         return Group {
@@ -2762,7 +2879,9 @@ struct AgentsView: View {
                                 .font(.headline)
                                 .padding(.horizontal, 8)
                                 .padding(.top, 8)
-                            VStack(alignment: .leading, spacing: 10) { approvalRows(approvals, elsewhere: elsewhere, grants: grants) }
+                            VStack(alignment: .leading, spacing: 10) {
+                                approvalRows(approvals, questions: questions, elsewhere: elsewhere, grants: grants)
+                            }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 8)
                         }
@@ -2781,6 +2900,13 @@ struct AgentsView: View {
                         } else {
                             iconSection("Unread", unread)
                             iconSection("Others", rest)
+                        }
+                        if !listing.suspended.isEmpty {
+                            let isOpen = showsSuspended(holding: listing.suspended)
+                            iconHeading { suspendedHeading(listing.suspended) }
+                            if isOpen.wrappedValue {
+                                ConversationIconGrid { ForEach(listing.suspended) { icon($0, underSuspended: true) } }.padding(.vertical, 4)
+                            }
                         }
                         if !libraryShelves.isEmpty || !waiting.isEmpty {
                             iconTitle("Library")
@@ -2802,7 +2928,7 @@ struct AgentsView: View {
                 List {
                     if showsApprovals {
                         Section {
-                            approvalRows(approvals, elsewhere: elsewhere, grants: grants)
+                            approvalRows(approvals, questions: questions, elsewhere: elsewhere, grants: grants)
                         } header: {
                             ApprovalsHeader(listed: approvals, isDeciding: decidingSeveral, decide: decideSeveral)
                         }
@@ -2835,6 +2961,13 @@ struct AgentsView: View {
                     } else {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
+                    }
+                    if !listing.suspended.isEmpty {
+                        Section {
+                            if showsSuspended(holding: listing.suspended).wrappedValue { agentRows(listing.suspended, underSuspended: true) }
+                        } header: {
+                            suspendedHeading(listing.suspended)
+                        }
                     }
                     if !libraryShelves.isEmpty || !waiting.isEmpty {
                         Section("Library") {
@@ -3203,24 +3336,26 @@ struct AgentsView: View {
         }
     }
 
-    @ViewBuilder
-    private func iconTitle(_ title: String?) -> some View {
-        if let title {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 8)
-                .padding(.top, 12)
-                .accessibilityAddTraits(.isHeader)
-        }
+    private func iconHeading(@ViewBuilder _ heading: () -> some View) -> some View {
+        heading()
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 8)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func icon(_ row: Row) -> some View {
+    @ViewBuilder
+    private func iconTitle(_ title: String?) -> some View {
+        if let title { iconHeading { Text(title) } }
+    }
+
+    private func icon(_ row: Row, underSuspended: Bool = false) -> some View {
         Button { navigation.open(row.id, in: layout) } label: {
             AgentIcon(chats: row.chats, thread: row.thread,
                       line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
                       unread: row.chats.isUnread(row.thread), muted: row.chats.isMuted(row.thread),
-                      selected: layout == .split && navigation.current == row.id)
+                      selected: layout == .split && navigation.current == row.id, underSuspended: underSuspended)
         }
         .buttonStyle(.plain)
         .hoverEffect(.lift)
@@ -3235,7 +3370,9 @@ struct AgentsView: View {
     /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
     /// for a while, each to stop. Tapping a call shows it in full to decide.
     @ViewBuilder
-    private func approvalRows(_ approvals: [ApprovalEntry], elsewhere: Int, grants: [ApprovalGrantEntry]) -> some View {
+    private func approvalRows(_ approvals: [ApprovalEntry], questions: [HostedQuestionEntry], elsewhere: Int,
+                              grants: [ApprovalGrantEntry]) -> some View {
+        ForEach(questions) { HostedQuestionRow(entry: $0) }
         ForEach(approvals) { entry in
             Button { decidingApproval = ApprovalChoice(entry: entry, listed: approvals) } label: { ApprovalListRow(entry: entry) }
                 .buttonStyle(.plain)
@@ -3271,14 +3408,25 @@ struct AgentsView: View {
         }
     }
 
-    private func agentRows(_ rows: [Row]) -> some View {
+    /// Open while it holds the conversation shown beside the list.
+    private func showsSuspended(holding rows: [Row]) -> Binding<Bool> {
+        let holdsSelection = layout == .split && rows.contains { $0.id == navigation.selection }
+        return Binding(get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 })
+    }
+
+    private func suspendedHeading(_ rows: [Row]) -> some View {
+        FoldingHeading("Suspended (\(rows.count))", isOpen: showsSuspended(holding: rows))
+    }
+
+    private func agentRows(_ rows: [Row], underSuspended: Bool = false) -> some View {
         ForEach(rows) { row in
             rowLink(row,
                     AgentRow(chats: row.chats, thread: row.thread, latest: row.chats.latestMessage(of: row.thread),
                              line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
                              unread: row.chats.isUnread(row.thread),
                              muted: row.chats.isMuted(row.thread),
-                             hub: chats.count > 1 && spaceChats == nil ? row.chats.pairing.hubName : nil))
+                             hub: chats.count > 1 && spaceChats == nil ? row.chats.pairing.hubName : nil,
+                             underSuspended: underSuspended))
             // As in Messages: dividers between rows, none above the first.
             .listRowSeparator(row.id == rows.first?.id ? .hidden : .visible, edges: .top)
             // Room for the unread dot, as far from the edge as from the picture.
@@ -3483,6 +3631,12 @@ struct AgentsView: View {
             } else if let notice = hub.libraryState.discardMissingNoodlet(&opening) {
                 widgetNotice = notice
             }
+            return
+        }
+        if hub.hostedMembers.contains(where: { $0.id == route.conversation }) {
+            // A question of a bot on the person's Mac, answered in the list's Approvals.
+            opening = nil
+            navigation.close()
             return
         }
         guard let original = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
@@ -3811,11 +3965,13 @@ private struct AgentRow: View, Equatable {
     var muted = false
     /// The conversation's Hub, when several are shown together.
     var hub: String?
+    /// In the section of suspended bots, whose heading says so for all of them.
+    var underSuspended = false
     static let dotSize: CGFloat = 10, dotGap: CGFloat = 8
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.chats === b.chats && a.thread == b.thread && a.latest == b.latest && a.line == b.line && a.unread == b.unread && a.muted == b.muted
-            && a.hub == b.hub
+            && a.hub == b.hub && a.underSuspended == b.underSuspended
     }
 
     var body: some View {
@@ -3845,7 +4001,7 @@ private struct AgentRow: View, Equatable {
                     }
                 }
                 // Why its bots do not answer takes the preview's first line, as on the Mac, so the row keeps its height.
-                let pause = chats.rowPauseSummary(for: thread)
+                let pause = underSuspended ? nil : chats.rowPauseSummary(for: thread)
                 if let pause {
                     Text(pause).font(.subheadline).foregroundStyle(chats.pauseColor(for: thread)).lineLimit(1)
                 }
@@ -3911,9 +4067,10 @@ private struct AgentIcon: View {
     let unread: Bool
     let muted: Bool
     let selected: Bool
+    var underSuspended = false
 
     var body: some View {
-        let pause = chats.rowPauseSummary(for: thread)
+        let pause = underSuspended ? nil : chats.rowPauseSummary(for: thread)
         VStack(spacing: 4) {
             ThreadAvatar(chats: chats, thread: thread, size: 60)
                 .overlay(alignment: .topLeading) {
@@ -4449,6 +4606,9 @@ struct ChatView: View {
     let chats: HubChats
     let threadID: UUID
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
+    #if NOODLE_KEYBOARD_TRIAL
+    @AppStorage(PinnedChat.key) private var pinnedChat = false
+    #endif
     @State private var previewing: PreviewedLink?
     @State private var draft = ""
     @State private var caret = 0
@@ -4531,7 +4691,44 @@ struct ChatView: View {
         let liveCard = call == nil ? nil : messages.last { $0.call != nil && $0.call?.endedAt == nil }?.id
         let blocks = CallLayout.blocks(in: messages, live: liveCard.map { ($0, call?.lines ?? []) })
         // In parts, which the compiler checks in reasonable time.
-        let conversation = ScrollView {
+        func row(_ message: LinkMessage, at index: Int) -> some View {
+            VStack(spacing: Bubble.rowSpacing) {
+                // Part of the message's row, so a row kept in place by ID keeps its time with it.
+                if let caption = TranscriptTimestamp.caption(for: message.createdAt,
+                                                             after: index > 0 ? messages[index - 1].createdAt : nil) {
+                    Text(caption)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
+                }
+                // Written from one of the bot's tasks.
+                if let task = message.task {
+                    Label(task.title, systemImage: "checklist")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: message.author == .you ? .trailing : .leading)
+                }
+                if let record = message.call {
+                    CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
+                } else {
+                    Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
+                           avatar: HubChats.authorAvatar(avatars[message.id]) { chats.agent($0) ?? chats.hostedBot($0) },
+                           besideAvatars: thread.group != nil,
+                           delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
+                           sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
+                }
+                // What was said on a call after this message and before the next.
+                if let block = blocks[message.id] { CallBlockRow(name: thread.name, block: block) }
+            }
+            .background {
+                if message.id == landedOn {
+                    RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.16))
+                }
+            }
+        }
+        let scrolling = ScrollView {
             LazyVStack(spacing: Bubble.rowSpacing) {
                 // Reaching the top loads the page before.
                 if chats.hasEarlier(thread) {
@@ -4540,41 +4737,7 @@ struct ChatView: View {
                 }
                 // Indices give each row the message before it, which decides whether its time shows.
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    VStack(spacing: Bubble.rowSpacing) {
-                        // Part of the message's row, so a row kept in place by ID keeps its time with it.
-                        if let caption = TranscriptTimestamp.caption(for: message.createdAt,
-                                                                     after: index > 0 ? messages[index - 1].createdAt : nil) {
-                            Text(caption)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 6)
-                        }
-                        // Written from one of the bot's tasks.
-                        if let task = message.task {
-                            Label(task.title, systemImage: "checklist")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: message.author == .you ? .trailing : .leading)
-                        }
-                        if let record = message.call {
-                            CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
-                        } else {
-                            Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
-                                   avatar: HubChats.authorAvatar(avatars[message.id]) { chats.agent($0) ?? chats.hostedBot($0) },
-                                   besideAvatars: thread.group != nil,
-                                   delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
-                                   sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
-                        }
-                        // What was said on a call after this message and before the next.
-                        if let block = blocks[message.id] { CallBlockRow(name: thread.name, block: block) }
-                    }
-                    .background {
-                        if message.id == landedOn {
-                            RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.16))
-                        }
-                    }
+                    row(message, at: index)
                     // Keep each scroll target as wide as the viewport. Padding the target layout itself
                     // lets a programmatic scroll adopt its 12-point horizontal origin until the next drag.
                     .padding(.horizontal, 12)
@@ -4593,6 +4756,33 @@ struct ChatView: View {
             .padding(.vertical, 8)
         }
         .modifier(ConversationScrolling(latest: messages.last, landing: landedOn))
+        #if NOODLE_KEYBOARD_TRIAL
+        let questions = thread.bot.flatMap { $0.owner == nil && chats.isConnected && chats.offersNoodlets ? $0.permissionQuestions : nil } ?? []
+        let indices = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let loading = chats.hasEarlier(thread) ? thread.id : nil
+        let list = Group {
+            if pinnedChat {
+                PinnedConversation(ids: (loading.map { [$0] } ?? []) + messages.map(\.id) + questions.map(\.id), loading: loading,
+                                   latest: messages.last, landing: landedOn, spacing: Bubble.rowSpacing) { id in
+                    if let index = indices[id] {
+                        row(messages[index], at: index).padding(.horizontal, 12)
+                    } else if let bot = thread.bot, let question = questions.first(where: { $0.id == id }) {
+                        NoodletPermissionCard(chats: chats, botID: bot.id, question: question)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .task(id: messages.first?.id) { try? await chats.loadEarlier(thread) }
+                    }
+                }
+            } else {
+                scrolling
+            }
+        }
+        #else
+        let list = scrolling
+        #endif
+        let conversation = list
         .scrollDismissesKeyboard(.interactively)
         // Opened at a message, as from a task: earlier pages load until it is here, then it shows, tinted for a moment.
         // One no longer in the conversation leaves it at the end.
@@ -4816,7 +5006,8 @@ struct ChatView: View {
             }
             if recorder.phase != .idle, let thread = chats.thread(threadID) {
                 VoiceRecordingBar(recorder: recorder) { audio, voice in
-                    try await chats.sendVoice(audio, voice: voice, to: thread)
+                    let id = try chats.queueVoice(audio, voice: voice, to: thread)
+                    Task { await chats.deliver(id) }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 4)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -5834,6 +6025,7 @@ struct AgentEditor: View {
                 }
                 if let agent {
                     Section {
+                        BotActivityLink(chats: chats, bot: agent)
                         NavigationLink("Tools") {
                             HubToolsScreen(chats: chats, agent: agent, kind: .connection, imageGeneration: $draft.imageGeneration)
                         }

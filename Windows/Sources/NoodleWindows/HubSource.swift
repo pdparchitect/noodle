@@ -263,21 +263,27 @@ import ProductIdentity
     }
 
     private func chatRow(_ row: HubList.Row) -> ChatRow {
+        let unread = row.chats.isUnread(row.thread)
+        let mutedUnread = unread && row.chats.notifications(of: row.thread) == .muted
         let tip = [row.chats.hubName, row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
-                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
+                       picture: picture(of: row.thread), isUnread: unread && !mutedUnread,
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
                                                                 status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
-                       pause: row.thread.bot.flatMap(Self.pause))
+                       pause: row.thread.bot.flatMap { Self.pause(of: $0) },
+                       suspendedIndefinitely: row.thread.bot?.isSuspendedIndefinitely ?? row.thread.group.map {
+                           SuspendedChats.allSuspended(in: $0, members: row.chats.members(of: $0))
+                       } ?? false, mutedUnread: mutedUnread)
     }
 
     /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
     /// for the person's own bot when Kick can start it again, as its profile offers it.
-    private static func pause(of bot: LinkBot) -> ShownChat.Pause? {
+    static func pause(of bot: LinkBot, now: Date = Date()) -> ShownChat.Pause? {
         guard let pause = bot.pause else { return nil }
-        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: .attention,
+        let suspended = bot.suspendedUntil.map { $0 > now } ?? false
+        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: suspended ? .suspended : .attention,
                                kick: pause.kickable && bot.owner == nil ? bot.id : nil)
     }
 
@@ -323,7 +329,7 @@ import ProductIdentity
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false, canSharePrivately: thread.bot.map { $0.owner == nil } ?? false,
-                         pause: thread.bot.flatMap(Self.pause),
+                         pause: thread.bot.flatMap { Self.pause(of: $0) },
                          loadingHistory: !chats.isLoaded && chats.error == nil,
                          mentionable: bots.map { ShownMention(bot: $0.id, name: $0.draft.name, chat: Self.chat(of: $0, on: chats)) })
     }
@@ -362,18 +368,8 @@ import ProductIdentity
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
     private func unreachable(_ chats: HubChats) -> ShownChat.Unreachable? {
         guard !chats.isConnected, chats.error != nil, let hub = chats.pairing.hub else { return nil }
-        // A PC is taken to be online: Windows tells an app little about its networks without asking it more.
-        let device = HubTroubleshooting.Device(isOnline: true, isOnWiFi: false, isOnTailnet: false, isLocalNetworkDenied: false)
-        let advice = HubTroubleshooting.advice(for: hub.endpoints + hub.deviceEndpoints, on: device).map { advice -> String in
-            switch advice {
-            case .goOnline: "This PC is offline. Connect it to a network."
-            case .allowLocalNetwork: "Let Noodle through Windows Firewall on this network."
-            case .joinSameWiFi: "Make sure this PC is on the same network as the computer your Hub runs on."
-            case .connectTailscale: "Away from that network? Connect Tailscale."
-            case .wakeHubMac: "Make sure the computer your Hub runs on is awake and its Hub is running."
-            case .tryAgain: "Your Hub answers now. Try again."
-            }
-        }
+        let endpoints = hub.endpoints + hub.deviceEndpoints
+        let advice = HubConnectionDetails.advice(for: endpoints, on: .thisPC(reaching: endpoints))
         return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: advice)
     }
 
@@ -417,7 +413,19 @@ import ProductIdentity
                                 Self.chat(of: bot, on: chats) } else { nil } }(),
                             share: message.share.map { id in
                                 ShownShare(share: chats.bots.first { $0.conversationID == message.conversationID }?.shares.first { $0.id == id })
-                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) })
+                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) },
+                            canKeepLonger: message.author == .system && chats.canSchedule(row.thread.group)
+                                && row.thread.group?.archiveAt != nil && row.thread.group?.archiveWarningID == message.id)
+    }
+
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        guard let target = row(id), let group = target.thread.group, target.chats.canSchedule(group),
+              case .groups(let latest) = try await target.chats.pairing.request(.groups),
+              let current = row(id), current.chats === target.chats, current.thread.group?.id == group.id,
+              let fresh = latest.first(where: { $0.id == group.id }), current.chats.canSchedule(fresh) else {
+            throw LinkError("This group is unavailable.")
+        }
+        try await current.chats.updateGroup(fresh, to: fresh.extending(warning: warning, schedule: schedule))
     }
 
     func toolHost(in id: String) -> (any ToolRequestHost)? { row(id)?.chats }

@@ -59,7 +59,12 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Ninety minutes, and what it may wait for the runtime and WebKit.
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      # To see whether they are still being built for this commit.
+      actions: read
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
     steps:
@@ -79,11 +84,14 @@ jobs:
         run: bash scripts/package-server-release.sh
 
       # Built once for what it is built from, by "Build Noodle Server Computer's runtime", with the source of all it carries.
+      # A change to it starts that workflow together with the release, which waits for it here.
       - name: Fetch Noodle Server Computer's runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 scripts/prebuilt.py fetch server-computer-runtime "$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)" \
-            .build/server-computer-runtime-prebuilt
+            .build/server-computer-runtime-prebuilt --wait 120
 
       - uses: actions/download-artifact@v7
         if: matrix.runner == 'ubuntu-24.04-arm'
@@ -106,10 +114,12 @@ jobs:
       # Built once for what it is built from, by "Build Noodle Server's WebKit", with the source of all it carries: one
       # for each of nappletd's and nbrowserd's folders, as WebKit works only where it was built for.
       - name: Fetch Noodle Server's WebKit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           arch="$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)"
-          python3 scripts/prebuilt.py fetch server-applet-webkit "$arch" .build/server-applet-webkit-prebuilt
-          python3 scripts/prebuilt.py fetch server-browser-webkit "$arch" .build/server-browser-webkit-prebuilt
+          python3 scripts/prebuilt.py fetch server-applet-webkit "$arch" .build/server-applet-webkit-prebuilt --wait 120
+          python3 scripts/prebuilt.py fetch server-browser-webkit "$arch" .build/server-browser-webkit-prebuilt --wait 120
 
       # What nappletd and nbrowserd build against besides WebKit, as WebKit's pkg-config files ask, and patchelf to
       # point them at what they carry.

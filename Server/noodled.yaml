@@ -41,6 +41,10 @@ name: Home Server
 # or off.
 # heartbeat: 30
 
+# How many days apart an idle bot looks through its tasks that haven't changed for two days, and finishes or
+# drops the ones that no longer hold, from 1 to 30, or off. A bot without such tasks isn't woken.
+# task-review: 1
+
 # What all bots together may use of this machine, on Linux: memory as a size, such as 8G, or a share of the
 # machine, such as 75%; and how many processes at once. Each plan can set its own for each person on it, which
 # can only be tighter. Leave them out for no limits.

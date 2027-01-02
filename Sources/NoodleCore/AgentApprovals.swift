@@ -178,7 +178,26 @@ extension WorkspaceRepository {
 
     /// The bot's held calls, oldest first, once unanswered ones expired and decided ones past their week are cleared.
     public func currentApprovals(agentID: UUID, now: Date = Date()) throws -> [AgentApproval] {
-        try updateApprovals(agentID: agentID, now: now) { $0 }
+        // As with tasks, the lock is taken only once something expired or is to be cleared.
+        if let approvals = try? loadApprovals(agentID: agentID), current(approvals, now: now) == approvals { return approvals }
+        return try updateApprovals(agentID: agentID, now: now) { $0 }
+    }
+
+    /// The calls without those past their time or whose thread is gone, and with what waited too long expired.
+    private func current(_ approvals: [AgentApproval], now: Date) -> [AgentApproval] {
+        let stamp = Self.approvalSeconds(now)
+        return approvals.compactMap { approval -> AgentApproval? in
+            guard approval.conversationID.map(hasConversation) ?? true,
+                  !(approval.state.isFinished && now.timeIntervalSince(approval.updatedAt) > AgentApprovalLimits.finishedKept) else { return nil }
+            var approval = approval
+            if approval.state == .pending, now.timeIntervalSince(approval.createdAt) > AgentApprovalLimits.pendingKept {
+                approval.state = .expired; approval.updatedAt = stamp
+            } else if approval.state == .running, now.timeIntervalSince(approval.updatedAt) > AgentApprovalLimits.runningKept {
+                approval.state = .failed; approval.updatedAt = stamp
+                approval.result = "It was approved, but whether it ran is unknown. Check before asking again."
+            }
+            return approval
+        }
     }
 
     /// The person's decision on a pending call: an approved one is marked running, so it runs once.
@@ -236,6 +255,11 @@ extension WorkspaceRepository {
 
     /// The bot's held calls as stored, without expiring or clearing anything.
     public func loadApprovals(agentID: UUID) throws -> [AgentApproval] {
+        try approvalRecords.value(ofFile: approvalsURL(agentID: agentID).path) { try readApprovals(agentID: agentID) } ?? []
+    }
+
+    /// From the file itself, as with tasks: a call someone just declined must not come back with the next change.
+    private func readApprovals(agentID: UUID) throws -> [AgentApproval] {
         let url = approvalsURL(agentID: agentID)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let decoder = JSONDecoder()
@@ -252,26 +276,13 @@ extension WorkspaceRepository {
     private func updateApprovals<Value>(agentID: UUID, now: Date, _ change: (inout [AgentApproval]) throws -> Value) throws -> Value {
         let package = storage(for: agentID).package
         guard FileManager.default.fileExists(atPath: package.path) else { throw WorkspaceError.missingAgent(agentID) }
-        let threads = Set(try loadConversations().map(\.id))
         let descriptor = systemOpen(package.appendingPathComponent(".approvals.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { systemClose(descriptor) }
         guard flock(descriptor, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
         defer { flock(descriptor, LOCK_UN) }
-        let original = try loadApprovals(agentID: agentID)
-        let stamp = Self.approvalSeconds(now)
-        var approvals = original.compactMap { approval -> AgentApproval? in
-            guard approval.conversationID.map(threads.contains) ?? true,
-                  !(approval.state.isFinished && now.timeIntervalSince(approval.updatedAt) > AgentApprovalLimits.finishedKept) else { return nil }
-            var approval = approval
-            if approval.state == .pending, now.timeIntervalSince(approval.createdAt) > AgentApprovalLimits.pendingKept {
-                approval.state = .expired; approval.updatedAt = stamp
-            } else if approval.state == .running, now.timeIntervalSince(approval.updatedAt) > AgentApprovalLimits.runningKept {
-                approval.state = .failed; approval.updatedAt = stamp
-                approval.result = "It was approved, but whether it ran is unknown. Check before asking again."
-            }
-            return approval
-        }
+        let original = try readApprovals(agentID: agentID)
+        var approvals = current(original, now: now)
         let value = try change(&approvals)
         if approvals != original {
             let encoder = JSONEncoder()

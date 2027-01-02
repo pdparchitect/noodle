@@ -24,6 +24,8 @@ import WinUI
     private let hubs: HubSource?
     private var sections: [ChatSection] = []
     private var archived: [ChatRow] = []
+    private var suspended: [ChatRow] = []
+    private var suspendedItem: NavigationViewItem?
     private var selection: String?
     private var sidebarItems: [String: NavigationViewItem] = [:]
     private var archivedItem: NavigationViewItem?
@@ -733,6 +735,17 @@ import WinUI
         }
         menu.items.append(order)
         if let desktop = source as? DesktopSource {
+            let hide = ToggleMenuFlyoutItem()
+            hide.text = "Hide Suspended Bots"
+            hide.isChecked = desktop.hidesSuspended
+            hide.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let desktop = self.desktop else { return }
+                    desktop.hidesSuspended.toggle()
+                    self.refresh()
+                }
+            }
+            menu.items.append(hide)
             let toggle = ToggleMenuFlyoutItem()
             toggle.text = "Show Library"
             toggle.isChecked = showsLibrary
@@ -897,6 +910,7 @@ import WinUI
         // The command palette and notifications open an existing row. Keep its loaded picture.
         if let item = sidebarItems[chat], selection == chat {
             if archived.contains(where: { $0.id == chat }) { archivedItem?.isExpanded = true }
+            if suspended.contains(where: { $0.id == chat }) { suspendedItem?.isExpanded = true }
             navigation.selectedItem = item
         } else {
             fillPane()
@@ -1039,7 +1053,8 @@ import WinUI
             spaceMenu?.refresh(space.spaces)
             libraryWindow?.refresh(in: space)
         }
-        let sections = shownSections(in: space)
+        let (sections, suspended) = ChatSection.sidebar(shownSections(in: space), hideSuspended: desktop?.hidesSuspended == true,
+                                                       searching: isSearching)
         let archived = isSearching ? [] : source.archived.filter { space?.ids?.contains($0.id) != false }
         if let pending, source.chat(pending.id) != nil {
             self.pending = nil
@@ -1053,14 +1068,16 @@ import WinUI
             self.sections = []
         }
         let pinSpace = isSearching ? nil : space?.pinSpace?.id
-        if sections != self.sections || archived != self.archived || pinSpace != pinSpaceID {
-            let badgesOnly = pinSpace == pinSpaceID && archived == self.archived && sections.count == self.sections.count
+        let sameSuspended = suspended == self.suspended
+        if sections != self.sections || archived != self.archived || pinSpace != pinSpaceID || !sameSuspended {
+            let badgesOnly = sameSuspended && pinSpace == pinSpaceID && archived == self.archived && sections.count == self.sections.count
                 && zip(sections, self.sections).allSatisfy { $0.canUpdateBadges(from: $1) }
-            let edit = !badgesOnly && pinSpace == pinSpaceID && archived == self.archived && draggedPin == nil
+            let edit = sameSuspended && !badgesOnly && pinSpace == pinSpaceID && archived == self.archived && draggedPin == nil
                 ? ChatSection.singleEdit(from: self.sections, to: sections) : nil
             pinSpaceID = pinSpace
             self.sections = sections
             self.archived = archived
+            self.suspended = suspended
             if badgesOnly {
                 for section in sections {
                     for row in section.rows {
@@ -1104,6 +1121,9 @@ import WinUI
         } else if space?.ids != nil && selection == nil {
             source.show(nil)
             conversation.showProblem("No conversation selected", detail: "Choose a conversation or switch to All.")
+        } else if sections.isEmpty && !suspended.isEmpty {
+            source.show(nil)
+            conversation.showProblem("No conversation selected", detail: "Open Suspended to choose a conversation.")
         } else if sections.isEmpty && archived.isEmpty {
             selection = nil
             source.show(nil)
@@ -1111,7 +1131,7 @@ import WinUI
             conversation.showProblem(empty.title, detail: empty.detail)
         }
         let hadPage = page != nil
-        refreshWelcome(isEmpty: space?.ids == nil && sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
+        refreshWelcome(isEmpty: space?.ids == nil && sections.isEmpty && suspended.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
         if hadPage && page == nil { fillPane() }
     }
 
@@ -1258,6 +1278,7 @@ import WinUI
     private func fillPane() {
         let items = navigation.menuItems!
         let archivedWasOpen = archivedItem?.isExpanded == true
+        let suspendedWasOpen = suspendedItem?.isExpanded == true
         draggedPin = nil
         items.clear()
         sidebarItems.removeAll()
@@ -1277,7 +1298,23 @@ import WinUI
             if let more = section.more { items.append(moreItem(more, name: section.title == "Approvals" ? "MoreApprovals" : "MoreTasks")) }
             if let elsewhere = section.elsewhere { items.append(moreItem(elsewhere, name: "OtherSpaces")) }
         }
-        // Archived bots and groups last, folded away until opened.
+        // Suspended ones, then archived ones last, each folded away until opened.
+        if !suspended.isEmpty {
+            let parent = NavigationViewItem()
+            parent.content = "Suspended (\(suspended.count))"
+            parent.selectsOnInvoked = false
+            parent.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE769;"/>"#) as? IconElement
+            for row in suspended {
+                let child = item(for: row, inSuspended: true)
+                if row.id == selection { selected = child }
+                parent.menuItems.append(child)
+            }
+            suspendedItem = parent
+            items.append(parent)
+            parent.isExpanded = suspendedWasOpen || suspended.contains { $0.id == selection }
+        } else {
+            suspendedItem = nil
+        }
         if !archived.isEmpty {
             let parent = NavigationViewItem()
             parent.content = "Archived"
@@ -1318,7 +1355,7 @@ import WinUI
         return item
     }
 
-    private func item(for chat: ChatRow) -> NavigationViewItem {
+    private func item(for chat: ChatRow, inSuspended: Bool = false) -> NavigationViewItem {
         let item = ConversationItem(conversationID: chat.id)
         sidebarItems[chat.id] = item
         // The picture, the name, and on its right when anything was last said there.
@@ -1329,7 +1366,8 @@ import WinUI
         // Under the name: a found message's words, or the line the "…" menu's Line chooses.
         let line = match ? chat.title : chat.detail
         let snippet: TextBlock = Xaml.find(row, "Snippet")
-        if let pause = chat.pause, !match {
+        // Under Suspended, the heading says it already.
+        if let pause = chat.pause, !match, !inSuspended {
             // Why it doesn't answer, in place of that line, in grey for a suspension, orange for a limit that passes and
             // red for a problem, as on the Mac.
             snippet.text = pause.summary
@@ -1360,7 +1398,7 @@ import WinUI
         } else {
             picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         }
-        if chat.isPinned, pinSpaceID != nil { allowMoving(item, row: row) }
+        if !inSuspended, chat.isPinned, pinSpaceID != nil { allowMoving(item, row: row) }
         if chat.isUnread { item.infoBadge = InfoBadge() }
         (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
         if source.canOrganize && (chat.listing != nil || !Self.opensOnItsOwn(chat.id)) && !chat.id.hasPrefix("match/") {

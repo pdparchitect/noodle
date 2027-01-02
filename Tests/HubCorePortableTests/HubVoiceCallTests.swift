@@ -94,4 +94,38 @@ import XCTest
         let messages = try hub.repository.loadMessages(conversationID: bot.conversationID)
         XCTAssertEqual(messages.compactMap { $0.call?.unanswered }, [.missed])
     }
+
+    /// A call with a bot its owner's plan stops lending ends and says why, and no other can start.
+    func testACallEndsWithThePlanThatAllowedIt() async throws {
+        final class Waiting: VoiceCallPeering, @unchecked Sendable {
+            var onVoice: (@Sendable ([Int16]) -> Void)?
+            var onFailure: (@MainActor @Sendable () -> Void)?
+            let offering = AsyncStream<Void>.makeStream(), over = AsyncStream<Void>.makeStream()
+            func makeOffer() async throws -> String {
+                offering.continuation.yield()
+                for await _ in over.stream { break }
+                return "offer"
+            }
+            func accept(answer: String) async throws {}
+            func hear(_ samples: [Int16]) {}
+            func close() { over.continuation.yield() }
+        }
+        let (hub, owner, bot) = try fixture(), peer = Waiting(), start = LinkCallStart(conversationID: bot.conversationID)
+        hub.bots.makeCallPeer = { peer }
+        hub.bots.makeCallAudio = { _, _ in { _ in } }
+        var heard: [LinkCallEvent] = []
+        let calling = Task { try await hub.bots.startCall(start, for: owner, send: { heard.append($0) }, sendAudio: { _ in }) }
+        for await _ in peer.offering.stream { break }
+        hub.access.move(owner, to: try hub.access.addPlan(named: "Guests"))
+        let agents = try hub.repository.loadAgents(), now = Date()
+        hub.bots.applyPlans(agents, now: now)
+        XCTAssertTrue(heard.isEmpty)
+        hub.bots.applyPlans(agents, now: now.addingTimeInterval(HubBots.unlentGrace))
+        XCTAssertEqual(heard, [.ended("Your plan no longer includes what this bot runs on.")])
+        do { _ = try await calling.value; XCTFail("The call went on") } catch {}
+        do {
+            _ = try await hub.bots.startCall(start, for: try XCTUnwrap(hub.access.users.first), send: { _ in }, sendAudio: { _ in })
+            XCTFail("A new call")
+        } catch { XCTAssertEqual(error as? LinkError, LinkError("Your plan no longer lends Codex.")) }
+    }
 }

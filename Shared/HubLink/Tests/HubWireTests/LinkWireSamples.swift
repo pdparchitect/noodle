@@ -153,6 +153,7 @@ enum LinkWireSamples {
                                      createdAt: date(), readUpTo: date(10), archivedAt: date(20), background: background,
                                      pinnedAt: date(30), notifications: .mentions)
     static let minimalGroup = LinkGroup(id: id(0x61), draft: LinkGroupDraft(name: "Pair", botIDs: [id(0x01)]), createdAt: date())
+    static let hostedQuestion = LinkNoodletPermission(id: id(0x43), title: "Clouds", text: "Clouds wants the camera.", macOnly: false)
     static let hostedMember = LinkHostedMember(id: id(0x05), draft: LinkBotDraft(name: "Cy", provider: "", publicDescription: "Runs on a Mac."),
                                                available: false, deviceName: "Mac")
     static let hostedGroup = LinkGroup(id: id(0x62), draft: LinkGroupDraft(name: "Mixed", botIDs: [id(0x01), id(0x05)], leadID: id(0x05)),
@@ -264,6 +265,12 @@ enum LinkWireSamples {
                                  buttons: [Gamepad.Button(key: "space", label: "Jump"), Gamepad.Button(key: "x")],
                                  menu: "escape")
 
+    static var alertGrant: CallGrant { var grant = callGrant; grant.alerts = true; return grant }
+    static var alertingStatus: LinkStatus {
+        var status = minimalStatus
+        (status.repliesThroughPush, status.replyPushExpiresAt) = (true, date(86_400))
+        return status
+    }
     static let callGrant = CallGrant(sealed: Data([1, 2, 3]), deviceKey: deviceKey.x963, hubKey: hubKey.x963,
                                      expiresAt: 1_701_209_600, signature: Data(repeating: 0x5A, count: 64))
 
@@ -350,8 +357,10 @@ enum LinkWireSamples {
             S.request("setGroupNotifications", .setGroupNotifications(.mentions)),
             S.request("pushTopic", .pushTopic(LinkPushTopic(topic: "topic-1"))),
             S.request("pushTopic.stop", .pushTopic(LinkPushTopic(topic: nil))),
+            S.request("pushTopic.hostedQuestions", .pushTopic(LinkPushTopic(topic: "topic-1", showsHostedQuestions: true))),
             S.request("callPush", .callPush(LinkCallPush(grant: callGrant, callKey: Data(repeating: 0x07, count: 32)))),
             S.request("callPush.stop", .callPush(LinkCallPush(grant: nil, callKey: nil))),
+            S.request("replyPush", .replyPush(LinkCallPush(grant: alertGrant, callKey: Data(repeating: 0x08, count: 32)))),
             S.request("connections", .connections),
             S.request("saveConnection", .saveConnection(connectionDraft)),
             S.request("toolCatalog", .toolCatalog),
@@ -458,6 +467,11 @@ enum LinkWireSamples {
         typealias S = LinkWireSample
         return [
             S.host("publish", .publish(id: id(0x05), fullDraft)),
+            S.host("questions", .questions([LinkHostedQuestion(botID: id(0x05), question: hostedQuestion)])),
+            S.host("claimDecision", .claimDecision(id: id(0x44))),
+            S.host("decided", .decided(id: id(0x44), outcome: .done)),
+            S.host("decided.already", .decided(id: id(0x44), outcome: .alreadyAnswered)),
+            S.host("decided.failed", .decided(id: id(0x44), outcome: .failed("The noodlet changed."))),
             S.host("bots", .bots),
             S.host("messagePage", .messagePage(LinkMessagePage(conversationID: id(0x15), before: 40, limit: 10))),
             S.host("download", .download(conversationID: id(0x15), attachmentID: id(0x75), offset: 0)),
@@ -485,6 +499,7 @@ enum LinkWireSamples {
         return [
             S.response("status", .status(fullStatus)),
             S.response("status.minimal", .status(minimalStatus)),
+            S.response("status.alerting", .status(alertingStatus)),
             S.response("bots", .bots([fullBot, minimalBot, sharedBot])),
             S.response("bot", .bot(fullBot)),
             S.response("bot.minimal", .bot(minimalBot)),
@@ -498,6 +513,9 @@ enum LinkWireSamples {
             S.response("group", .group(fullGroup)),
             S.response("group.hosted", .group(hostedGroup)),
             S.response("hostedMembers", .hostedMembers([hostedMember])),
+            S.response("alreadyAnswered", .alreadyAnswered),
+            S.response("hostedMembers.questions", .hostedMembers([LinkHostedMember(id: id(0x05), draft: minimalDraft, available: true,
+                                                                                  deviceName: "Mac", permissionQuestions: [hostedQuestion])])),
             S.response("activity", .activity(activity)),
             S.response("activity.none", .activity(LinkActivity(lines: [], revision: 0))),
             S.response("reactionPage", .reactionPage(.init(cursor: .init(sequence: 4, changeID: id(5)), reset: false,
@@ -600,6 +618,7 @@ enum LinkWireSamples {
                                                                  reason: "Your meeting starts soon", secondsLeft: 45))),
             S.event("callStopped", .callStopped(id: id(0xE9))),
             S.event("hostedNote", .hostedNote(botID: id(0x05), note: "Maintenance at nine.")),
+            S.event("hostedDecision", .hostedDecision(LinkHostedDecision(id: id(0x44), botID: id(0x05), question: hostedQuestion, allow: false, secondsLeft: 15))),
         ]
     }
 

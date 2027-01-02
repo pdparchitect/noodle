@@ -55,8 +55,9 @@ import ProductIdentity
         self.runtime = runtime
         repository = runtime?.repository ?? WorkspaceRepository(rootURL: folder)
         // Read here, so the window opens with the conversations.
-        let bots = runtime?.bots ?? []
-        apply(Result { try Store(repository: repository, pinnedIDs: runtime?.pinnedConversations(among: bots)) }, bots: bots)
+        let conversations = (try? repository.loadConversations()) ?? []
+        let bots = runtime?.bots(among: (try? repository.loadAgents()) ?? [], conversations: conversations) ?? []
+        apply(Result { try Store(repository: repository, pinnedIDs: runtime?.pinnedConversations(among: conversations)) }, bots: bots)
         runtime?.hub.onChange = { [weak self] _, _ in self?.refresh() }
     }
 
@@ -78,8 +79,12 @@ import ProductIdentity
     }
 
     private func readInBackground() async {
-        // Listed once for the read, as listing them reads each bot's files.
-        let repository = repository, bots = runtime?.bots ?? [], pinned = runtime?.pinnedConversations(among: bots)
+        let repository = repository
+        // A read that fails here fails for the store as well, which says so.
+        let (agents, conversations) = await Task.detached(priority: .userInitiated) {
+            ((try? repository.loadAgents()) ?? [], (try? repository.loadConversations()) ?? [])
+        }.value
+        let bots = runtime?.bots(among: agents, conversations: conversations) ?? [], pinned = runtime?.pinnedConversations(among: conversations)
         apply(await Task.detached(priority: .userInitiated) { Result { try Store(repository: repository, pinnedIDs: pinned) } }.value,
               bots: bots)
         changed?()
@@ -255,7 +260,9 @@ import ProductIdentity
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
                        tip: [store.about(conversation), store.statusText(of: conversation)].compactMap { $0 }.joined(separator: "\n"),
                        detail: store.line(for: conversation, detail: detail),
-                       pause: runtime?.pause(of: conversation, among: members, namingSuspended: false))
+                       pause: runtime?.pause(of: conversation, among: members, namingSuspended: false),
+                       suspendedIndefinitely: SuspendedChats.allSuspended(members, expected: conversation.participantIDs.count,
+                           archived: { $0.archivedAt != nil }, indefinitely: \.isSuspendedIndefinitely))
     }
 
     var emptyState: (title: String, detail: String) {
@@ -291,13 +298,16 @@ import ProductIdentity
                          canTryAgain: false, canDiscard: false,
                          authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }(),
                          share: message.share.map { id in ShownShare(share: runtime?.shares(in: conversation.id).first { $0.id == id }) },
-                         toolRequest: message.toolRequest.map { ShownToolRequest(LinkToolRequest($0), bots: bots) })
+                         toolRequest: message.toolRequest.map { ShownToolRequest(LinkToolRequest($0), bots: bots) },
+                         canKeepLonger: message.author == .system && runtime != nil && conversation.kind == .group
+                            && conversation.keptOn == nil && conversation.archivedAt == nil && conversation.archiveAt != nil
+                            && conversation.archiveWarningID == message.id)
         }
         var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
-        chat.pause = runtime?.pause(of: conversation.id)
+        chat.pause = runtime?.pause(of: conversation, among: store.agents)
         chat.canSharePrivately = runtime != nil && conversation.kind == .direct && conversation.guest == nil
         chat.mentionable = conversation.participants(among: store.agents).compactMap { agent in
             store.chat(of: agent.id).map { ShownMention(bot: agent.id, name: agent.displayName, chat: $0) }
@@ -396,6 +406,14 @@ import ProductIdentity
         guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
               unreadIDs.contains(conversation.id), let last = store.messages(in: conversation).last else { return }
         try? runtime.markRead(conversation.id, upTo: last.id)
+    }
+
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        guard let runtime, let group = runtime.groups.first(where: { $0.id.uuidString == id }) else {
+            throw LinkError("This group is unavailable.")
+        }
+        try await runtime.updateGroup(group, to: group.extending(warning: warning, schedule: schedule))
+        refresh()
     }
 
     func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart? = nil) async throws {

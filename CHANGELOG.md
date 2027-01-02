@@ -6,6 +6,26 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.126.0] - 2027-01-02
+
+### Added
+
+- On Windows, choose when a group archives in New Group or Group Info. Click Keep Longer on the chat reminder to extend or cancel the deadline.
+- On Mac, when a noodlet asks for permission, you can also answer on an iPhone that reaches the bot only through a Hub you share it on. Turn it on for a Hub you trust in Settings. Nobody you share the bot with sees the question.
+- Once a day, an idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold. Choose how often in Settings under Bots, or turn it off.
+- On Mac and Windows, choose Hide Suspended Bots in the list menu to move bots and groups you have suspended into a Suspended section. They come back when they have a new message, and search still finds them.
+- On Windows, open Connection Details from a Hub’s menu in Settings to see how Noodle reaches the Hub, or the likely reason why it can’t. Copy a report without addresses or names to ask for help.
+- On Windows, advice for a Hub that can’t be reached takes into account whether the PC is offline or connected to Tailscale.
+- On Windows, suspend every bot in a group at once: right-click the group, choose Suspend All Bots in Group, then how long. Unsuspend All Bots in Group lets them continue.
+
+### Fixed
+
+- The date a group archives itself is easy to read in the chat.
+- On Mac, Unsuspend, Kick and Sign In over a chat stay readable in a narrow window.
+- A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+- Noodle stays responsive when you have many bots and chats. On Windows, the app no longer freezes after each message, and chats open faster. On Mac, the sidebar keeps up better while messages arrive and bots work.
+- On Windows, the status of a suspended bot on a Hub shows in gray instead of red.
+
 ## [0.125.0] - 2027-01-02
 
 ### Added

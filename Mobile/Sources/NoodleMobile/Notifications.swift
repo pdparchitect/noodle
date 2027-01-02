@@ -97,7 +97,7 @@ struct CloudKitSubscriptions: PushSubscriptions {
             }
             if !listening.contains(topic) { try? await subscriptions.unsubscribe(topic: topic) }
             do {
-                _ = try await pairing.request(.pushTopic(LinkPushTopic(topic: listening.contains(topic) ? topic : nil)))
+                _ = try await pairing.request(.pushTopic(LinkPushTopic(topic: listening.contains(topic) ? topic : nil, showsHostedQuestions: true)))
                 Self.log.notice("A Hub was told \(listening.contains(topic) ? "where to notify this phone" : "not to notify this phone", privacy: .public)")
             } catch {
                 Self.log.error("A Hub could not be told where to notify this phone: \(error.localizedDescription)")
@@ -182,6 +182,8 @@ extension AppBadge {
     var opening: NotificationRoute?
     /// Whether this launch registered for push, once known, and who waits to hear.
     @ObservationIgnored private var registered: Bool?
+    /// Where alerts of a Noodle Server go, in a build Noodle Push serves.
+    @ObservationIgnored private(set) var token: Data?
     @ObservationIgnored private var waiting: [CheckedContinuation<Bool, Never>] = []
 
     func registerForPush() async -> Bool {
@@ -194,6 +196,7 @@ extension AppBadge {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         HubNotifications.log.notice("Registered for push")
+        token = deviceToken
         finishRegistering(true)
     }
 

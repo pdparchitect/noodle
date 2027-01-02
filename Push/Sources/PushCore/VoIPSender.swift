@@ -21,6 +21,14 @@ public struct VoIPPush: Sendable, Equatable {
     }
 }
 
+/// One alert, ready for APNs.
+public struct AlertPush: Sendable, Equatable {
+    public var token: Data
+    public var environment: PushAPNsEnvironment
+    public var collapse: Data
+    public var payload: PushAlertPayload
+}
+
 /// What APNs made of a push.
 public enum VoIPDelivery: Sendable, Equatable {
     case sent
@@ -33,6 +41,7 @@ public enum VoIPDelivery: Sendable, Equatable {
 public protocol VoIPSending: Sendable {
     func send(_ push: VoIPPush) async -> VoIPDelivery
     func refreshWidgets(token: Data, environment: PushAPNsEnvironment) async -> VoIPDelivery
+    func alert(_ push: AlertPush) async -> VoIPDelivery
 }
 
 /// Sends through APNSwift over HTTP/2 with the team's .p8 key: one client per APNs host, since the phone's
@@ -85,6 +94,20 @@ public struct APNsVoIPSender: VoIPSending {
                                   expiration: .immediately, priority: .consideringDevicePower, apnsID: nil,
                                   topic: notice.topic, collapseID: "bots")
         return await deliver(request, environment: environment)
+    }
+
+    /// Push fixes the words, which fit whatever it is about, as the phone keeps them when it cannot ask the Hub.
+    public func alert(_ push: AlertPush) async -> VoIPDelivery {
+        guard topic.hasSuffix(".voip") else { return .unreachable }
+        let expiration = APNSNotificationExpiration.timeIntervalSince1970InSeconds(Int(push.payload.expiresAt))
+        let notice = APNSAlertNotification(
+            alert: .init(title: .raw("Noodle"), body: .raw("Something new from your bots")), expiration: expiration,
+            priority: .immediately, topic: String(topic.dropLast(".voip".count)), payload: push.payload, sound: .default,
+            mutableContent: 1)
+        let request = APNSRequest(message: notice, deviceToken: push.token.map { hex($0) }.joined(), pushType: .alert,
+                                  expiration: expiration, priority: notice.priority, apnsID: nil, topic: notice.topic,
+                                  collapseID: push.collapse.base64EncodedString())
+        return await deliver(request, environment: push.environment)
     }
 
     private func deliver(_ request: APNSRequest<some APNSMessage>, environment: PushAPNsEnvironment) async -> VoIPDelivery {

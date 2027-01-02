@@ -110,7 +110,7 @@ enum ReplyNotification {
     }
 
     /// Asks the Hub the notification came from; nil when the phone no longer has that Hub or it cannot be reached.
-    @MainActor static func content(for route: NotificationRoute, hubs: URL) async -> Content? {
+    @MainActor static func content(for route: NotificationRoute, messageID: UUID? = nil, hubs: URL) async -> Content? {
         guard let directory = PushTopic.directory(of: route.topic, in: hubs) else { return nil }
         let pairing = HubPairing(directory: directory, deviceName: "")
         let listed: LinkResponse
@@ -130,8 +130,10 @@ enum ReplyNotification {
         } else {
             return nil
         }
-        guard case .messages(let page)? = try? await pairing.request(.messagePage(LinkMessagePage(conversationID: route.conversation, limit: 10))),
-              let reply = page.messages.last(where: { if case .bot = $0.author { true } else { false } }) else { return nil }
+        // One an alert names may have others after it by now.
+        let limit = messageID == nil ? 10 : 50
+        guard case .messages(let page)? = try? await pairing.request(.messagePage(LinkMessagePage(conversationID: route.conversation, limit: limit))),
+              let reply = ReplyAlerts.reply(named: messageID, in: page.messages) else { return nil }
         let text = reply.body.isEmpty ? (reply.attachments.first?.filename ?? "Attachment") : MessageSegment.notificationText(reply.body)
         var speaker: LinkBot?
         if case .bot(let id) = reply.author { speaker = bots.first { $0.id == id } }
@@ -159,6 +161,19 @@ enum HeldCallNotification {
                             approvalKey: question.id.uuidString]
         return content
     }
+
+    /// The same of a bot on the person's Mac, which has no conversation with them on this Hub: answered in Approvals.
+    static func permission(_ question: LinkNoodletPermission, member: LinkHostedMember, topic: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = member.draft.name
+        content.body = "“\(question.title)” is asking for permission on your Mac. Open Noodle to answer."
+        content.sound = .default
+        content.categoryIdentifier = permissionCategory
+        content.threadIdentifier = member.id.uuidString
+        content.userInfo = [LinkPush.topicField: topic, LinkPush.conversationField: member.id.uuidString,
+                            approvalKey: question.id.uuidString]
+        return content
+    }
     static let approveAction = "approve", declineAction = "decline"
     static let approvalKey = "approval", botKey = "bot"
 
@@ -179,8 +194,9 @@ enum HeldCallNotification {
 
     /// The held call a Hub's ping names, and its bot; nil when the ping is a reply's, or the Hub cannot be reached.
     @MainActor static func held(for route: NotificationRoute, hubs: URL) async -> UNMutableNotificationContent? {
-        guard let directory = PushTopic.directory(of: route.topic, in: hubs),
-              case .bots(let bots)? = try? await HubPairing(directory: directory, deviceName: "").request(.bots) else { return nil }
+        guard let directory = PushTopic.directory(of: route.topic, in: hubs) else { return nil }
+        let pairing = HubPairing(directory: directory, deviceName: "")
+        guard case .bots(let bots)? = try? await pairing.request(.bots) else { return nil }
         for bot in bots where bot.owner == nil {
             if let question = bot.permissionQuestions?.first(where: { $0.id == route.conversation && !$0.macOnly }) {
                 return permission(question, bot: bot, topic: route.topic)
@@ -189,7 +205,24 @@ enum HeldCallNotification {
                 return content(approval, botID: bot.id, botName: bot.draft.name, topic: route.topic)
             }
         }
+        // A reply's ping names a conversation, which needs no second question to the Hub.
+        guard !bots.contains(where: { $0.conversationID == route.conversation }),
+              case .hostedMembers(let members)? = try? await pairing.request(.hostedMembers) else { return nil }
+        for member in members {
+            if let question = member.permissionQuestions?.first(where: { $0.id == route.conversation && !$0.macOnly }) {
+                return permission(question, member: member, topic: route.topic)
+            }
+        }
         return nil
+    }
+
+    /// A bot that stands still until someone signs in, with why, as its Hub says it.
+    @MainActor static func signIn(for route: NotificationRoute, hubs: URL) async -> (title: String, body: String)? {
+        guard let directory = PushTopic.directory(of: route.topic, in: hubs),
+              case .bots(let bots)? = try? await HubPairing(directory: directory, deviceName: "").request(.bots),
+              let bot = bots.first(where: { $0.conversationID == route.conversation && $0.owner == nil }) else { return nil }
+        // Without a pause someone has signed in meanwhile.
+        return bot.pause.map { (bot.draft.name, $0.shown()) }
     }
 
     /// The held call whose ping the Hub took back, once decided on any device: no longer pending here. Nil when the

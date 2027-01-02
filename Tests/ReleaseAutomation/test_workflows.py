@@ -1,4 +1,5 @@
 """Exercise the real workflow dependency conditions, without GitHub or secrets."""
+import datetime
 import itertools
 import fnmatch
 import hashlib
@@ -961,7 +962,7 @@ class ScopeGateTests(unittest.TestCase):
         self.assertEqual(scope['run'], 'python3 scripts/ci-scope.py')
         self.assertEqual(scope['env']['RELEASE'], '${{ steps.versions.outputs.any }}')
         self.assertEqual(scope['env']['BEFORE'], '${{ github.event.before }}')
-        self.assertEqual(versions['permissions'], {'contents': 'read', 'pull-requests': 'read', 'checks': 'read'})
+        self.assertEqual(versions['permissions'], {'contents': 'read', 'pull-requests': 'read', 'checks': 'read', 'actions': 'read'})
 
     def test_ci_passed_reports_success_when_no_suite_runs(self):
         # Merged pull requests and release pull requests skip every suite and still pass the required check.
@@ -986,10 +987,19 @@ class ScopeGateTests(unittest.TestCase):
             self.assertNotIn('continue-on-error', job)
             self.assertNotIn('environment', job)
             self.assertNotIn('secrets.', json.dumps(job))
-            self.assertEqual(job['steps'], [
+            steps = [
                 {'uses': 'actions/checkout@v6', 'with': {'persist-credentials': False}},
                 {'run': f'bash scripts/compile-incubator-app.sh {app.title()}'},
-            ])
+            ]
+            if app == 'pion':
+                # Its name and steps are what scripts/ci-scope.py reads of an earlier pass.
+                self.assertEqual(job['name'], "Compile Pion${{ needs.versions.outputs.pion_key && "
+                                              "format(' ({0})', needs.versions.outputs.pion_key) }}")
+                steps[1]['name'] = self.scope.PION_STEPS[0]
+                pins = job['steps'][2]
+                self.assertIn('pins=' + self.scope.PION_PINS + '\n', pins['run'])
+                steps += [pins, {'name': self.scope.PION_STEPS[1], 'if': "steps.pins.outputs.kept == 'true'", 'run': 'true'}]
+            self.assertEqual(job['steps'], steps)
         compile_app = (ROOT / 'scripts/compile-incubator-app.sh').read_text()
         for flag in ['TUIST_COMPILE_ONLY=true', 'build_scheme "$app" build', '-configuration Debug', 'ARCHS=arm64',
                      'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',
@@ -1342,6 +1352,101 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         self.assertEqual(self.pull_request_run(path, release='true'), [*self.scope.EVERYTHING, 'pion'])
         before = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.push(self.commit('Tabs', path), before), ['checks', 'browser'])
+
+    def pion_update(self, *paths, branch='update', remove=None):
+        """A pull request that changes Pion and then `paths`, as its merge commit, and the fingerprint of that."""
+        if not (self.root / self.scope.PION_PINS).exists():
+            project = self.root / 'Incubator/Pion/Project.swift'
+            project.parent.mkdir(parents=True)
+            project.write_text('import ProjectDescription\n"../../Browser/Sources/Tabs.swift"\n.local(path: "../..")\n')
+            self.commit('Pins', self.scope.PION_PINS)
+            for path in ('Browser/Sources/Tabs.swift', 'Browser/Sources/Other.swift', 'Sources/Core.swift', 'Mobile/Sources/Chat.swift'):
+                self.commit('Before', path)
+        self.git('checkout', '-q', '-B', branch, 'main')
+        self.commit('Pion changes', 'Incubator/Pion/Sources/App.swift')
+        for path in paths:
+            self.commit('Changed', path)
+        if remove:
+            self.git('rm', '-q', remove)
+            self.git('commit', '-q', '-m', 'Removed')
+        head = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', '--detach', 'main')
+        self.git('merge', '-q', '--no-ff', '-m', 'Test merge', head)
+        key = self.scope.fingerprint('Incubator/Pion', self.scope.graph(self.root), self.root)
+        return key
+
+    def test_pions_fingerprint_changes_with_anything_it_may_build(self):
+        first = self.pion_update()
+        self.assertRegex(first, '^[0-9a-f]{16}$')
+        self.assertEqual(self.pion_update(), first, 'Another merge of the same files')
+        for unrelated in ('Mobile/Sources/Chat.swift', 'Browser/Sources/Other.swift', 'Mobile/CHANGELOG.md', 'README.md',
+                          'Tests/ReleaseAutomation/test_quic_packaging.py'):
+            self.assertEqual(self.pion_update(unrelated), first, unrelated)
+        seen = {first}
+        for related in ('Sources/Core.swift', 'Browser/Sources/Tabs.swift', 'Incubator/Pion/Sources/Other.swift', self.scope.PION_PINS,
+                        'Package.swift', 'scripts/compile-incubator-app.sh', 'scripts/ci-scope.py', 'scripts/unknown.sh',
+                        '.github/workflows/release.yml', 'Somewhere/new.txt'):
+            if related == 'Package.swift':
+                key = self.pion_update('Support/Package.resolved')
+            elif related == 'scripts/ci-scope.py':
+                key = self.pion_update('scripts/other.py')
+            else:
+                key = self.pion_update(related)
+            self.assertNotIn(key, seen, related)
+            seen.add(key)
+        self.assertNotIn(self.pion_update(remove='Sources/Core.swift'), seen, 'A file taken away')
+
+    def test_pion_is_reused_only_from_a_proven_pass_of_the_same_files(self):
+        key = self.pion_update('Mobile/Sources/Chat.swift')
+        now = datetime.datetime.now(datetime.timezone.utc)
+        environment = {'GITHUB_REPOSITORY': 'example/noodle', 'GITHUB_HEAD_REF': 'update', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_RUN_ID': '9'}
+        suites = ['checks', 'mobile', 'pion']
+
+        def stamp(ago):
+            return (now - ago).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        def ask(run={}, job={}, steps={}, environment=environment, **answers):
+            conclusions = {'Set up job': 'success', **dict.fromkeys(self.scope.PION_STEPS, 'success'), **steps}
+            self.answers = {
+                'workflows/release.yml/runs?': {'workflow_runs': [{
+                    'id': 5, 'event': 'pull_request', 'head_branch': 'update', 'conclusion': 'cancelled',
+                    'head_repository': {'full_name': 'example/noodle'}, **run}]},
+                'actions/runs/5/jobs': {'jobs': [{'name': 'Compile Rook', 'status': 'completed', 'conclusion': 'success', 'steps': []}, {
+                    'name': f'Compile Pion ({key})', 'status': 'completed', 'conclusion': 'success', 'html_url': 'https://example.com/job',
+                    'completed_at': stamp(datetime.timedelta(hours=2)),
+                    'steps': [{'name': name, 'conclusion': result} for name, result in conclusions.items()], **job}]},
+                **answers}
+            return self.scope.reuse_pion(suites, environment, self.root)
+
+        # A run stopped by the next push still proves what had passed in it.
+        self.assertEqual(ask(), (['checks', 'mobile'], key, 'Pion compiled from the same files: https://example.com/job'))
+
+        compiles = (suites, key, '')
+        self.assertEqual(ask(job={'name': 'Compile Pion (0123456789abcdef)'}), compiles, 'Other files')
+        self.assertEqual(ask(job={'name': 'Compile Pion'}), compiles, 'A pass from before fingerprints')
+        for conclusion in ('failure', 'cancelled', 'skipped', None):
+            self.assertEqual(ask(job={'conclusion': conclusion}), compiles, conclusion)
+        self.assertEqual(ask(job={'status': 'in_progress'}), compiles)
+        for step in self.scope.PION_STEPS:
+            self.assertEqual(ask(steps={step: 'skipped'}), compiles, step)
+        self.assertEqual(ask(job={'completed_at': stamp(datetime.timedelta(hours=25))}), compiles, 'Too long ago')
+        self.assertEqual(ask(job={'completed_at': stamp(-datetime.timedelta(hours=1))}), compiles, 'Not yet')
+        self.assertEqual(ask(run={'head_repository': {'full_name': 'someone/noodle'}}), compiles, 'A fork')
+        self.assertEqual(ask(run={'head_repository': None}), compiles, 'A deleted fork')
+        self.assertEqual(ask(run={'head_branch': 'other'}), compiles)
+        self.assertEqual(ask(run={'event': 'push'}), compiles)
+        self.assertEqual(ask(environment={**environment, 'GITHUB_RUN_ID': '5'}), compiles, 'This very run')
+        self.assertEqual(ask(environment={**environment, 'GITHUB_RUN_ATTEMPT': '2'}), compiles, 'Run again by hand')
+        self.assertEqual(ask(environment={}), compiles)
+        broken = [subprocess.CalledProcessError(1, ['gh']), OSError(), {}, {'jobs': None}, {'jobs': [{}]}]
+        for answer in broken:
+            self.assertEqual(ask(**{'actions/runs/5/jobs': answer}), compiles, answer)
+            self.assertEqual(ask(**{'workflows/release.yml/runs?': answer}), compiles, answer)
+
+        # Nothing is asked where Pion does not compile, and no pass counts until its package versions are committed.
+        self.assertEqual(self.scope.reuse_pion(['checks'], environment, self.root), (['checks'], '', ''))
+        self.pion_update(remove=self.scope.PION_PINS)
+        self.assertEqual(ask(), (suites, '', ''))
 
     def test_pull_request_runs_what_its_merge_changes(self):
         self.assertEqual(self.pull_request_run('Browser/Sources/Tabs.swift', release='false'), ['checks', 'browser'])

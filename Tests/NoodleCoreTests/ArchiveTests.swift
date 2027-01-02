@@ -69,7 +69,7 @@ final class ArchiveTests: XCTestCase {
         let first = try XCTUnwrap(repository.latestMessages(for: bot.id, in: group.id).first)
         XCTAssertEqual(first.sender.handle, .system)
         XCTAssertEqual(first.message.quietArchiveNotice, true)
-        XCTAssertTrue(first.message.body.contains(ToolDates.string(deadline)))
+        XCTAssertTrue(first.message.body.contains(ToolDates.readable(deadline)))
         _ = try repository.sendUserMessage(conversationID: group.id, body: "Almost there", now: warning.addingTimeInterval(-5))
         XCTAssertEqual(try check(at: warning.addingTimeInterval(-1)).nextCheck, warning)
         let result = try check(at: warning)

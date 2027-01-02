@@ -138,6 +138,9 @@ import WinUI
         case .group(let group):
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
+            if group.archivedAt == nil, let date = group.archiveAt {
+                line("Subtitle", GroupArchiveChoice.detail(date))
+            }
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
             action("Edit…") { [self] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
             if let export { action("Export…") { export(group.id) } }
@@ -334,6 +337,34 @@ import WinUI
             add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
         }
         if let work { add("Change Background…") { [pickPicture] in await work.changeBackground(for: subject, pickPicture: pickPicture) } }
+        if let group = subject.thread.group, chats.suspendsBots {
+            // As the Mac's: not the bots someone else shares with this person.
+            let bots = chats.members(of: group).filter { $0.owner == nil }
+            func suspend(until: Date?) async throws {
+                var failure: (any Swift.Error)?
+                for bot in GroupSuspension.changed(bots, until: until) {
+                    do { try await chats.setSuspended(until: until, bot) } catch { failure = failure ?? error }
+                }
+                if let failure { throw failure }
+            }
+            if GroupSuspension.isComplete(bots) {
+                menu.items.append(MenuFlyoutSeparator())
+                add("Unsuspend All Bots in Group") { try await suspend(until: nil) }
+            } else if bots.contains(where: { $0.archivedAt == nil }) {
+                menu.items.append(MenuFlyoutSeparator())
+                let choices = MenuFlyoutSubItem()
+                choices.text = "Suspend All Bots in Group"
+                let note = MenuFlyoutItem()
+                note.text = "Each bot also pauses in its direct chat and other groups"
+                note.isEnabled = false
+                choices.items.append(note)
+                choices.items.append(MenuFlyoutSeparator())
+                for choice in LinkSuspensionChoice.allCases {
+                    add(choice.title, to: choices) { try await suspend(until: choice.until()) }
+                }
+                menu.items.append(choices)
+            }
+        }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }
         if let usage { add("Show Usage") { usage(bot.id) } }
         menu.items.append(MenuFlyoutSeparator())

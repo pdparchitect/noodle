@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2027-01-02
+
+### Added
+
+- Permission questions from noodlets on your Mac reach your other devices through the Hub the bot is shared on, once you turn that on in Noodle on the Mac. Only the bot’s owner sees them.
+- Once a day, an idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold. Set `task-review` in noodled.yaml to choose how often, or turn it off.
+- A sleeping iPhone can hear of new replies, approvals and questions, and of a bot that waits for a sign-in, through Noodle Push. It’s off at first. Turn it on with `noodlectl alerts on`, without a restart. The alert doesn’t say who wrote or what. The phone fetches that from your server.
+
+### Changed
+
+- Messages reach other devices faster when several people are chatting at once.
+- Devices get their lists of bots and groups faster when a server has many of them.
+
+### Fixed
+
+- Updating with `noodled setup` on Linux now offers to restart the server, so the new version really runs. Before, the old one went on. If you updated with setup before, restart the server once: `sudo systemctl restart noodled`.
+- A bot suspended until a time says when it continues only once, in the time zone of the device you look at.
+- The date a group archives itself is easy to read in the chat.
+- On Linux, when bots can’t call because the call helper or Opus is missing, such as after an update, noodled says so as it starts, and so does `noodlectl check`.
+- A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+- When someone’s plan no longer includes what their bot runs on, the bot now really stops, also for planned wake-ups and heartbeats. Once the plan includes it again, the bot starts by itself and reads what came meanwhile.
+
 ## [0.30.0] - 2027-01-02
 
 ### Added

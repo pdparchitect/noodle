@@ -126,6 +126,15 @@ import ProductIdentity
     /// Rings devices that gave a grant through Noodle Push, beside ringing in-app; nil where it is not offered.
     @ObservationIgnored private let callPusher: CallPusher?
     @ObservationIgnored private let widgetPusher: CallPusher?
+    /// Alerts devices that gave a grant through Noodle Push, where the Hub has no iCloud to tell them through.
+    @ObservationIgnored private let alertPusher: CallPusher?
+    /// Whether the Hub's admin lets it alert devices through Noodle Push, which then sees when something waits for someone.
+    /// Off until they turn it on, and off again it forgets what the devices granted.
+    public private(set) var alertsThroughPush = false
+    public var canAlertThroughPush: Bool { alertPusher != nil }
+    private var alerts: Bool { alertPusher != nil && alertsThroughPush }
+    /// When each person was last alerted that a login needs them.
+    @ObservationIgnored private var signInAlerted: [UUID: Date] = [:]
     @ObservationIgnored private var widgetUpdates: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var widgetDue: [UUID: Date] = [:]
     @ObservationIgnored private var lastWidgetPush: [UUID: Date] = [:]
@@ -143,6 +152,7 @@ import ProductIdentity
         var manualAddress: String
         var opensRouterPort: Bool?
         var addressLookup: Bool?
+        var alerts: Bool?
         var uploadLimit: Int?
         var name: String?
         var alternatePort: UInt16?
@@ -159,7 +169,7 @@ import ProductIdentity
                 localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:),
                 now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
                 callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil,
-                allowAddressLookup: Bool = true, allowWidgetPush: Bool = true) {
+                alertPushes: (any CallPushTransport)? = nil, allowAddressLookup: Bool = true, allowWidgetPush: Bool = true) {
         macName = hubName
         self.directory = directory
         self.access = access
@@ -199,9 +209,15 @@ import ProductIdentity
         }
         callPusher = bots?.voiceCallsEnabled == true ? pusher : nil
         widgetPusher = allowWidgetPush ? pusher : nil
+        if pushes == nil, bots != nil, let alertPushes, let signer = try? identity.get().privateKey {
+            alertPusher = CallPusher(key: signer, transport: alertPushes, now: now, log: callPushLog)
+        } else {
+            alertPusher = nil
+        }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
         addressTransport = allowAddressLookup ? callPushes : nil
         addressLookup = allowAddressLookup && callPushes != nil && (settings?.addressLookup ?? true)
+        alertsThroughPush = alertPusher != nil && settings?.alerts == true
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
@@ -217,6 +233,8 @@ import ProductIdentity
             }
             self?.schedulePushes(for: event, of: user)
         }
+        // An app that runs the bots itself tells its person in its own way.
+        if alertPusher != nil { bots?.onSignInRequired = { [weak self] in self?.alertSignIn(for: $0) } }
         bots?.onNewRing = { [weak self] user, call in self?.ringThroughPush(call, of: user) }
         bots?.onClosed = { [weak self] conversation, user in self?.close(conversation, for: user) }
         bots?.onHostChange = { [weak self] device, event in self?.push(event, toDevice: device) }
@@ -761,7 +779,7 @@ import ProductIdentity
     }
 
     private func schedulePushes(for event: LinkEvent, of user: UUID) {
-        guard pushes != nil else { return }
+        guard pushes != nil || alerts else { return }
         let conversation: UUID, read: Bool
         switch event {
         case .botsChanged:
@@ -777,10 +795,13 @@ import ProductIdentity
         }
         // A copy of a group a device keeps is that device's to tell of; the person's other devices do not see it.
         if bots?.isKept(conversation) == true { return }
-        // What waits unread when the Hub first sees a conversation is not news, however soon a reply follows.
+        // What waits unread as the Hub starts is not news, however soon a reply follows. In a conversation made since, the
+        // first reply is, though not what came with it, as with an imported one.
         if pushedUnread[conversation] == nil, !read {
-            pushedUnread[conversation] = (try? bots?.notifyingUnread(in: conversation, for: user)) ?? 0
-            return
+            let started = bots?.hasChecked == true
+            let before = started ? Date().addingTimeInterval(-60) : .distantFuture
+            pushedUnread[conversation] = (try? bots?.notifyingReplies(in: conversation, for: user, before: before).count) ?? 0
+            guard started else { return }
         }
         pendingPushes[conversation]?.cancel()
         pendingPushes[conversation] = Task { [weak self, pushDelay] in
@@ -793,15 +814,18 @@ import ProductIdentity
     /// Tells the user's devices that are away of each call newly held for them, as a ping of its own named by the call,
     /// which the phone tells from replies by asking the Hub; and takes back, from every device, those decided since.
     private func pushApprovals(of user: UUID) {
-        guard let pushes, let bots else { return }
+        guard pushes != nil || alerts, let bots else { return }
         let pending = bots.pendingApprovalIDs(of: user), known = pushedApprovals[user] ?? []
         guard pending != known else { return }
         pushedApprovals[user] = pending
+        for id in pending.subtracting(known) { alertDevices(of: user, .held, about: id) }
+        guard let pushes else { return }
         let devices = access.devices.filter { $0.user == user && $0.pushTopic != nil }
         let away = devices.filter { !isFollowing($0) }
+        let hosted = Set(bots.hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
         Task {
             for id in pending.subtracting(known) {
-                for device in away {
+                for device in away where !hosted.contains(id) || device.showsHostedQuestions == true {
                     do { try await pushes.publish(topic: device.pushTopic!, conversation: id, unread: 1) }
                     catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription)") }
                 }
@@ -820,9 +844,11 @@ import ProductIdentity
     /// set to Mentions only, and none in a muted group.
     private func updatePushes(_ conversation: UUID, of user: UUID, read: Bool) async {
         pendingPushes[conversation] = nil
-        guard let pushes, let unread = try? bots?.notifyingUnread(in: conversation, for: user) else { return }
-        let known = pushedUnread[conversation]
+        guard pushes != nil || alerts, let waiting = try? bots?.notifyingReplies(in: conversation, for: user) else { return }
+        let known = pushedUnread[conversation], unread = waiting.count
         pushedUnread[conversation] = unread
+        if let known, unread > known { alertDevices(of: user, .reply, about: conversation, message: waiting.last) }
+        guard let pushes else { return }
         let devices = access.devices.filter { $0.user == user && $0.pushTopic != nil }
         if unread == 0, read || (known ?? 0) > 0 {
             for device in devices {
@@ -839,11 +865,55 @@ import ProductIdentity
         }
     }
 
+    /// Alerts the user's devices that are away and gave a grant for it. What a phone still shows once it is read or decided
+    /// elsewhere goes when the phone next connects, as an alert cannot be taken back.
+    private func alertDevices(of user: UUID, _ kind: LinkAlert.Kind, about id: UUID, message: UUID? = nil) {
+        guard alerts, let alertPusher else { return }
+        let alert = LinkAlert(kind: kind, conversationID: id, messageID: message,
+                              expiresAt: Int64(now().addingTimeInterval(LinkAlert.lifetime).timeIntervalSince1970))
+        for device in access.devices where device.user == user && !isFollowing(device) {
+            guard let push = device.replyPush, push.expiresAt > now(), access.user(for: device)?.isSuspended == false else { continue }
+            Task { [weak self] in
+                let result = await alertPusher.alert(alert, with: push)
+                if CallPusher.dropsGrant(result) { self?.access.dropReplyPush(push, for: device) }
+            }
+        }
+    }
+
+    /// Tells a bot's owner, and nobody it is shared with, that it waits until someone signs in to its login. The runtime says
+    /// so once for each pause. Bots on one login stop together, so their owner hears of the first.
+    private func alertSignIn(for bot: UUID) {
+        guard alerts, let bots, let owner = access.owner(ofBot: bot), let conversation = bots.ownConversation(ofBot: bot),
+              (signInAlerted[owner] ?? .distantPast).addingTimeInterval(Self.signInAlertPause) <= now() else { return }
+        signInAlerted[owner] = now()
+        alertDevices(of: owner, .signIn, about: conversation)
+    }
+    private static let signInAlertPause: TimeInterval = 600
+
+    /// Turns alerts through Noodle Push on or off, at once. What waits as they are turned on is not news.
+    public func setAlertsThroughPush(_ on: Bool) throws {
+        guard !on || alertPusher != nil else { throw LinkError("This Hub cannot alert sleeping phones through Noodle Push.") }
+        guard on != alertsThroughPush else { return }
+        alertsThroughPush = on
+        saveSettings()
+        pendingPushes.values.forEach { $0.cancel() }
+        pendingPushes = [:]
+        pushedUnread = [:]
+        guard on else {
+            for device in access.devices where device.replyPush != nil { access.setReplyPush(nil, for: device) }
+            return
+        }
+        for (conversation, user) in bots?.conversationsByPerson() ?? [] {
+            pushedUnread[conversation] = (try? bots?.notifyingReplies(in: conversation, for: user).count) ?? 0
+        }
+        for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
+    }
+
     /// Rings a bot's call through Noodle Push on every one of its owner's devices that gave a grant, whether
-    /// or not it follows the Hub now. A phone that locked or put Noodle away still looks connected here
-    /// until its connection times out, and its suspended app cannot ring the `callRinging` it is sent, so
-    /// following is no sign it will ring. The phone reports a push and an in-app ring under the same call
-    /// ID, so it rings once either way. A grant Push says can never ring again is forgotten.
+    /// or not it follows the Hub now. A phone stops following as Noodle is put away, but one that lost its network,
+    /// or that iOS stopped before it could say so, still looks connected here for up to `LinkLimits.idleTimeout`:
+    /// as long as most of a ring. The phone reports a push and an in-app ring under the same call ID, so it rings once
+    /// either way. A grant Push says can never ring again is forgotten.
     private func ringThroughPush(_ call: LinkIncomingCall, of user: UUID) {
         guard let callPusher else { return }
         let granted = access.devices.filter { $0.user == user && $0.callPush != nil }
@@ -1027,8 +1097,8 @@ import ProductIdentity
             try hubBots().stop(botID, for: try user(key))
             return .done
         case .decideNoodletPermission(let bot, let question, let allow):
-            try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
-            return .done
+            return try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
+                ? .done : .alreadyAnswered
         case .decideApproval(let decision):
             try await hubBots().decideApproval(decision, for: try user(key))
             return .done
@@ -1131,7 +1201,7 @@ import ProductIdentity
             return .status(status(for: try paired(key)))
         case .pushTopic(let registration):
             let topic = registration.topic.flatMap { (1...128).contains($0.count) ? $0 : nil }
-            access.setPushTopic(topic, for: try paired(key))
+            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: try paired(key))
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
         case .addressReader:
@@ -1175,6 +1245,13 @@ import ProductIdentity
             Self.pushLog.notice("A device \(kept == nil ? "stopped ringing" : "rings", privacy: .public) through Noodle Push while away")
             callPusher?.log(kept == nil ? "A device took back its grant to ring through Noodle Push"
                                         : "A device gave a grant to ring it through Noodle Push")
+            return .done
+        case .replyPush(let push):
+            let device = try paired(key)
+            guard alerts || (push.grant == nil && device.replyPush != nil) else { throw LinkError(LinkProtocol.unknownRequest) }
+            let kept = try push.checked(device: device.key, hub: self.key, now: now(), alerts: true)
+            access.setReplyPush(kept.map { HubCallPush(grant: $0.grant, callKey: $0.callKey) }, for: device)
+            Self.pushLog.notice("A device \(kept == nil ? "stopped alerts" : "takes alerts", privacy: .public) through Noodle Push while away")
             return .done
         case .toolCatalog:
             _ = try user(key)
@@ -1466,6 +1543,15 @@ import ProductIdentity
         case .effect(let conversationID, let id, let kind, let botID):
             try bots.hostedEffect(kind, id: id, in: conversationID, botID: botID, on: device)
             return .done
+        case .questions(let open):
+            try bots.setHostedQuestions(open, on: device)
+            return .done
+        case .claimDecision(let id):
+            try bots.claimHostedDecision(id, on: device)
+            return .done
+        case .decided(let id, let outcome):
+            bots.hostedDecided(id, outcome, on: device)
+            return .done
         }
     }
 
@@ -1686,6 +1772,11 @@ import ProductIdentity
         #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
+        if alerts {
+            result.repliesThroughPush = true
+            result.replyPushExpiresAt = device.replyPush?.expiresAt
+        }
+        result.takesHostedQuestions = !access.isPersonal && bots != nil
         result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
@@ -1805,7 +1896,7 @@ import ProductIdentity
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                            addressLookup: addressLookup, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                                                            addressLookup: addressLookup, alerts: alertsThroughPush ? true : nil, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
                               to: directory.appendingPathComponent("link.json"))
     }
 }

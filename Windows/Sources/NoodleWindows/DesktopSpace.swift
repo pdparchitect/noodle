@@ -107,6 +107,14 @@ struct DesktopSpace {
 }
 
 extension DesktopSource {
+    var hidesSuspended: Bool {
+        get { defaults.bool(forKey: SuspendedChats.key) }
+        set {
+            defaults.set(newValue, forKey: SuspendedChats.key)
+            defaults.synchronize()
+        }
+    }
+
     private static let spaceKey = "Noodle.space"
 
     var shownSpace: DesktopSpace {
@@ -121,7 +129,8 @@ extension DesktopSource {
         let space = shownSpace
         guard space.spaces.shown == choice, let pinSpace = space.pinSpace, id != target,
               let moving = space.member(id), let destination = space.member(target) else { return }
-        let shown = sections(in: space).first { $0.title == "Pinned" }?.rows ?? []
+        let sidebar = ChatSection.sidebar(sections(in: space), hideSuspended: hidesSuspended, searching: false)
+        let shown = sidebar.visible.first { $0.title == "Pinned" }?.rows ?? []
         let visible = Set(shown.compactMap { space.member($0.id) })
         try await spaceEdits?.edit { list in
             guard var pins = list.space(pinSpace.id)?.pins.filter(visible.contains),

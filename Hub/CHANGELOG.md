@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.87.0] - 2027-01-02
+
+### Added
+
+- Permission questions from noodlets on your Mac reach your other devices through the Hub the bot is shared on, once you turn that on in Noodle on the Mac. Only the bot’s owner sees them.
+- Once a day, an idle bot looks through its tasks that haven't changed for two days, and finishes or drops the ones that no longer hold. Choose how often in Settings under Bots, or turn it off.
+
+### Changed
+
+- Messages reach other devices faster when several people are chatting at once.
+- Devices get their lists of bots and groups faster when a Hub has many of them.
+
+### Fixed
+
+- A bot suspended until a time says when it continues only once, in the time zone of the device you look at.
+- The date a group archives itself is easy to read in the chat.
+- A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+- When someone’s plan no longer includes what their bot runs on, the bot now really stops, also for planned wake-ups and heartbeats. Once the plan includes it again, the bot starts by itself and reads what came meanwhile.
+
 ## [0.86.0] - 2027-01-02
 
 ### Added

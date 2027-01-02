@@ -508,7 +508,7 @@ public struct AgentRuntimeSnapshot: Codable, Hashable, Sendable {
         switch failure {
         case .recoveryFailed: return "Paused: recovery interrupted"
         case .missingSession: return "Paused: session missing"
-        case .usageLimit: return "Paused: usage limit reached" + (fallbackNeedsSignIn.map { " · \($0) needs sign-in" } ?? "")
+        case .usageLimit: return "Paused: " + (fallbackNeedsSignIn.map { "\($0) needs sign-in · " } ?? "") + "usage limit reached"
         case .authenticationRequired: return "Paused: sign-in needed"
         case .safetyStop: return "Paused: safety stop"
         case .modelUnavailable: return "Paused: model unavailable"

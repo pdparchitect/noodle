@@ -162,6 +162,8 @@ sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```
 
 Running `sudo noodled/noodled setup` from the new download does the same and keeps your configuration.
+It asks before it restarts the server, as that interrupts bots that are working. If you updated with setup before, up to
+0.30.0, restart the server once: the old version went on running.
 
 ## Other Linux distributions
 
@@ -266,7 +268,8 @@ to use, defaults to localhost, and writes an explicit binding with router forwar
 
 On Linux, a Codex bot can ring its owner's connected devices over their paired connection.
 Calls require a working sandbox, the packaged `webrtc-helper` beside `noodled`, and
-`libopus0`. Voice starts when the owner answers. Server and the voice provider process
+`libopus0`. If one is missing, `noodlectl check` and the server's log say which and what to do.
+Voice starts when the owner answers. Server and the voice provider process
 the audio. The provider receives the call reason and conversation context.
 
 To wake a sleeping iPhone, opt in when setting up Server or add this to `noodled.yaml`:
@@ -285,6 +288,26 @@ call alerts does not publish Hub addresses or turn on widget updates through Pus
 With `push: false` or no setting, connected devices can still ring. If Push is unavailable,
 a sleeping phone may miss a call. Reconnecting during the 45-second ring period gives
 only the remaining time. Server does not send a late alert.
+
+## Alerts for sleeping phones
+
+An iPhone that is asleep can hear of a new reply, an approval, a question or a bot that needs you to sign in, through
+Noodle Push. This is off until you
+turn it on:
+
+```
+sudo -u noodled noodlectl alerts on
+```
+
+It takes effect at once, and no bot is stopped. This is tested on Linux only. Each iPhone joins when Noodle next connects on it, with a version that
+supports this. `noodlectl alerts` says whether it's on, and `noodlectl alerts off` turns it off and forgets what the
+phones allowed.
+
+The alert itself says only "Something new from your bots". The phone then asks your server for the message and shows
+it. If it can't reach the server, those words stay. Muted groups and Mentions Only count here too.
+
+Noodle Push can see the server address, Hub and device identifiers, the Apple routing token and the time. It can also
+tell that two alerts are about the same chat, but not which one. It can't see who wrote or what.
 
 ## Signing in
 

@@ -193,6 +193,8 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var plans: [Plan]
     /// How many minutes a bot doing nothing waits before it is woken to check on its work; nil when bots are never woken so.
     public var heartbeat: Int?
+    /// How many days apart an idle bot looks through its old tasks; nil when it never does.
+    public var taskReview: Int?
     /// What all the server's bots together may use of the machine.
     public var limits: ResourceLimits?
     /// Where the server's bots get computers; nil when it lends none.
@@ -222,7 +224,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         if root.mapping?.contains(where: { ["port", "address"].contains($0.key.string ?? "") }) == true {
             throw ServerConfigurationError("Move top-level port and address settings into network.bindings and network.addresses; network is now explicit.")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "calls", "heartbeat", "limits", "computers", "applets", "browsers", "harnesses", "plans"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "calls", "heartbeat", "task-review", "limits", "computers", "applets", "browsers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
@@ -235,6 +237,7 @@ public struct ServerConfiguration: Equatable, Sendable {
             #endif
         }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
+        taskReview = try settings["task-review"].map { try Self.taskReview($0) } ?? 1
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
         computers = try settings["computers"].map { node in
             let settings = try Self.settings(node, at: "computers", known: ["enabled", "socket", "account"])
@@ -508,6 +511,12 @@ public struct ServerConfiguration: Equatable, Sendable {
         if let minutes = node.int, (1...1_440).contains(minutes) { return minutes }
         if node.int == nil, node.bool == false { return nil }
         throw ServerConfigurationError("heartbeat: expected a number of minutes from 1 to 1440, or off.")
+    }
+
+    private static func taskReview(_ node: Node) throws -> Int? {
+        if let days = node.int, (1...30).contains(days) { return days }
+        if node.int == nil, node.bool == false { return nil }
+        throw ServerConfigurationError("task-review: expected a number of days from 1 to 30, or off.")
     }
 
     private static func harness(_ name: String, at path: String) throws -> HarnessProvider {

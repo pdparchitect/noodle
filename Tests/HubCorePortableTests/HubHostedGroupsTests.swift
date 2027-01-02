@@ -63,6 +63,48 @@ import XCTest
         XCTFail("Never \(what)", file: file, line: line)
     }
 
+    func testSendPublishesOnlyItsChatAndThePollStillFindsOtherChanges() async throws {
+        let f = try await fixture()
+        let bots = f.hub.bots, repository = f.hub.repository
+        let first = try bots.createGroup(LinkGroupDraft(name: "First", botIDs: [f.alfred]), for: f.ada)
+        let second = try bots.createGroup(LinkGroupDraft(name: "Second", botIDs: [f.jeeves]), for: f.ada)
+        bots.checkForChanges()
+        var changed: [UUID] = []
+        let previous = bots.onChange
+        bots.onChange = { owner, event in
+            if case .conversationChanged(let id, _) = event { changed.append(id) }
+            previous?(owner, event)
+        }
+        defer { bots.onChange = previous }
+        _ = try repository.sendUserMessage(conversationID: second.id, body: "On disk")
+        let id = UUID()
+        _ = try bots.send("First message", id: id, in: first.id, for: f.ada)
+        _ = try bots.send("Retry", id: id, in: first.id, for: f.ada)
+        XCTAssertEqual(changed, [first.id])
+        _ = try bots.send("Next message", id: UUID(), in: first.id, for: f.ada)
+        XCTAssertEqual(try repository.loadMessages(conversationID: first.id).map(\.body), ["First message", "Next message"])
+        bots.checkForChanges()
+        bots.checkForChanges()
+        XCTAssertEqual(changed, [first.id, first.id, second.id])
+    }
+
+    func testSendAndPageRecheckMembershipAfterOwnershipChanges() async throws {
+        let f = try await fixture()
+        let bots = f.hub.bots
+        let room = try bots.createGroup(LinkGroupDraft(name: "Room", botIDs: [f.alfred, f.jeeves]), for: f.ada)
+        _ = try bots.send("Before", id: UUID(), in: room.id, for: f.ada)
+        let other = try f.hub.access.addUser(named: "Lin")
+        f.hub.access.setOwner(other, ofBot: f.jeeves)
+        for user in [f.ada, other] {
+            XCTAssertThrowsError(try bots.send("After", id: UUID(), in: room.id, for: user))
+            do {
+                _ = try await bots.page(LinkMessagePage(conversationID: room.id), for: user)
+                XCTFail("Mixed ownership exposed the group")
+            } catch {}
+        }
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: room.id).map(\.body), ["Before"])
+    }
+
     func testHubResolvesArchiveCommandsOnlyForTheOwnerAndDoesNotEchoThem() async throws {
         let f = try await fixture()
         guard case .status(let status) = try await f.mac.request(.status) else { return XCTFail("no status") }

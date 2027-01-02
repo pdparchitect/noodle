@@ -59,6 +59,33 @@ struct BotActivityScreen: View {
     }
 }
 
+/// The way to the activity from the bot's own page, where its Hub shows it. It opens over the page, so changes there
+/// that aren't saved yet stay.
+struct BotActivityLink: View {
+    let chats: HubChats
+    let bot: LinkBot
+    @State private var open = false
+
+    var body: some View {
+        let bot = chats.agent(bot.id) ?? bot
+        if chats.showsActivity(of: bot) {
+            Button { open = true } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        if chats.phase(of: bot) == .working { Text("Working") }
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                } label: {
+                    Text("Activity").foregroundStyle(.primary)
+                }
+            }
+            .tint(.primary)
+            .sheet(isPresented: $open) { BotActivityScreen(chats: chats, bot: bot).formSheetSizing() }
+        }
+    }
+}
+
 /// A line of a bot's activity: what happened and when, and any output under it.
 private struct BotActivityRow: View {
     let line: HubActivityLine

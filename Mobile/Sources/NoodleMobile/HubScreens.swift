@@ -655,6 +655,8 @@ struct ProfileView: View {
     let pairing: HubPairing
     var chats: HubChats? = nil
     @State private var leaving = false
+    /// What the person chose just now; nil shows what is kept.
+    @State private var alerts: Bool?
     @State private var pairingDevice = false
     @State private var showingArchived = false
     @State private var editingPicture = false
@@ -708,6 +710,16 @@ struct ProfileView: View {
             }
             if let error = pairing.error {
                 Section { Text(error).foregroundStyle(.orange) }
+            }
+            if pairing.status?.repliesThroughPush == true {
+                Section {
+                    Toggle("Alerts While Away", isOn: Binding(get: { alerts ?? ReplyAlerts.isOn(in: pairing.directory) }, set: {
+                        alerts = $0
+                        CallPushes.shared.setAlerts($0, for: pairing)
+                    }))
+                } footer: {
+                    Text("Tells you of new replies while Noodle is closed. Noodle Push and Apple pass the alert on, but can’t see who wrote or what.")
+                }
             }
             if let chats, !chats.archivedThreads.isEmpty {
                 Section {
@@ -765,6 +777,7 @@ struct ProfileView: View {
                 let suggested = ShareTargets.load(in: pairing.directory).map(\.key)
                 Task { await ConversationSuggestions.forget(suggested) }
                 chats?.forgetSaves()
+                CallPushes.shared.leaving(pairing)
                 hubs.leave(pairing)
             }
         } message: {
@@ -1167,10 +1180,14 @@ struct SettingsView: View {
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
     @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
     private var buttons = NoodletButtonPreferences()
+    #if NOODLE_KEYBOARD_TRIAL
+    @AppStorage(PinnedChat.key) private var pinnedChat = false
+    #endif
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
     @State private var downloaded: Int64?
@@ -1185,6 +1202,9 @@ struct SettingsView: View {
             Form {
                 #if NOODLE_KEYBOARD_TRIAL
                 NavigationLink("Dictation Trial") { DictationSetup() }
+                NavigationLink("Chat Trial") { ChatTrial() }
+                VideoTrialPicker()
+                Toggle("New Chat Scrolling", isOn: $pinnedChat)
                 #endif
                 Section {
                     Picker("Layout", selection: $listStyle) {
@@ -1199,6 +1219,7 @@ struct SettingsView: View {
                     Picker("Tasks", selection: $tasks) {
                         ForEach(TaskListFilter.allCases) { Text($0.name).tag($0) }
                     }
+                    Toggle("Hide Suspended Bots", isOn: $hidesSuspended)
                     Toggle("Show Library", isOn: $showsLibrary)
                     Toggle("Show in Spotlight", isOn: $showsInSpotlight)
                 } header: {

@@ -38,6 +38,10 @@ public protocol SetupSystem {
     /// Only the installed daemon, running as the service account, knows whether it needs the profile.
     func shouldProbeInstalledSandbox(_ installed: URL) -> Bool
     func hostName() -> String
+    /// The program the service runs at this moment, also once its file is replaced; nil when it does not run.
+    func runningServer() -> String?
+    /// What a server's program says of its version and build, asked as the service's account; nil when it says nothing.
+    func version(of program: String) -> String?
     /// Waits for the server to answer on its socket after starting.
     func waitForServer(_ socket: URL) -> Bool
 }
@@ -150,7 +154,7 @@ public struct ServerSetup {
 
     public func run() throws {
         try checkMachine()
-        let (configuration, admin) = try configure()
+        let (configuration, admin, alerts) = try configure()
         try install(configuration)
         #if os(Linux)
         if system.shouldProbeInstalledSandbox(paths.installed) {
@@ -164,7 +168,8 @@ public struct ServerSetup {
         }
         #endif
         signIn(configuration)
-        try start(configuration, admin: admin)
+        guard try start(new: admin != nil, configuration) else { return }
+        try welcome(admin: admin, alerts: alerts)
     }
 
     // MARK: The machine
@@ -193,7 +198,7 @@ public struct ServerSetup {
     // MARK: The file
 
     /// The file, and the admin's name when this run wrote it.
-    private func configure() throws -> (ServerConfiguration, admin: String?) {
+    private func configure() throws -> (ServerConfiguration, admin: String?, alerts: Bool) {
         let file = paths.configuration
         if FileManager.default.fileExists(atPath: file.path) {
             conversation.say("\(file.path) is already there.")
@@ -204,7 +209,7 @@ public struct ServerSetup {
                 guard problems.isEmpty else {
                     throw SetupError("\(file.path) has problems to fix first:\n" + problems.map { "  \($0)" }.joined(separator: "\n"))
                 }
-                return (configuration, nil)
+                return (configuration, nil, false)
             }
             let aside = file.deletingLastPathComponent().appendingPathComponent("noodled.yaml.\(Self.stamp(now))")
             try FileManager.default.moveItem(at: file, to: aside)
@@ -255,12 +260,14 @@ public struct ServerSetup {
         #else
         let callPush = false
         #endif
+        let alerts = conversation.confirm(
+            "Alert sleeping phones about new replies through Noodle Push, which sees the server address, device identifiers and timing but not who wrote or what?", default: false)
         let text = Self.yaml(name: name, address: address, harnesses: harnesses, interface: interface, callPush: callPush)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
         conversation.say("Wrote \(file.path). Edit it to change plans; people are added with noodlectl user add.")
-        return (configuration, admin)
+        return (configuration, admin, alerts)
     }
 
     /// When a file was moved aside, to the minute, in the server's time zone.
@@ -430,13 +437,36 @@ public struct ServerSetup {
         }
     }
 
-    /// Starts the server, then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
-    private func start(_ configuration: ServerConfiguration, admin: String?) throws {
+    /// Starts the server. One that ran before goes on with its old version, or its old file when this run wrote a `new` one,
+    /// until it starts again: that interrupts bots, so it asks. Returns whether what was set up now runs.
+    private func start(new: Bool, _ configuration: ServerConfiguration) throws -> Bool {
         try runOrFail(["systemctl", "daemon-reload"])
-        try runOrFail(["systemctl", "enable", "--now", "noodled"])
+        try runOrFail(["systemctl", "enable", "noodled"])
+        if let running = system.runningServer() {
+            let old = system.version(of: running) ?? "an older version", installed = system.version(of: paths.installed.path) ?? "the new one"
+            if new || old != installed {
+                // Two builds of one version differ only in what is in brackets.
+                let short = { (text: String) in text.components(separatedBy: " (")[0] }
+                let (before, after) = short(old) == short(installed) ? (old, installed) : (short(old), short(installed))
+                conversation.say(old == installed ? "The server still runs with its old file." : "The server still runs \(before). \(after) is installed.")
+                guard conversation.confirm("Restart it now? Bots that are working are interrupted, and continue afterwards.", default: true) else {
+                    conversation.say("It goes on as it is until you run: sudo systemctl restart noodled")
+                    return false
+                }
+                try runOrFail(["systemctl", "restart", "noodled"])
+            }
+        } else {
+            try runOrFail(["systemctl", "start", "noodled"])
+        }
         guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
+        return true
+    }
+
+    /// Adds the admin this run asked for, as noodlectl adds anyone, and invites them.
+    private func welcome(admin: String?, alerts: Bool) throws {
+        if alerts { try runOrFail(noodlectl(["alerts", "on"])) }
         guard let admin else {
             conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl user invite <name>.")
             return
@@ -526,6 +556,28 @@ public struct LiveSetupSystem: SetupSystem {
         #else
         getpwnam(name) != nil
         #endif
+    }
+
+    public func runningServer() -> String? {
+        guard let id = Self.output(["systemctl", "show", "-p", "MainPID", "--value", "noodled"]).flatMap({ Int32($0) }), id > 0 else { return nil }
+        return "/proc/\(id)/exe"
+    }
+
+    /// Never as root: what runs there is the service account's to choose.
+    public func version(of program: String) -> String? {
+        Self.output(["runuser", "-u", "noodled", "--", program, "--version"]).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private static func output(_ command: [String]) -> String? {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["-C", "/"] + command
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? said.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 
     public func sandboxProblem() -> String? {

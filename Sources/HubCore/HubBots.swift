@@ -59,6 +59,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
     /// Whether this Hub holds its suspended bots itself. On the owner's own Mac, Noodle does, for every bot there.
     public var appliesSuspensions = false
+
+    /// Windows runs its personal workspace through HubBots. The Mac already
+    /// schedules its own groups in NoodleStore, so it leaves this off.
+    public var schedulesPersonalGroups = false
     /// Chooses a face for each of these names, none of those worn already, for the bots kept here that nobody chose an
     /// icon for: Noodle's drawn faces, `BotFaces.faces(for:avoiding:)`, set before `start` or `watch` by a host that has
     /// them. Nil leaves the bots their symbols: on Noodle Server, which has none, and in Noodle, which gives them itself.
@@ -294,6 +298,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.remoteAgentIDs.formUnion(agents.map(\.id).filter { access.host(ofBot: $0) != nil })
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
+        applyPlans(agents)
         loadBudgets()
         // As in NoodleStore, appendNotice targets only the owner's direct conversation, never a guest or group.
         runtime.onHarnessSwitch = { [weak self] id, line in
@@ -337,10 +342,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 self.budgets?.checkExpired()
                 if let agents = try? self.repository.loadAgents() {
                     self.applySuspensions(agents)
+                    self.applyPlans(agents)
                     self.runtime.reconcile(agents: agents, repository: self.repository)
                 }
                 self.runtime.checkHeartbeats()
                 self.runtime.checkWakes(repository: self.repository)
+                self.runtime.checkTaskReviews(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 await self.checkForChangesInBackground()
             }
@@ -505,6 +512,35 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         for agent in agents where released.contains(agent.id) && agent.archivedAt == nil { runtime.start(agent: agent, repository: repository) }
     }
 
+    /// When each bot here was first seen running on what its owner's plan does not lend.
+    private var unlentSince: [UUID: Date] = [:]
+    static let unlentGrace: TimeInterval = 5
+
+    /// Holds the bots here whose owner's plan does not lend the harness or model they run on, as after it changed or they
+    /// moved to another, and starts again those it lends again, which then read what came meanwhile. One that runs is held
+    /// only once that has lasted a moment, as an admin may take a harness out of a plan and put it back while editing it.
+    func applyPlans(_ agents: [AgentRecord], now: Date = Date()) {
+        guard !access.isPersonal else { return }
+        let users = Dictionary(uniqueKeysWithValues: access.users.map { ($0.id, $0) })
+        var unlent: [UUID: Date] = [:], held: [UUID: String] = [:]
+        for agent in agents where agent.harnessIdentifier != nil && access.host(ofBot: agent.id) == nil {
+            // Suspending someone stops their bots in its own way.
+            guard let owner = access.owner(ofBot: agent.id).flatMap({ users[$0] }), !owner.isSuspended, !lendsBot(agent, to: owner) else { continue }
+            let since = unlentSince[agent.id] ?? now
+            unlent[agent.id] = since
+            guard !running && !watching || runtime.heldAgents[agent.id] != nil || now.timeIntervalSince(since) >= Self.unlentGrace else { continue }
+            held[agent.id] = "Its owner’s plan does not lend this bot’s harness or model."
+        }
+        unlentSince = unlent
+        for call in Array(calls.values) where held[call.agentID] != nil {
+            let own = access.owner(ofBot: call.agentID) == call.userID
+            finish(call, failure: own ? "Your plan no longer includes what this bot runs on." : "This bot cannot take calls right now.", hangingUp: true)
+        }
+        let released = runtime.hold(held, for: .plan)
+        guard running || watching else { return }
+        for agent in agents where released.contains(agent.id) && agent.archivedAt == nil { runtime.start(agent: agent, repository: repository) }
+    }
+
     /// Suspends one of the user's bots until then, or unsuspends it when nil. It finishes a turn under way,
     /// then takes no new one; messages to it wait. It stays listed, for its owner and the people it is shared with.
     public func setSuspended(until: Date?, id: UUID, for user: HubUser) throws {
@@ -644,8 +680,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The user's own bots, then those shared with them.
     public func bots(for user: HubUser) throws -> [LinkBot] {
-        let conversations = try repository.loadConversations()
-        let agents = try repository.loadAgents().filter { !isHidden($0.id) }
+        try bots(for: user, among: repository.loadAgents(), conversations: repository.loadConversations())
+    }
+
+    /// The same among the bots and conversations here, for an app that read them already, away from its main thread.
+    public func bots(for user: HubUser, among agents: [AgentRecord], conversations: [BotConversation]) throws -> [LinkBot] {
+        let agents = agents.filter { !isHidden($0.id) }
         let shared = access.sharing.bots(among: conversations)
         // A bot one of their devices hosts is that device's to show.
         var owned = try agents.filter {
@@ -830,7 +870,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return try repository.loadConversations()
             .filter { $0.kind == .group && owner(of: $0, among: agents) == user.id && $0.keptOn.map { $0.device == device?.id } ?? true }
             .map { conversation in
-                var listed = group(conversation)
+                var listed = group(conversation, among: agents)
                 listed.reactionCursor = listedCursor(conversation.id)
                 return listed
             }
@@ -876,11 +916,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return group(try repository.loadConversations().first { $0.id == conversation.id } ?? conversation)
     }
 
-    /// A personal Windows Hub has no archive timer yet. A paired device
-    /// can still have an earlier capability response when it sends an edit.
+    /// The Windows app and its paired devices rely on the same timer.
+    /// A paired device can still have stale status when it sends an edit.
     var schedulesGroupArchive: Bool {
         #if os(Windows)
-        !access.isPersonal
+        runsGroupClock
         #else
         true
         #endif
@@ -1547,23 +1587,125 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private func replaceQuestions(_ questions: [AppletPermissionQuestion]) {
         let previous = permissionQuestions
         permissionQuestions = Dictionary(grouping: questions, by: \.agentID).mapValues {
-            $0.map { LinkNoodletPermission(id: $0.id, title: $0.title, text: $0.text, macOnly: $0.macOnly) }
+            $0.map(LinkNoodletPermission.init)
         }
         for bot in Set(previous.keys).union(permissionQuestions.keys) where previous[bot] != permissionQuestions[bot] {
             approvalsChanged(of: bot)
         }
     }
 
-    func decideNoodletPermission(bot: UUID, question: UUID, allow: Bool, for user: HubUser) async throws {
+    /// Whether the answer counted: false when a bot one of the user's devices runs had its question answered before.
+    func decideNoodletPermission(bot: UUID, question: UUID, allow: Bool, for user: HubUser) async throws -> Bool {
         try access.checkOffers(.noodlets, to: user)
-        let agent = try runHere(bot, by: user)
-        guard agent.archivedAt == nil, permissionQuestions[bot]?.contains(where: { $0.id == question && !$0.macOnly }) == true else {
-            throw LinkError("This permission question is no longer open.")
+        let agent = try owned(bot, by: user)
+        guard let host = access.host(ofBot: bot) else {
+            guard agent.archivedAt == nil, permissionQuestions[bot]?.contains(where: { $0.id == question && !$0.macOnly }) == true else {
+                throw Self.questionClosed
+            }
+            try await noodletRunner().answerPermission(bot: bot, question: question, allow: allow)
+            return true
         }
-        var request = AppletRequest(.permissionQuestions)
-        request.agentID = bot
-        request.permissionAnswer = .init(id: question, allow: allow)
-        _ = try await noodletRunner().companion(request)
+        guard isHostConnected(host) else { throw Self.hostAway }
+        guard agent.archivedAt == nil, let asked = hostedQuestions[bot]?.first(where: { $0.id == question }) else { return false }
+        guard !asked.macOnly else { throw LinkError("Only the Mac can answer this question.") }
+        return try await pass(asked, of: bot, allow: allow, to: host)
+    }
+
+    private static let hostAway = LinkError("Your Mac could not be reached, so nothing was answered. Try again when it is connected.")
+
+    private static let questionClosed = LinkError("This permission question is no longer open.")
+
+    /// The questions of bots that devices run, by bot, as each device last said.
+    private var hostedQuestions: [UUID: [LinkNoodletPermission]] = [:]
+
+    private struct PassedDecision {
+        let decision: LinkHostedDecision
+        let device: UUID
+        var claimed = false
+        let answered: CheckedContinuation<Bool, Error>
+    }
+    /// The answers on their way to the device that runs the bot, in memory so none is carried out later.
+    private var passedDecisions: [UUID: PassedDecision] = [:]
+    /// How long the owner waits for that device to confirm one.
+    var hostedDecisionWait: Duration = .seconds(15)
+
+    private func openHostedQuestions(of bot: UUID) -> [LinkNoodletPermission]? {
+        access.host(ofBot: bot).map(isHostConnected) == true ? hostedQuestions[bot] : nil
+    }
+
+    /// The questions open on the user's own devices, for them alone.
+    func hostedQuestions(of user: UUID) -> [LinkHostedQuestion] {
+        guard !hostedQuestions.isEmpty, let owner = access.users.first(where: { $0.id == user && !$0.isSuspended }),
+              access.offers(.noodlets, to: owner) else { return [] }
+        return ((try? repository.loadAgents()) ?? []).filter { $0.archivedAt == nil && !isHidden($0.id) && access.owner(ofBot: $0.id) == user }
+            .flatMap { agent in (openHostedQuestions(of: agent.id) ?? []).map { LinkHostedQuestion(botID: agent.id, question: $0) } }
+    }
+
+    /// Takes the questions open on a device now, for the bots it runs; what it said of them before no longer holds.
+    func setHostedQuestions(_ open: [LinkHostedQuestion], on device: HubDevice) throws {
+        guard isHostConnected(device.id) else { throw LinkError("Follow the Hub before sending questions.") }
+        let listed = Dictionary(grouping: open.filter { access.host(ofBot: $0.botID) == device.id }, by: \.botID)
+            .mapValues { $0.map(\.question) }
+        for bot in Set(listed.keys).union(hostedQuestions.keys.filter { access.host(ofBot: $0) == device.id })
+        where hostedQuestions[bot] != listed[bot] {
+            hostedQuestions[bot] = listed[bot]
+            endAnswersToClosedQuestions(of: bot)
+            approvalsChanged(of: bot)
+        }
+    }
+
+    /// Answers the device has not taken up to a question that closed: another came first.
+    private func endAnswersToClosedQuestions(of bot: UUID) {
+        for passed in passedDecisions.values where passed.decision.botID == bot && !passed.claimed
+            && hostedQuestions[bot]?.contains(passed.decision.question) != true {
+            passedDecisions[passed.decision.id] = nil
+            passed.answered.resume(returning: false)
+        }
+    }
+
+    /// Passes the owner's answer to the device that runs the bot, and waits until it confirms it.
+    private func pass(_ question: LinkNoodletPermission, of bot: UUID, allow: Bool, to device: UUID) async throws -> Bool {
+        let wait = hostedDecisionWait
+        let decision = LinkHostedDecision(botID: bot, question: question, allow: allow, secondsLeft: wait / .seconds(1))
+        let limit = Task { [weak self] in
+            try await Task.sleep(for: wait)
+            self?.abandon(decision.id)
+        }
+        defer { limit.cancel() }
+        return try await withCheckedThrowingContinuation { answered in
+            passedDecisions[decision.id] = PassedDecision(decision: decision, device: device, answered: answered)
+            onHostChange?(device, .hostedDecision(decision))
+        }
+    }
+
+    /// The device is about to carry out an answer: only once, and only while the owner waits and the question is open.
+    func claimHostedDecision(_ id: UUID, on device: HubDevice) throws {
+        guard let passed = passedDecisions[id], passed.device == device.id, !passed.claimed,
+              access.host(ofBot: passed.decision.botID) == device.id,
+              openHostedQuestions(of: passed.decision.botID)?.contains(passed.decision.question) == true else {
+            throw Self.questionClosed
+        }
+        passedDecisions[id]?.claimed = true
+    }
+
+    func hostedDecided(_ id: UUID, _ outcome: LinkDecisionOutcome, on device: HubDevice) {
+        guard let passed = passedDecisions[id], passed.device == device.id, passed.claimed || outcome != .done else { return }
+        passedDecisions[id] = nil
+        if case .failed(let why) = outcome { return passed.answered.resume(throwing: LinkError(why)) }
+        let bot = passed.decision.botID
+        // It closes on every device now; the one that runs the bot says the same when it next lists its questions.
+        if let open = hostedQuestions[bot]?.filter({ $0.id != passed.decision.question.id }) {
+            hostedQuestions[bot] = open.isEmpty ? nil : open
+            endAnswersToClosedQuestions(of: bot)
+            approvalsChanged(of: bot)
+        }
+        passed.answered.resume(returning: outcome == .done)
+    }
+
+    private func abandon(_ id: UUID) {
+        guard let passed = passedDecisions.removeValue(forKey: id) else { return }
+        passed.answered.resume(throwing: passed.claimed
+            ? LinkError("Your Mac took the answer but has not confirmed it. Look at the question on the Mac.") : Self.hostAway)
     }
 
     /// A bot held a call for its owner, or one was decided; their devices list the bots again to see it.
@@ -1584,7 +1726,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let held = ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map(\.id)
             guard includeQuestions, !isHidden(agent.id) else { return held }
             return held + (permissionQuestions[agent.id] ?? []).filter { !$0.macOnly }.map(\.id)
-        })
+        } + hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
     }
 
     /// Carries out the owner's decision for bots something else runs, as Noodle serving its own owner, which then
@@ -1705,7 +1847,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             runtime.sendToVoiceCall(agentID: call.agentID, VoiceCallDocumentation.typedMessage(
                 body: body, attachmentNames: attachmentIDs.compactMap { files[$0]?.originalFilename }))
         }
-        checkForChanges()
+        expireOwnerAway()
+        // A send already knows its conversation and recipients. Leave unrelated chats to the regular poll.
+        let read = Self.read(conversation, from: repository, transcript: transcripts[conversationID],
+                             effectsChanged: effectsChanged[conversationID])
+        let changes = applyConversationReads([(conversation, user.id, read)])
+        changes.bots.forEach { onChange?($0, .botsChanged) }
+        changes.groups.forEach { onChange?($0, .groupsChanged) }
+        wake(changes.woken, among: bots)
         return linkMessage(message, files: files)
     }
 
@@ -1748,9 +1897,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard access.host(ofBot: agent.id) == nil,
               let owner = access.owner(ofBot: agent.id).flatMap({ id in access.users.first { $0.id == id } }) else { return nil }
         if agent.isSuspended(), let until = agent.suspendedUntil {
-            let summary = AgentRecord.suspension(until: until)
-            return LinkBotPause(summary: summary, until: until == AgentRecord.indefinitely ? nil : until,
-                                detail: forOwner ? "\(summary). Messages wait for it until then, or until you unsuspend it." : nil)
+            // Each device adds the time itself, in its own time zone.
+            let indefinitely = agent.isSuspendedIndefinitely
+            return LinkBotPause(summary: "Suspended", until: indefinitely ? nil : until,
+                                detail: forOwner ? "Messages wait for it until \(indefinitely ? "" : "then, or until ")you unsuspend it." : nil)
         }
         if let wait = tokenLimits?.verificationWait(for: owner.id) {
             return LinkBotPause(summary: "Waiting for usage history", detail: wait)
@@ -1779,7 +1929,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             guard access.owner(ofBot: id) == user.id, access.host(ofBot: id) == device.id || lostHost(of: id) else {
                 throw LinkError("There is no such bot.")
             }
-            if access.host(ofBot: id) != device.id { access.setHost(device, ofBot: id) }
+            if access.host(ofBot: id) != device.id {
+                access.setHost(device, ofBot: id)
+                hostedQuestions[id] = nil
+            }
             _ = try repository.updateAgent(
                 agent, displayName: draft.name, harnessIdentifier: nil, modelIdentifier: nil, reasoningEffort: nil,
                 publicDescription: draft.publicDescription, avatarSymbolName: draft.avatarSymbolName,
@@ -1845,9 +1998,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The user's bots that their devices run and keep here, for their groups.
     public func hostedMembers(for user: HubUser) throws -> [LinkHostedMember] {
-        try repository.loadAgents()
+        let questions = Dictionary(grouping: hostedQuestions(of: user.id), by: \.botID)
+        return try repository.loadAgents()
             .filter { access.owner(ofBot: $0.id) == user.id && access.host(ofBot: $0.id) != nil && !isHidden($0.id) && $0.archivedAt == nil }
-            .map(hostedMember)
+            .map { agent in
+                var member = hostedMember(agent)
+                member.permissionQuestions = questions[agent.id]?.map(\.question)
+                return member
+            }
             .sorted { $0.draft.name.localizedStandardCompare($1.draft.name) == .orderedAscending }
     }
 
@@ -1946,6 +2104,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// A device connected or went: what it said its bots were doing no longer holds once it is gone.
     public func hostsChanged() {
         for bot in hostedPhases.keys where !(access.host(ofBot: bot).map(isHostConnected) ?? false) { hostedPhases[bot] = nil }
+        for id in passedDecisions.values.filter({ !isHostConnected($0.device) }).map(\.decision.id) { abandon(id) }
+        for bot in hostedQuestions.keys where !(access.host(ofBot: bot).map(isHostConnected) ?? false) {
+            hostedQuestions[bot] = nil
+            approvalsChanged(of: bot)
+        }
         passHeldNotes()
         checkForChanges()
     }
@@ -2297,7 +2460,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
         }.value
         guard checks == self.checks else { return }
-        apply(agents: agents, conversations: conversations, reads: reads)
+        // A send can publish a newer transcript while this read is off the main actor.
+        // Discard only that stale result so sustained traffic never starves the other chats.
+        let current = reads.filter { conversation, _, _ in
+            let before = transcripts[conversation.id], after = self.transcripts[conversation.id]
+            return before?.size == after?.size && before?.modified == after?.modified
+        }
+        apply(agents: agents, conversations: conversations, reads: current)
     }
 
     private func owned(_ conversations: [BotConversation], among agents: [AgentRecord]) -> [(BotConversation, UUID)] {
@@ -2349,13 +2518,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return read
     }
 
-    private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
-        checks += 1
-        if Date() >= nextToolExpiryCheck {
-            nextToolExpiryCheck = Date().addingTimeInterval(5)
-            reconcileToolRequests(agents)
-        }
-        var regrouped: Set<UUID> = [], woken: Set<UUID> = [], availabilityChanged: Set<UUID> = []
+    private func applyConversationReads(_ reads: [(BotConversation, UUID, ConversationRead)])
+        -> (bots: Set<UUID>, groups: Set<UUID>, woken: Set<UUID>) {
+        var regrouped: Set<UUID> = [], woken: Set<UUID> = []
         for (conversation, owner, _) in reads where conversation.kind == .group && conversation.guest == nil {
             let listing = GroupListing(conversation)
             let known = groupListings[conversation.id]
@@ -2420,7 +2585,20 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 }
             }
         }
-        var restated = relistBots
+        return (relistBots, regrouped, woken)
+    }
+
+    /// Whether every conversation was checked once, so one seen for the first time after is new, not there before.
+    private(set) var hasChecked = false
+
+    private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
+        checks += 1
+        if Date() >= nextToolExpiryCheck {
+            nextToolExpiryCheck = Date().addingTimeInterval(5)
+            reconcileToolRequests(agents)
+        }
+        let changes = applyConversationReads(reads)
+        var restated = changes.bots, availabilityChanged: Set<UUID> = []
         for agent in agents {
             guard let owner = access.owner(ofBot: agent.id) else { continue }
             let phase = self.phase(of: agent)
@@ -2457,14 +2635,17 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             checkGroupArchives(agents: agents, conversations: conversations)
         }
         restated.forEach { onChange?($0, .botsChanged) }
-        regrouped.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
-        wake(woken, among: agents)
+        changes.groups.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
+        wake(changes.woken, among: agents)
         noteUnavailable(among: agents)
         noteLocations(among: agents)
+        hasChecked = true
     }
 
+    private var runsGroupClock: Bool { !access.isPersonal || schedulesPersonalGroups }
+
     private func checkGroupArchivesOnStart() {
-        guard !access.isPersonal, let agents = try? repository.loadAgents(),
+        guard runsGroupClock, let agents = try? repository.loadAgents(),
               let conversations = try? repository.loadConversations() else { return }
         checkGroupArchives(agents: agents, conversations: conversations)
     }
@@ -2472,7 +2653,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Use the same wall-clock check on startup, after sleep and as a participant finishes work.
     /// The personal Mac runs its own check. A device's copy never runs a second clock.
     private func checkGroupArchives(agents: [AgentRecord], conversations: [BotConversation]) {
-        guard !access.isPersonal, Date() >= retryGroupCheckAfter else { return }
+        guard runsGroupClock, Date() >= retryGroupCheckAfter else { return }
         do {
             let result = try repository.checkGroupArchives(keeps: { $0.guest == nil && $0.keptOn == nil }, isWorking: { group in
                 agents.contains { group.participantIDs.contains($0.id) && self.phase(of: $0) == .working }
@@ -2493,7 +2674,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             owners.forEach { onChange?($0, .groupsChanged) }
             onBotsEdited?()
-            wake(warned, among: agents)
+            if access.isPersonal {
+                let participants = agents.filter { warned.contains($0.id) && $0.archivedAt == nil && access.runsHere($0.id) }
+                if !participants.isEmpty { runtime.notify(participants, repository: repository) }
+            } else {
+                wake(warned, among: agents)
+            }
             try restartBots(restart)
         } catch {
             retryGroupCheckAfter = Date().addingTimeInterval(60)
@@ -2723,16 +2909,38 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// How many of the bots' replies its owner has not read that notify them: every one, those naming them in Mentions
     /// only, none muted. What a device away hears of.
     public func notifyingUnread(in conversationID: UUID, for userID: UUID) throws -> Int {
-        guard let user = access.users.first(where: { $0.id == userID }),
-              let conversation = try repository.loadConversations().first(where: { $0.id == conversationID }) else {
-            return try unread(in: conversationID)
+        try notifyingReplies(in: conversationID, for: userID).count
+    }
+
+    /// Those replies, oldest first, and with `before` only those written by then.
+    func notifyingReplies(in conversationID: UUID, for userID: UUID, before: Date = .distantFuture) throws -> [UUID] {
+        let mark = readMarks[conversationID] ?? .distantPast
+        var level = LinkNotifications.all, name = ""
+        if let user = access.users.first(where: { $0.id == userID }),
+           let conversation = try repository.loadConversations().first(where: { $0.id == conversationID }) {
+            level = notifications(of: conversation, for: user)
+            name = mentionName(of: user)
         }
-        let level = notifications(of: conversation, for: user)
-        guard level != .all else { return try unread(in: conversationID) }
-        let mark = readMarks[conversationID] ?? .distantPast, name = mentionName(of: user)
         return try repository.loadMessages(conversationID: conversationID).filter {
-            if case .agent = $0.author { $0.createdAt > mark && level.notifies($0.body, name: name) } else { false }
-        }.count
+            if case .agent = $0.author { $0.createdAt > mark && $0.createdAt < before && (level == .all || level.notifies($0.body, name: name)) } else { false }
+        }.map(\.id)
+    }
+
+    /// Runs once for each time a bot here stops until someone signs in to its login.
+    var onSignInRequired: ((UUID) -> Void)? {
+        get { runtime.onSignInRequired }
+        set { runtime.onSignInRequired = newValue }
+    }
+
+    /// The bot's conversation with its owner.
+    func ownConversation(ofBot id: UUID) -> UUID? {
+        try? repository.loadConversations().first { $0.kind == .direct && $0.guest == nil && $0.participantIDs == [id] }?.id
+    }
+
+    /// Every conversation devices see, with whom it is.
+    func conversationsByPerson() -> [(UUID, UUID)] {
+        guard let agents = try? repository.loadAgents(), let conversations = try? repository.loadConversations() else { return [] }
+        return owned(conversations, among: agents).map { ($0.0.id, $0.1) }
     }
 
     /// The name that mentions the user: as the Hub lists them, or on This Mac as a Hub the Mac account's full name.
@@ -3069,7 +3277,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private func ownedConversation(_ id: UUID, by user: HubUser) throws -> (conversation: BotConversation, bots: [AgentRecord]) {
         let agents = try repository.loadAgents()
-        guard let conversation = try repository.loadConversations().first(where: { $0.id == id }),
+        guard let conversation = try? repository.loadConversation(id: id),
               isReadable(conversation, by: user, among: agents) else {
             throw LinkError("There is no such conversation.")
         }
@@ -3123,12 +3331,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return conversation.guest?.id ?? owner
     }
 
-    private func group(_ conversation: BotConversation) -> LinkGroup {
-        let agents = (try? repository.loadAgents()) ?? []
-        let hosted = conversation.participantIDs.compactMap { id -> LinkHostedMember? in
-            guard access.host(ofBot: id) != nil, let agent = agents.first(where: { $0.id == id }) else { return nil }
-            return hostedMember(agent)
-        }
+    /// `agents` are the bots here, for a listing that read them already.
+    private func group(_ conversation: BotConversation, among agents: [AgentRecord]? = nil) -> LinkGroup {
+        let hostedIDs = conversation.participantIDs.filter { access.host(ofBot: $0) != nil }
+        let agents = hostedIDs.isEmpty ? [] : agents ?? (try? repository.loadAgents()) ?? []
+        let hosted = hostedIDs.compactMap { id in agents.first { $0.id == id }.map(hostedMember) }
         return LinkGroup(id: conversation.id, draft: Self.draft(of: conversation),
                          createdAt: conversation.createdAt, readUpTo: readMarks[conversation.id], archivedAt: conversation.archivedAt,
                          background: background(of: conversation.id), pinnedAt: pins[conversation.id],
@@ -3237,8 +3444,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The calls the bot holds for its owner's approval, each with the conversation it was asked in.
     private func approvals(of agent: AgentRecord, direct: UUID, conversations: [BotConversation]) -> [LinkApproval] {
+        let pending = ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }
+        guard !pending.isEmpty else { return [] }
         let threads = Set(conversations.filter { $0.guest == nil }.map(\.id))
-        return ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map { approval in
+        return pending.map { approval in
             LinkApproval(id: approval.id, conversationID: approval.conversationID.flatMap { threads.contains($0) ? $0 : nil } ?? direct,
                          providerTitle: approval.providerTitle, tool: approval.tool, toolDescription: approval.toolDescription,
                          input: approval.input, reason: approval.reason, createdAt: approval.createdAt)
@@ -3248,8 +3457,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The bot's open and waiting tasks, each with the conversation to write about it in, and the message there it is
     /// about when that conversation is its own.
     private func tasks(of agent: AgentRecord, direct: UUID, conversations: [BotConversation]) -> [LinkTask] {
+        let current = (try? repository.currentTasks(agentID: agent.id)) ?? []
+        guard !current.isEmpty else { return [] }
         let threads = Set(conversations.filter { $0.guest == nil }.map(\.id))
-        return ((try? repository.currentTasks(agentID: agent.id)) ?? []).compactMap { task in
+        return current.compactMap { task in
             let state: LinkTask.State
             switch task.state {
             case .open: state = .open

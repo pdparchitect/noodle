@@ -86,6 +86,28 @@ public typealias NoodlePushTransport = LinkPushHTTPS
         } catch { return nil }
     }
 
+    /// Tells a device that is away that something waits for its person here, without saying what to anyone in between.
+    /// Tried once: the next reply alerts again, and the phone shows what waits when it is opened.
+    func alert(_ alert: LinkAlert, with push: HubCallPush) async -> PushRingResult? {
+        guard push.grant.alerts == true, pausedUntil.map({ $0 <= now() }) ?? true else { return nil }
+        do {
+            let id = UUID()
+            let request = try PushAlertRequest.signed(
+                grant: push.grant, id: id, secondsLeft: Int(LinkAlert.lifetime), collapse: alert.collapse(with: push.callKey),
+                timestamp: Int64(now().timeIntervalSince1970), blob: try alert.sealed(id: id, with: push.callKey), by: key)
+            let answer = try await transport.post(try JSONEncoder().encode(request), to: service.appendingPathComponent("v1/alert"),
+                                                  timeout: Self.timeout)
+            let result = (try? JSONDecoder().decode(PushRingResult.self, from: answer.body)) ?? Self.result(forStatus: answer.status)
+            log("Alerted a device away through Noodle Push: \(result?.outcome.rawValue ?? "?") (HTTP \(answer.status)"
+                + (result?.reason.map { ", \(Self.shown($0))" } ?? "") + ")")
+            if result?.outcome == .rateLimited, result?.reason == "addressLimit" { pausedUntil = now().addingTimeInterval(Self.rateLimitPause) }
+            return result
+        } catch {
+            log("Could not alert a device away through Noodle Push: \((error as? URLError)?.code.rawValue.description ?? "no answer")")
+            return nil
+        }
+    }
+
     /// Whether the device's grant can never ring again, so the Hub forgets it. The device then sees in its
     /// status that the Hub has none and registers with Push again on its next connect.
     static func dropsGrant(_ result: PushRingResult?) -> Bool {

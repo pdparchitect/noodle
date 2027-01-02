@@ -56,8 +56,14 @@ public final class HubRouteHistory: @unchecked Sendable {
             let number = labels[row.endpoint] ?? labels.count + 1
             labels[row.endpoint] = number
             let elapsed = row.elapsed.map { String(Int($0 / .milliseconds(1))) + " ms" } ?? "pending"
-            return "\(row.started.ISO8601Format()) \(row.network.rawValue) Address \(number) \(row.stage.rawValue) \(row.result.rawValue) \(elapsed)"
+            return "\(row.started.ISO8601Format()) \(row.network.rawValue) Address \(number) \(row.stage.rawValue) \(row.result.rawValue) \(elapsed) \(row.endpoint.way)"
         }.joined(separator: "\n")
+    }
+
+    /// The same under the app and the likely reason, to paste into a message or a public issue. `reason` comes from
+    /// `HubTroubleshooting.reason`, never from an error, which could name the Hub.
+    public func report(app: String, reason: String) -> String {
+        [app, reason, attempts.isEmpty ? "No attempts yet." : report()].joined(separator: "\n\n")
     }
 
     func clear() { lock.withLock { rows.removeAll(); successes.removeAll() } }

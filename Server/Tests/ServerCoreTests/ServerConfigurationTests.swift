@@ -205,6 +205,17 @@ final class ServerConfigurationTests: XCTestCase {
                        ["socket: \(long) is too long for a socket; a socket's path has at most 107 characters."])
     }
 
+    func testBotsReviewOldTasksEveryDayUnlessTheFileSays() throws {
+        XCTAssertEqual(try ServerConfiguration(yaml: "").taskReview, 1)
+        XCTAssertEqual(try ServerConfiguration(yaml: "task-review: 7\n").taskReview, 7)
+        XCTAssertNil(try ServerConfiguration(yaml: "task-review: off\n").taskReview)
+        for yaml in ["task-review: 0\n", "task-review: 31\n", "task-review: often\n", "task-review: on\n"] {
+            XCTAssertThrowsError(try ServerConfiguration(yaml: yaml), yaml) {
+                XCTAssertEqual($0.localizedDescription, "task-review: expected a number of days from 1 to 30, or off.", yaml)
+            }
+        }
+    }
+
     func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {
         XCTAssertEqual(try ServerConfiguration(yaml: "").heartbeat, 30)
         XCTAssertEqual(try ServerConfiguration(yaml: "heartbeat: 10\n").heartbeat, 10)

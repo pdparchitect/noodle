@@ -174,6 +174,11 @@ public final class AgentRuntimeCoordinator {
     }
     public private(set) var preventIdleSleepWhileWorking: Bool
     public private(set) var heartbeatConfiguration: AgentHeartbeatConfiguration
+    /// How many days apart a bot with old tasks is asked to look through them; 0 is never.
+    public private(set) var taskReviewDays: Int
+    /// When each bot last got a review, and each task was last in one.
+    @ObservationIgnored private var taskReviewDates: [UUID: Date] = [:]
+    @ObservationIgnored private var nextTaskReview: Date?
     /// When each bot last finished or abandoned a turn, heartbeat turns included.
     public private(set) var lastActiveDates: [UUID: Date]
     @ObservationIgnored private var sessionStartDates: [UUID: Date]
@@ -234,6 +239,8 @@ public final class AgentRuntimeCoordinator {
     public enum Hold: Int, CaseIterable, Sendable {
         /// Someone suspended the bot for a while; it says so before any limit.
         case suspension
+        /// On a Hub, its owner's plan does not lend what it runs on.
+        case plan
         /// On a Hub, its owner used up their plan's tokens.
         case planLimit
         /// It used up its own spending budget.
@@ -358,6 +365,10 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored private var signInRetries: [UUID: Int] = [:]
     /// When each bot paused on a usage limit, for `retryOnceUsageIsBack`.
     @ObservationIgnored private var usagePausedAt: [UUID: Date] = [:]
+    /// The usage limit each bot waits for that `askForSignIn` shows as a sign-in instead, and the runtime it paused.
+    @ObservationIgnored private var hiddenUsagePauses: [UUID: (runtime: UUID?, snapshot: AgentRuntimeSnapshot)] = [:]
+    /// When the login of bots paused on a usage limit is asked about again.
+    @ObservationIgnored private var nextPausedLoginCheck: [HarnessFallbackTarget: Date] = [:]
     @ObservationIgnored private var usageMeters: [UUID: UsageMeter] = [:]
     private var lifecycleID = UUID()
     private var transitionIDs: [UUID: UUID] = [:]
@@ -537,6 +548,7 @@ public final class AgentRuntimeCoordinator {
             configuration: configuration,
             lastActivity: Self.loadDates(from: defaults, key: Self.lastActivityDatesKey)
         )
+        taskReviewDays = max(0, defaults.object(forKey: Self.taskReviewDaysKey) as? Int ?? 1)
         lastActiveDates = Self.loadDates(from: defaults, key: Self.lastActiveDatesKey)
         sessionStartDates = Self.loadDates(from: defaults, key: Self.sessionStartDatesKey)
         lastInteractionDates = Self.loadDates(from: defaults, key: Self.lastInteractionDatesKey)
@@ -706,6 +718,11 @@ public final class AgentRuntimeCoordinator {
         ))
     }
 
+    public func configureTaskReviews(everyDays days: Int) {
+        taskReviewDays = max(0, days)
+        defaults.set(taskReviewDays, forKey: Self.taskReviewDaysKey)
+    }
+
     /// Kept in the bot's agent.json.
     public func setHeartbeatEnabled(_ enabled: Bool, for agentID: UUID, repository: WorkspaceRepository) {
         var disabled = heartbeatConfiguration.disabledAgentIDs
@@ -793,6 +810,7 @@ public final class AgentRuntimeCoordinator {
         defaults.set(data, forKey: Self.fallbacksKey)
     }
 
+    private static let taskReviewDaysKey = "Noodle.taskReview.days"
     private static let sessionStartDatesKey = "Noodle.session.startDates"
     private static let lastInteractionDatesKey = "Noodle.session.lastInteractionDates"
     private static let lastActivityDatesKey = "Noodle.heartbeat.lastActivityDates"
@@ -814,6 +832,40 @@ public final class AgentRuntimeCoordinator {
         for id in dueIDs {
             // Do not start offline/failed bots or enqueue a heartbeat behind real work.
             processes[id]?.heartbeat()
+        }
+    }
+
+    private static let taskReviewSpacing: TimeInterval = 5 * 60
+    private static let taskReviewIdle: TimeInterval = 30 * 60
+
+    /// Called each second with the wake check: every few minutes, gives the old tasks of one idle bot back to it, so
+    /// bots never all wake at once. It spends no turn on a bot without any.
+    public func checkTaskReviews(repository: WorkspaceRepository) {
+        let date = now()
+        // Not at launch, when every bot is starting and the person has just opened the app.
+        guard let due = nextTaskReview else {
+            taskReviewDates = repository.loadTaskReviewDates()
+            return nextTaskReview = date.addingTimeInterval(2 * Self.taskReviewSpacing)
+        }
+        guard taskReviewDays > 0, date >= due else { return }
+        nextTaskReview = date.addingTimeInterval(Self.taskReviewSpacing)
+        let interval = TimeInterval(taskReviewDays) * 86_400, reviewed = taskReviewDates
+        // Heartbeats don't make a bot busy, or one that gets them often would never be idle long enough.
+        let idle = processes.filter { id, process in
+            process.canReceiveHeartbeat && !neverStarts(id) && !changingAccess.contains(id)
+                && date.timeIntervalSince(lastInteractionDates[id] ?? .distantPast) >= Self.taskReviewIdle
+                && date.timeIntervalSince(reviewed[id] ?? .distantPast) >= interval
+        }.keys.sorted { (reviewed[$0] ?? .distantPast, $0.uuidString) < (reviewed[$1] ?? .distantPast, $1.uuidString) }
+        guard !idle.isEmpty else { return }
+        Task { [weak self] in
+            let review = await Task.detached(priority: .utility) { repository.taskReview(of: idle, reviewed: reviewed, now: date) }.value
+            guard let self, let review, !self.isStoppingAll, self.processes[review.agentID]?.canReceiveHeartbeat == true else { return }
+            for id in [review.agentID] + review.taskIDs { self.taskReviewDates[id] = date }
+            // Anything older no longer holds a review back.
+            let kept = max(interval, AgentTaskReview.oldAfter)
+            self.taskReviewDates = self.taskReviewDates.filter { date.timeIntervalSince($0.value) < kept }
+            try? repository.saveTaskReviewDates(self.taskReviewDates)
+            self.wake(review.agentID, note: review.note, repository: repository)
         }
     }
 
@@ -1155,13 +1207,14 @@ public final class AgentRuntimeCoordinator {
             if let process = processes[agent.id] {
                 // The last process can be a replacement that never started. Keep the original pause
                 // and its reset time instead of restarting on a configuration mismatch.
-                if process.snapshot.phase == .failed, snapshots[agent.id]?.failure == .usageLimit,
-                   snapshots[agent.id] != process.snapshot {
+                let hidden = hiddenUsagePause(of: agent.id)
+                let pause = hidden ?? snapshots[agent.id]
+                if process.snapshot.phase == .failed, pause?.failure == .usageLimit, pause != process.snapshot {
                     waitingForUsage.insert(agent.id)
                     continue
                 }
                 if let check = checkingFallback[agent.id], check == runtimeIDs[agent.id] { continue }
-                snapshots[agent.id] = process.snapshot
+                if hidden == nil { snapshots[agent.id] = process.snapshot }
             } else if agent.harnessIdentifier == nil {
                 snapshots[agent.id] = AgentRuntimeSnapshot(
                     agentID: agent.id,
@@ -1612,12 +1665,15 @@ public final class AgentRuntimeCoordinator {
     public func retryAfterSignIn(provider: HarnessProvider, profile: UUID?, agents: [AgentRecord], repository: WorkspaceRepository) {
         guard !isStoppingAll else { return }
         let target = HarnessFallbackTarget(provider: provider, profile: profile)
+        nextPausedLoginCheck[target] = nil
         for agent in agents {
             if var fallback = harnessFallbacks[agent.id], fallback.refusedUntil.removeValue(forKey: target) != nil {
                 if target == fallback.savedLogin { fallback.returnAfter = now() }
                 harnessFallbacks[agent.id] = fallback
             }
-            if signedOutFallback(for: agent.id) == target, !changingAccess.contains(agent.id) {
+            let hidden = hiddenUsagePause(of: agent.id)
+            if signedOutFallback(for: agent.id) == target || hidden?.fallbackNeedsSignIn != nil && signedOutFallbacks[agent.id] == target,
+               !changingAccess.contains(agent.id) {
                 // Its own login is still used up, so the restart moves on to the login just signed in.
                 restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
                 continue
@@ -1627,6 +1683,7 @@ public final class AgentRuntimeCoordinator {
                   runningAgent(agent).harnessIdentifier == provider.rawValue,
                   runningProfile(for: agent, repository: repository) == target.profile else { continue }
             forgetSignInRetries(agent.id)
+            if returnToUsagePause(agent, repository: repository) { continue }
             RestrictedHarnessStorage.forgetRefusedLogin(provider: provider, workspace: repository.directory(for: agent))
             restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
         }
@@ -1924,6 +1981,7 @@ public final class AgentRuntimeCoordinator {
     public func reconcile(agents: [AgentRecord], repository: WorkspaceRepository, immediately: Bool = false) {
         guard !isStoppingAll else { return }
         applyOrganisationPolicy(agents: agents, repository: repository)
+        defer { checkPausedLogins(of: agents, repository: repository) }
         for agent in agents where !neverStarts(agent.id) {
             if let check = checkingFallback[agent.id], check == runtimeIDs[agent.id] { continue }
             if returnFromFallbackIfReady(agent, repository: repository) { continue }
@@ -2240,7 +2298,7 @@ public final class AgentRuntimeCoordinator {
     private func retryOnceSignedIn(_ agent: AgentRecord, repository: WorkspaceRepository) {
         guard let checkSignIn, let runtimeID = runtimeIDs[agent.id], signInChecks[agent.id] != runtimeID,
               let login = runningLogin(for: agent, repository: repository),
-              processes[agent.id]?.runs(runningAgent(agent)) == true else { return }
+              processes[agent.id]?.runs(runningAgent(agent)) == true || hiddenUsagePause(of: agent.id) != nil else { return }
         if let next = nextSignInCheck[agent.id], now() < next { return }
         nextSignInCheck[agent.id] = now().addingTimeInterval(Self.signInCheckInterval)
         signInChecks[agent.id] = runtimeID
@@ -2252,6 +2310,7 @@ public final class AgentRuntimeCoordinator {
             guard !self.isStoppingAll, self.lifecycleID == lifecycle, self.runtimeIDs[agent.id] == runtimeID,
                   self.snapshot(for: agent.id).failure == .authenticationRequired else { return }
             if signedIn == false { self.signInRetries[agent.id] = nil }
+            if signedIn == true, self.returnToUsagePause(agent, repository: repository) { return }
             let retries = self.signInRetries[agent.id, default: 0]
             guard signedIn == true,
                   retries < Self.signInRetryLimit || self.refusedLogin(of: agent, repository: repository) != nil else { return }
@@ -2268,8 +2327,14 @@ public final class AgentRuntimeCoordinator {
     /// a limit is reset early. A restart that meets the limit again pauses again, with a new reset.
     /// A paused fallback retries its current login too; returning to the primary still follows its own cooldown.
     private func retryOnceUsageIsBack(_ agent: AgentRecord, snapshot: AgentRuntimeSnapshot, repository: WorkspaceRepository) {
+        guard usageIsBack(agent, snapshot: snapshot, repository: repository) else { return }
+        usagePausedAt[agent.id] = nil
+        restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
+    }
+
+    private func usageIsBack(_ agent: AgentRecord, snapshot: AgentRuntimeSnapshot, repository: WorkspaceRepository) -> Bool {
         guard let paused = usagePausedAt[agent.id],
-              let provider = HarnessProvider(rawValue: runningAgent(agent).harnessIdentifier ?? "") else { return }
+              let provider = HarnessProvider(rawValue: runningAgent(agent).harnessIdentifier ?? "") else { return false }
         let date = now()
         let key = SubscriptionUsageStore.key(provider, profile: runningProfile(for: agent, repository: repository))
         // The harness's own reading at the pause may not show the limit yet, so only a later one counts.
@@ -2279,9 +2344,58 @@ public final class AgentRuntimeCoordinator {
                 && !windows.isEmpty && windows.allSatisfy { ($0.usedPercent ?? 100) < 100 }
         } ?? false
         let reset = snapshot.usageResetsAt ?? usageExhaustedUntil[key] ?? paused.addingTimeInterval(Self.unknownUsageReset)
-        guard usageLeft || date >= reset && reportedReset(key, at: date) == nil else { return }
-        usagePausedAt[agent.id] = nil
-        restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
+        return usageLeft || date >= reset && reportedReset(key, at: date) == nil
+    }
+
+    /// Usage never comes back on a login that is signed out, so the login of bots paused on a limit is asked about now
+    /// and then. That runs the harness's own command, not a turn, so bots on one login share the answer.
+    private func checkPausedLogins(of agents: [AgentRecord], repository: WorkspaceRepository) {
+        guard let checkSignIn else { return }
+        var paused: [HarnessFallbackTarget: [AgentRecord]] = [:]
+        for agent in agents where !neverStarts(agent.id) && !changingAccess.contains(agent.id)
+            && snapshot(for: agent.id).phase == .failed && snapshot(for: agent.id).failure == .usageLimit {
+            if let login = runningLogin(for: agent, repository: repository) { paused[login, default: []].append(agent) }
+        }
+        let date = now(), lifecycle = lifecycleID
+        for (login, bots) in paused where nextPausedLoginCheck[login].map({ $0 <= date }) ?? true {
+            nextPausedLoginCheck[login] = date.addingTimeInterval(Self.refusedSignInCheckInterval)
+            let runtimes = bots.map { runtimeIDs[$0.id] }
+            Task { [weak self] in
+                guard await checkSignIn(login) == false, let self, !self.isStoppingAll, self.lifecycleID == lifecycle else { return }
+                for (agent, runtime) in zip(bots, runtimes) where self.runtimeIDs[agent.id] == runtime {
+                    self.askForSignIn(agent, login: login, repository: repository)
+                }
+            }
+        }
+    }
+
+    /// Shows a usage limit as the sign-in it also waits for, the one the person can do something about.
+    private func askForSignIn(_ agent: AgentRecord, login: HarnessFallbackTarget, repository: WorkspaceRepository) {
+        let limit = snapshot(for: agent.id)
+        guard limit.phase == .failed, limit.failure == .usageLimit, !neverStarts(agent.id), !changingAccess.contains(agent.id) else { return }
+        nextSignInCheck[agent.id] = now().addingTimeInterval(Self.signInCheckInterval)
+        acceptSnapshot(AgentRuntimeSnapshot(agentID: agent.id, phase: .failed,
+            detail: "\(login.provider.displayName) needs you to sign in. Open Harness settings and sign in, then retry. Unfinished work is preserved.",
+            failure: .authenticationRequired), agent: agent, repository: repository)
+        hiddenUsagePauses[agent.id] = (runtimeIDs[agent.id], limit)
+    }
+
+    private func hiddenUsagePause(of id: UUID) -> AgentRuntimeSnapshot? {
+        guard let hidden = hiddenUsagePauses[id], hidden.runtime == runtimeIDs[id], snapshots[id]?.phase == .failed,
+              snapshots[id]?.failure == .authenticationRequired else { return nil }
+        return hidden.snapshot
+    }
+
+    /// Signed in again, a bot goes back to waiting for its usage, unless that is back too. The limit was announced when it paused.
+    private func returnToUsagePause(_ agent: AgentRecord, repository: WorkspaceRepository) -> Bool {
+        guard let limit = hiddenUsagePause(of: agent.id) else { return false }
+        hiddenUsagePauses[agent.id] = nil
+        guard !usageIsBack(agent, snapshot: limit, repository: repository) else { return false }
+        forgetSignInRetries(agent.id)
+        // Signed out once more, it is told once more.
+        signInAnnounced.remove(agent.id)
+        snapshots[agent.id] = limit
+        return true
     }
 
     private static let usageReadingDelay: TimeInterval = 5 * 60

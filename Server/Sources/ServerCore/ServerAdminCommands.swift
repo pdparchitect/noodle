@@ -36,6 +36,8 @@ public enum ServerAdminCommands {
         var problem: String?, notice: String?
         #if os(Linux)
         (problem, notice) = sandboxCheck(HarnessSandbox().probeFailure())
+        notice = [notice, callNotice(configuration)].compactMap { $0 }.joined(separator: "\n\n")
+        if notice?.isEmpty == true { notice = nil }
         #elseif os(macOS) || os(Windows)
         problem = PlatformHarnessIsolation().problem()
         #endif
@@ -57,6 +59,9 @@ public enum ServerAdminCommands {
     }
 
     #if os(Linux)
+    /// Why bots on this server cannot call, which `noodled` also says as it starts; nil when they can or none would.
+    public static func callNotice(_ configuration: ServerConfiguration) -> String? { LinuxCallMedia.notice(for: configuration.harnesses.keys) }
+
     static func sandboxCheck(_ failure: HarnessSandbox.ProbeFailure?) -> (problem: String?, notice: String?) {
         guard failure?.appArmor == true else { return (failure?.message, nil) }
         return (nil, "AppArmor profiles apply to individual programs. noodlectl cannot verify the sandbox for noodled. "

@@ -55,7 +55,7 @@ import XCTest
         XCTAssertNil(listed.archivedAt)
         XCTAssertEqual(listed.suspendedUntil, until)
         XCTAssertEqual(listed.pause?.until, until)
-        XCTAssertTrue(listed.pause?.summary.hasPrefix("Suspended until") == true, listed.pause?.summary ?? "")
+        XCTAssertEqual(listed.pause?.summary, "Suspended")
         XCTAssertThrowsError(try f.hub.bots.organize(f.kai.id, for: f.ada))
         _ = try f.hub.bots.send("Hello", id: UUID(), in: f.conversation, for: f.ada)
         f.runtime.reconcile(agents: try f.hub.repository.loadAgents(), repository: f.hub.repository, immediately: true)

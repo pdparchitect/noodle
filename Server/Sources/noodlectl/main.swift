@@ -76,6 +76,8 @@ case ("tool", _):
     exit(ServerToolCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("notify", _):
     exit(ServerNoticeCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("alerts", _):
+    exit(ServerAlertsCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("usage", _):
     exit(ServerUsageCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("computer", nil), ("computer", "list"?):

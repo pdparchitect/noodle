@@ -77,6 +77,21 @@ print(next((d["udid"] for d in phones if d["state"] == "Booted"), phones[0]["udi
     [[ -n "$simulator" ]] || { print -u2 "No iPhone simulator is installed; run: xcodebuild -downloadPlatform iOS"; exit 1; }
 }
 
+# Ends a command that hangs, as macOS has no timeout of its own.
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+
+# A simulator's first start keeps a CI Mac busy for minutes after it says it is ready, with a load in the hundreds, and
+# tests meanwhile stand still or time out. Waits for that to pass, but only so long: then they try all the same.
+calm() {
+    local cores load waited=0
+    cores="$(sysctl -n hw.ncpu)"
+    while load=${${=$(sysctl -n vm.loadavg)}[2]}; (( load >= cores * 2 && waited < 60 )); do
+        sleep 5
+        (( waited += 5 ))
+    done
+    print "The simulator is up; load $load on $cores cores after waiting ${waited}s."
+}
+
 case "$command" in
     run)
         generate
@@ -131,14 +146,24 @@ case "$command" in
                   pid="$(pgrep -xn NoodleMobile)" || continue
                   print "Busy at $(date +%T), $(uptime | sed 's/.*load/load/')"
                   ps -Aro %cpu,comm | head -6
-                  sample "$pid" 1 -file "$folder/Derived/Samples/$(date +%H%M%S).txt" >/dev/null 2>&1 || true
+                  limited 15 sample "$pid" 1 -file "$folder/Derived/Samples/$(date +%H%M%S).txt" >/dev/null 2>&1 || true
               done ) &
             watcher=$!
             trap 'kill "$watcher" 2>/dev/null || true' EXIT
         fi
-        build -workspace "$folder/NoodleMobile.xcworkspace" -scheme NoodleMobile -configuration Debug \
-            -derivedDataPath "$folder/Derived" -destination "id=$simulator" "${parallel[@]}" \
-            -retry-tests-on-failure -test-iterations 2 -collect-test-diagnostics never "$@" test
+        arguments=(-workspace "$folder/NoodleMobile.xcworkspace" -scheme NoodleMobile -configuration Debug
+                   -derivedDataPath "$folder/Derived" -destination "id=$simulator" "${parallel[@]}")
+        action=test
+        # A failure leaves by name: one that ends the script from inside build would skip what the traps clean up.
+        if [[ -n "${CI:-}" ]]; then
+            build "${arguments[@]}" "$@" build-for-testing || exit $?
+            # Only now: started while the app compiles, the two slow each other down, and both take far longer.
+            xcrun simctl boot "$simulator" 2>/dev/null || true
+            limited 300 xcrun simctl bootstatus "$simulator" || true
+            calm
+            action=test-without-building
+        fi
+        build "${arguments[@]}" -retry-tests-on-failure -test-iterations 2 -collect-test-diagnostics never "$@" "$action" || exit $?
         ;;
     package|package-keyboard)
         current="$(tr -d '[:space:]' < "$folder/VERSION")"

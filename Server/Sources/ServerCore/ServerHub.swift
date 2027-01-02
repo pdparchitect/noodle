@@ -46,12 +46,13 @@ import NoodleRuntime
         let transport: (any CallPushTransport)? = nil
         #endif
         try self.init(configuration: configuration, listen: listen, groups: groups, toolConnectionService: toolConnectionService,
-                      mediaAvailable: mediaAvailable, sandboxProblem: sandboxProblem, callPushes: transport)
+                      mediaAvailable: mediaAvailable, sandboxProblem: sandboxProblem, callPushes: transport,
+                      alertPushes: NoodlePushTransport())
     }
 
     init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil,
          toolConnectionService: ToolConnectionService? = nil, mediaAvailable: Bool, sandboxProblem: String?,
-         callPushes: (any CallPushTransport)?) throws {
+         callPushes: (any CallPushTransport)?, alertPushes: (any CallPushTransport)? = nil) throws {
         let root = configuration.data
         self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -85,6 +86,7 @@ import NoodleRuntime
         #endif
         // The file's heartbeat, whatever the runtime kept from before.
         runtime.configureHeartbeats(enabled: configuration.heartbeat != nil, intervalMinutes: configuration.heartbeat ?? 30)
+        runtime.configureTaskReviews(everyDays: configuration.taskReview ?? 0)
         runtime.remoteModels = RemoteModelAccountStore(repository: root)
         runtime.harnessProfiles = repository.harnessProfiles
         usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite"))
@@ -190,7 +192,7 @@ import NoodleRuntime
         link = HubLinkService(hubName: configuration.name, directory: root.appendingPathComponent("Link", isDirectory: true),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
                               bots: bots, connections: connections, computers: computers, browsers: browsers, port: configuration.port, listen: listen, network: nil, networkPolicy: configuration.network,
-                              callPushes: calls ? callPushes : nil, allowAddressLookup: false, allowWidgetPush: false)
+                              callPushes: calls ? callPushes : nil, alertPushes: alertPushes, allowAddressLookup: false, allowWidgetPush: false)
     }
 
     /// Restarts at once the bots waiting for `login`, which someone just signed in to with noodlectl, as a sign-in

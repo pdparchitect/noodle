@@ -218,6 +218,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Lets the Hub ring this device through Noodle Push while it is away or Noodle is closed, or with no
     /// grant stops it. Answered with `done`. Only a Hub whose status says `ringsThroughPush` knows it.
     case callPush(LinkCallPush)
+    /// Lets the Hub alert this device through Noodle Push while it is away, or stops it. Only for a Hub whose status says
+    /// `repliesThroughPush`.
+    case replyPush(LinkCallPush)
     case addressReader
     /// The phone grants a separate key read-only access to its bot summaries. Nil revokes it.
     case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
@@ -498,6 +501,54 @@ public enum LinkHostRequest: Codable, Equatable, Sendable {
     /// A chat effect the bot sent in one of its conversations, which waits on the Hub to be seen. `botID` names which
     /// of the device's bots sent it, in a group that may hold several. Answered with `done`.
     case effect(conversationID: UUID, id: UUID, kind: String, botID: UUID? = nil)
+    /// Every permission question this device's bots have open now, replacing what it last sent; the Hub shows them to
+    /// their owner alone, and only while this device follows it. Answered with `done`. Only for a Hub whose status
+    /// says `takesHostedQuestions`.
+    case questions([LinkHostedQuestion])
+    /// Takes up the owner's answer named in `hostedDecision`, right before carrying it out. Answered with `done` while
+    /// the owner still waits for it, and refused after, so an answer that came too late is never carried out.
+    case claimDecision(id: UUID)
+    /// How that answer went. Answered with `done`.
+    case decided(id: UUID, outcome: LinkDecisionOutcome)
+}
+
+/// How the owner's answer to a hosted bot's question went.
+public enum LinkDecisionOutcome: Codable, Equatable, Sendable {
+    case done
+    /// The question was answered or closed before, such as on the device itself.
+    case alreadyAnswered
+    /// Nothing was allowed, and why.
+    case failed(String)
+}
+
+/// A permission question one of a device's own bots has open.
+public struct LinkHostedQuestion: Codable, Equatable, Sendable {
+    public var botID: UUID
+    public var question: LinkNoodletPermission
+
+    public init(botID: UUID, question: LinkNoodletPermission) {
+        self.botID = botID
+        self.question = question
+    }
+}
+
+/// The owner's answer, from another of their devices, to a question a bot has open on the device that runs it.
+public struct LinkHostedDecision: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var botID: UUID
+    /// The question as the owner saw it, which must be the one still open.
+    public var question: LinkNoodletPermission
+    public var allow: Bool
+    /// How long the owner still waits when this is sent, so no clock has to agree. The device carries nothing out after.
+    public var secondsLeft: Double
+
+    public init(id: UUID = UUID(), botID: UUID, question: LinkNoodletPermission, allow: Bool, secondsLeft: Double) {
+        self.id = id
+        self.botID = botID
+        self.question = question
+        self.allow = allow
+        self.secondsLeft = secondsLeft
+    }
 }
 
 /// A bot a device hosts, with its conversation with each person it is shared with.
@@ -575,15 +626,20 @@ public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
     public var available: Bool
     /// The device that runs it, by its name.
     public var deviceName: String
+    /// The permission questions it has open there, answered with `decideNoodletPermission`. Only in its owner's own
+    /// `hostedMembers`, never in a group; nil without any, and from a Hub from before them.
+    public var permissionQuestions: [LinkNoodletPermission]?
 
-    public init(id: UUID, draft: LinkBotDraft, available: Bool, deviceName: String) {
+    public init(id: UUID, draft: LinkBotDraft, available: Bool, deviceName: String,
+                permissionQuestions: [LinkNoodletPermission]? = nil) {
         self.id = id
         self.draft = draft
         self.available = available
         self.deviceName = deviceName
+        self.permissionQuestions = permissionQuestions
     }
 
-    private enum CodingKeys: String, CodingKey { case id, draft, available, deviceName }
+    private enum CodingKeys: String, CodingKey { case id, draft, available, deviceName, permissionQuestions }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -591,6 +647,7 @@ public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
         draft = try c.decode(LinkBotDraft.self, forKey: .draft)
         available = try c.decode(.available, or: false)
         deviceName = try c.decode(.deviceName, or: "")
+        permissionQuestions = try c.decodeIfPresent([LinkNoodletPermission].self, forKey: .permissionQuestions)
     }
 }
 
@@ -1006,6 +1063,8 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case effect(LinkEffect?)
     case signInForm(LinkSignInForm)
     case hostedMembers([LinkHostedMember])
+    /// A hosted bot's question was answered or closed before this answer came, so nothing was done with it.
+    case alreadyAnswered
     case usage(LinkUsageSummary)
     case activity(LinkActivity)
     case done
@@ -1064,6 +1123,9 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     /// Pushed to the device that runs `botID`: a note from the Hub to wake that bot with, such as an admin's notice
     /// to a group it is in. One given while the device was away comes once it subscribes again.
     case hostedNote(botID: UUID, note: String)
+    /// Pushed to the device that runs the bot: its owner answered a question the bot has open there. The device takes it
+    /// up with `claimDecision`, carries it out and says how it went with `decided`.
+    case hostedDecision(LinkHostedDecision)
 }
 
 /// Someone else on the Hub, as anyone sharing a bot sees them.
@@ -1597,6 +1659,11 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// When the grant the Hub keeps for this device runs out. Nil while it keeps none, as before the first or
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
+    /// Whether the Hub tells this device of replies, held calls and questions through Noodle Push while it is away, once
+    /// it has a grant from `replyPush`. Nil where it does not, as from a Hub that uses iCloud.
+    public var repliesThroughPush: Bool?
+    /// When the grant the Hub keeps for that runs out. Nil while it keeps none.
+    public var replyPushExpiresAt: Date?
     public var supportsWidgets: Bool { widgetAccess == true }
     /// Older Hubs offered widget refresh whenever they could wake a phone for a call.
     public var supportsWidgetPush: Bool { supportsWidgets && (widgetPush ?? ringsThroughPush) }
@@ -1621,6 +1688,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
     /// offer its own bots for a group here.
     public var hostsGroupMembers: Bool
+    /// Whether the Hub shows its user the permission questions of bots their devices run, so a Mac may send `questions`.
+    public var takesHostedQuestions: Bool?
     /// Only true authorizes a device to send group archive commands. Older Hubs omit this.
     public var schedulesGroupArchive: Bool?
     /// Whether the Hub shows its user their own bots' activity, with `activity` and `watchActivity`, so a device may offer
@@ -1693,8 +1762,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, schedulesGroupArchive, showsActivity, browsesComputerFiles,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, repliesThroughPush, replyPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, takesHostedQuestions, schedulesGroupArchive, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
@@ -1715,6 +1784,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         keepsAnnotations = try c.decode(.keepsAnnotations, or: false)
         signsInToBrowsers = try c.decode(.signsInToBrowsers, or: false)
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
+        repliesThroughPush = try c.decodeIfPresent(Bool.self, forKey: .repliesThroughPush)
+        replyPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .replyPushExpiresAt)
         addressLookup = try c.decodeIfPresent(Bool.self, forKey: .addressLookup)
         widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
         widgetPush = try c.decodeIfPresent(Bool.self, forKey: .widgetPush)
@@ -1727,6 +1798,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
+        takesHostedQuestions = try c.decodeIfPresent(Bool.self, forKey: .takesHostedQuestions)
         schedulesGroupArchive = try c.decodeIfPresent(Bool.self, forKey: .schedulesGroupArchive)
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
@@ -2625,9 +2697,13 @@ public struct LinkPin: Codable, Equatable, Sendable {
 /// What a device away from the Hub listens on for unread replies. Only the Hub and the device know it.
 public struct LinkPushTopic: Codable, Equatable, Sendable {
     public var topic: String?
+    /// Whether the device shows questions listed in `hostedMembers`. The Hub wakes no other device for one, as it
+    /// could not say what the ping is about.
+    public var showsHostedQuestions: Bool?
 
-    public init(topic: String?) {
+    public init(topic: String?, showsHostedQuestions: Bool? = nil) {
         self.topic = topic
+        self.showsHostedQuestions = showsHostedQuestions
     }
 }
 

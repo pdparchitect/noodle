@@ -20,6 +20,13 @@ actor RecordingSender: VoIPSending {
 
     func answer(_ delivery: VoIPDelivery) { self.delivery = delivery }
 
+    private(set) var alerts: [AlertPush] = []
+
+    func alert(_ push: AlertPush) async -> VoIPDelivery {
+        alerts.append(push)
+        return delivery
+    }
+
     func send(_ push: VoIPPush) async -> VoIPDelivery {
         pushes.append(push)
         return delivery
@@ -72,6 +79,19 @@ struct Fixture {
         service = PushService(sealer: try! TokenSealer(key: sealKey), sender: sender, limits: limits, logger: logs.logger)
     }
 
+    /// Push after a restart: the same seal key and phone, and nothing remembered.
+    init(like other: Fixture) {
+        service = PushService(sealer: try! TokenSealer(key: other.sealKey), sender: sender, logger: logs.logger)
+    }
+
+    /// The phone's note that it left the Hub, or with `until` 0 that it is back.
+    func leave(_ hub: P256.Signing.PrivateKey? = nil, token: Data? = nil, until: Int64? = nil, at offset: Int64 = 0,
+               by key: P256.Signing.PrivateKey? = nil) throws -> Data {
+        try JSONEncoder().encode(PushRevocation.signed(
+            sealed: sealed(token: token), hubKey: (hub ?? self.hub).publicKey.x963Representation,
+            expiresAt: until ?? seconds + offset + 14 * 86_400, timestamp: seconds + offset, by: key ?? phone))
+    }
+
     var seconds: Int64 { Int64(now.timeIntervalSince1970) }
 
     func sealed(token: Data? = nil, environment: PushAPNsEnvironment = .production,
@@ -93,6 +113,22 @@ struct Fixture {
         try JSONEncoder().encode(PushRingRequest.signed(
             grant: grant ?? self.grant(), callID: callID, secondsLeft: secondsLeft, timestamp: seconds + skew,
             blob: Data("encrypted caller".utf8), by: signer ?? hub))
+    }
+
+    /// A grant for alerts, for a token registered for them.
+    func alertGrant(token: Data? = nil, hub: P256.Signing.PrivateKey? = nil, expiresIn: Int64 = 14 * 86_400) throws -> CallGrant {
+        var destination = SealedDestination(token: token ?? self.token, environment: .production,
+                                            deviceKeyHash: Data(SHA256.hash(data: phone.publicKey.x963Representation)), issuedAt: seconds)
+        destination.alerts = true
+        return try CallGrant.signed(sealed: TokenSealer(key: sealKey).seal(destination), hubKey: (hub ?? self.hub).publicKey.x963Representation,
+                                    expiresAt: seconds + expiresIn, alerts: true, by: phone)
+    }
+
+    func alert(_ grant: CallGrant? = nil, id: UUID = UUID(), secondsLeft: Int = 86_400, collapse: Data = Data(repeating: 7, count: 32),
+               at offset: Int64 = 0, signer: P256.Signing.PrivateKey? = nil) throws -> Data {
+        try JSONEncoder().encode(PushAlertRequest.signed(
+            grant: grant ?? alertGrant(), id: id, secondsLeft: secondsLeft, collapse: collapse, timestamp: seconds + offset,
+            blob: Data("encrypted chat".utf8), by: signer ?? hub))
     }
 
     func result(_ response: PushHTTPResponse) throws -> PushRingResult {

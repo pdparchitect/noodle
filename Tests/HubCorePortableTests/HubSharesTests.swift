@@ -28,6 +28,47 @@ import XCTest
         return (bots, repository, owner, agent)
     }
 
+    /// A paired device shows a pause as the Hub words it, so the reason has to change there too. What to sign in to is its owner's.
+    func testADeviceIsToldWhenABotPausedOnUsageIsSignedOut() async throws {
+        let hub = try TestHub(self)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let owner = try hub.access.addUser(named: "Ada")
+        hub.access.move(owner, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex"), for: owner)
+        try hub.bots.start()
+        hub.runtime.checkSignIn = { _ in false }
+        let process = try XCTUnwrap(hub.processes().last)
+        process.snapshot.phase = .failed
+        process.snapshot.failure = .usageLimit
+        process.snapshot.usageResetsAt = Date().addingTimeInterval(86_400)
+        process.launch.onSnapshot(process.snapshot)
+        XCTAssertEqual(try hub.bots.bots(for: owner).first?.pause?.summary, "Paused: usage limit reached")
+        let agents = try hub.repository.loadAgents()
+        hub.runtime.reconcile(agents: agents, repository: hub.repository)
+        for _ in 0..<20 { await Task.yield() }
+        let pause = try XCTUnwrap(hub.bots.bots(for: owner).first?.pause)
+        XCTAssertEqual(pause.summary, "Paused: sign-in needed")
+        XCTAssertTrue(pause.detail?.contains("Codex") == true)
+        XCTAssertTrue(pause.kickable)
+        let agent = try XCTUnwrap(agents.first { $0.id == bot.id })
+        XCTAssertEqual(hub.bots.pause(of: agent, forOwner: false), LinkBotPause(summary: "Paused"), "A guest learns nothing of the login")
+    }
+
+    /// The Hub leaves the time to the device, which may be in another time zone, so it is said once.
+    func testASuspendedBotSaysItsTimeOnce() throws {
+        let (bots, _, _, agent) = try fixture()
+        var suspended = agent
+        suspended.suspendedUntil = Date().addingTimeInterval(3600)
+        let pause = try XCTUnwrap(bots.pause(of: suspended))
+        XCTAssertEqual(pause, LinkBotPause(summary: "Suspended", until: suspended.suspendedUntil,
+                                           detail: "Messages wait for it until then, or until you unsuspend it."))
+        XCTAssertTrue(pause.shown().hasPrefix("Suspended, resumes "), pause.shown())
+        suspended.suspendedUntil = AgentRecord.indefinitely
+        XCTAssertEqual(bots.pause(of: suspended), LinkBotPause(summary: "Suspended", detail: "Messages wait for it until you unsuspend it."))
+        XCTAssertEqual(bots.pause(of: suspended, forOwner: false)?.shown(), "Suspended")
+    }
+
     func testHubAndOwnerSeeLoginAndOnlyOwnersChatGetsTheNotice() throws {
         let hub = try TestHub(self)
         let plan = try hub.access.addPlan(named: "Family")

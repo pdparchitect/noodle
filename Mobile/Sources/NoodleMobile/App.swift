@@ -5,6 +5,7 @@ import HubLink
 import Intents
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 struct NoodleMobileApp: App {
@@ -101,6 +102,13 @@ struct NoodleMobileApp: App {
                 guard phase == .active else { return }
                 // Nobody is asked until there is a Hub to hear from.
                 let allowed = hubs.hubs.isEmpty ? true : await HubNotifications.allowed(registering: delegate)
+                if !hubs.hubs.isEmpty, Bundle.main.bundleIdentifier == CallPushEnvironment.servedBundleID {
+                    if let token = delegate.token, allowed {
+                        CallPushes.shared.alertToken = .token(token)
+                    } else if await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied {
+                        CallPushes.shared.alertToken = .notAllowed
+                    }
+                }
                 await notifications.register(hubs.hubs, allowed: allowed)
             }
         }

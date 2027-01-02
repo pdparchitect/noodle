@@ -34,7 +34,21 @@ public struct PushLimits: Sendable {
     /// Rings per minute from one Hub to one phone, below the phone's own limit, so one Hub cannot use up
     /// a phone's rings for the others.
     public var ringsPerHubPerDevicePerMinute = 2.0
-    /// Registrations per minute from one address (an IPv4 address or an IPv6 /64).
+    /// The longest APNs may keep an alert for a phone it cannot reach.
+    public var longestAlert = 86_400
+    /// Alerts per minute from one address, apart from its rings, as a server alerts all its people's phones.
+    public var alertsPerAddressPerMinute = 120.0
+    /// Alerts from one Hub to one phone: never more than 30 in an hour, at most 10 of them at once.
+    public var alertsPerHubPerDevicePerHour = 20.0
+    public var alertBurstPerHubPerDevice = 10.0
+    /// Alerts to one phone from all its Hubs: never more than 90 in an hour, at most 30 at once.
+    public var alertsPerDevicePerHour = 60.0
+    public var alertBurstPerDevice = 30.0
+    /// How many Hubs one phone, and the phones at one address, can have left at a time. With the address's limit on
+    /// requests, nobody fills the memory for everyone.
+    public var revocationsPerDevice = 20
+    public var revocationsPerAddress = 100
+    /// Registrations per minute from one address (an IPv4 address or an IPv6 /64), notes of Hubs left included.
     public var registrationsPerAddressPerMinute = 10.0
     /// The most keys each rate limit and the call memory track; the least recently used go first.
     public var trackedKeys = 10_000

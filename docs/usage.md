@@ -252,6 +252,12 @@ at most three waiting at once, and after twelve in a row it waits until someone
 writes to it. Ask a bot to do something on a schedule, such as a report every
 weekday at nine, and it can set a repeating wake-up that keeps coming back until
 it cancels it, at most once every five minutes.
+
+Once a day, an idle bot also looks through its tasks that haven't changed for two
+days, and finishes or drops the ones that no longer hold. Bots without such tasks
+aren't woken. Choose another interval or turn it off with **Review old tasks** in
+**Settings → Bots**.
+
 Noodle also attempts to resume interrupted work after a restart. Startup errors
 and **Kick** appear beside the affected bot in **Settings → Harness**. Kick is also
 available from the bot's sidebar menu; review any recovery confirmation first.

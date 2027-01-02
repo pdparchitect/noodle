@@ -52,7 +52,11 @@ final class NoodleStore {
         }
     }
 
-    private(set) var agents: [AgentRecord] = []
+    private(set) var agents: [AgentRecord] = [] {
+        didSet { agentsByID = Dictionary(agents.map { ($0.id, $0) }) { first, _ in first } }
+    }
+    /// The same, to find a chat's bots without going through all of them, which every row of the sidebar does.
+    private(set) var agentsByID: [UUID: AgentRecord] = [:]
     /// Each bot's tasks here, as it keeps them through Messenger.
     private(set) var tasksByAgent: [UUID: [AgentTask]] = [:]
     /// The bots' calls held for the person's approval.
@@ -940,12 +944,16 @@ final class NoodleStore {
 
     struct SidebarSections {
         var unread: [BotConversation], pinned: [Pinned], bots: [BotConversation], groups: [BotConversation]
+        /// Out of the way at the end, while the person hides them.
+        var suspended: [BotConversation] = []
     }
 
     /// Pins always sit on top, in their order, whatever the order; the rest come
     /// newest message first. An Unread section takes the unread ones out of the others until they are read.
-    func sidebarSections(_ order: ConversationOrder) -> SidebarSections {
-        let listed = filteredConversations, byID = Dictionary(listed.map { ($0.id, $0) }) { first, _ in first }
+    func sidebarSections(_ order: ConversationOrder, hidesSuspended: Bool = false) -> SidebarSections {
+        let suspended = hidesSuspended ? filteredConversations.filter { hidesAsSuspended($0) } : []
+        let hidden = Set(suspended.map(\.id))
+        let listed = filteredConversations.filter { !hidden.contains($0.id) }, byID = Dictionary(listed.map { ($0.id, $0) }) { first, _ in first }
         // The Library is asked only for pins that are no conversation.
         var listings: [CustomSpace.Member: LibraryListing]?
         let pinned = shownPins.compactMap { pin -> Pinned? in
@@ -961,8 +969,16 @@ final class NoodleStore {
             unread: sections.unread,
             pinned: pinned,
             bots: sections.rest.filter { $0.kind == .direct },
-            groups: sections.rest.filter { $0.kind == .group }
+            groups: sections.rest.filter { $0.kind == .group },
+            suspended: suspended.sorted { lastMessageDate(of: $0) > lastMessageDate(of: $1) }
         )
+    }
+
+    /// A new message brings one back, also in a muted group.
+    private func hidesAsSuspended(_ conversation: BotConversation) -> Bool {
+        let suspended = SuspendedChats.allSuspended(participants(for: conversation), expected: conversation.participantIDs.count,
+                                                    archived: { $0.archivedAt != nil }, indefinitely: \.isSuspendedIndefinitely)
+        return SuspendedChats.hides(suspended, enabled: true, unread: hasUnreadMessages(in: conversation))
     }
 
     func lastMessageDate(of conversation: BotConversation) -> Date {
@@ -1278,7 +1294,7 @@ final class NoodleStore {
     /// A group is archived itself; a bot's direct conversation follows its bot.
     /// Views may hold an older copy, so the current one decides.
     func isArchived(_ conversation: BotConversation) -> Bool {
-        current(conversation).isArchived(among: agents)
+        current(conversation).isArchived { agentsByID[$0] }
     }
 
     func activeParticipants(for conversation: BotConversation) -> [AgentRecord] {
@@ -1286,7 +1302,7 @@ final class NoodleStore {
     }
 
     func shownParticipants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.shownParticipants(among: agents)
+        conversation.shownParticipants { agentsByID[$0] }
     }
 
     /// Why nothing can be sent here, shown in place of the composer's prompt.
@@ -1460,6 +1476,13 @@ final class NoodleStore {
                     self.runtime.notify(self.agents.filter { ids.contains($0.id) }, repository: self.repository)
                 }
                 mirror.hosting.phase = { [weak self] in self?.runtime.snapshot(for: $0).phase }
+                mirror.hosting.questions = { [weak self] in
+                    (self?.applets.permissionQuestions ?? []).map { LinkHostedQuestion(botID: $0.agentID, question: LinkNoodletPermission($0)) }
+                }
+                mirror.hosting.answerQuestion = { [weak self] in
+                    guard let self else { throw LinkError("Noodle is quitting.") }
+                    try await self.applets.answerPermission(bot: $0.botID, question: $0.question.id, allow: $0.allow)
+                }
                 // In a Hub's group, this Mac's own bots hear what the person wrote elsewhere as if written here.
                 mirror.onGroupArrivals = { [weak self] conversationID, members, messages in
                     guard let self, let group = try? self.repository.loadConversations().first(where: { $0.id == conversationID }) else { return }
@@ -3316,7 +3339,7 @@ final class NoodleStore {
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.participants(among: agents)
+        conversation.participants { agentsByID[$0] }
     }
 
     /// Queue only local edits, after saving. A replacement reaches the Hub before the removal.
@@ -3579,6 +3602,7 @@ final class NoodleStore {
                 }
                 self.applySuspensions()
                 self.runtime.checkWakes(repository: self.repository)
+                self.runtime.checkTaskReviews(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 if !self.ringingCalls.isEmpty { self.dropCallsOfGoneBots() }
                 if self.connectsServices {

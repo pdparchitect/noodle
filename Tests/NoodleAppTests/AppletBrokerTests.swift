@@ -287,8 +287,8 @@ import XCTest
         await controller.checkIdle()
         XCTAssertEqual(handed, [[notice]])
         let sent = await recorder.requests
-        XCTAssertEqual(sent.map(\.operation), [.idle])
-        XCTAssertNil(sent.first?.owner, "Asked for the app, not for a bot")
+        XCTAssertEqual(sent.map(\.operation), [.permissionQuestions, .idle])
+        XCTAssertTrue(sent.allSatisfy { $0.owner == nil }, "Asked for the app, not for a bot")
     }
 }
 private actor ConcurrencyTracker {

@@ -473,12 +473,13 @@ struct LocalRuntimeTests {
         #expect(conversations.allSatisfy { source.chat($0.uuidString)?.messages.map(\.body) == ["Hello"] })
     }
 
-    @Test func personalHubRejectsSchedulesButAllowsOrdinaryGroupEdits() async throws {
+    @Test func personalHubWithoutClockRejectsSchedulesButAllowsOrdinaryGroupEdits() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let runtime = try runtime(in: folder)
         let ada = try runtime.repository.createAgent(named: "Ada")
+        runtime.hub.schedulesPersonalGroups = false
         var draft = LinkGroupDraft(name: "Temporary", botIDs: [ada.agent.id], archiveSchedule: .oneDay)
         await #expect(throws: LinkError.self) { try await runtime.createGroup(draft) }
         #expect(runtime.groups.isEmpty)
@@ -496,6 +497,49 @@ struct LocalRuntimeTests {
         draft.archiveSchedule = .never
         try await runtime.updateGroup(group, to: draft)
         #expect(runtime.groups.first?.draft.name == "Kept")
+    }
+
+    @Test func archiveChoicesPreserveSavedSecondsAndRejectInvalidDates() throws {
+        let format = GroupEditor.archiveFormat()
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try #require(format.date(from: "2098-01-01 13:30"))
+        let saved = date.addingTimeInterval(25)
+        func schedule(_ index: Int32, _ text: String = "") throws -> LinkGroupArchiveSchedule? {
+            try GroupEditor.schedule(index, text: text, original: saved, format: format)
+        }
+        #expect(try schedule(0) == LinkGroupArchiveSchedule.never)
+        #expect(try schedule(1) == .oneDay)
+        #expect(try schedule(2) == .oneWeek)
+        #expect(try schedule(3, "2098-01-01 13:30") == nil)
+        #expect(try schedule(3, "2098-01-01 13:31") == .at(date.addingTimeInterval(60)))
+        #expect(throws: LinkError.self) { try schedule(3, "2098-02-30 12:00") }
+        #expect(throws: LinkError.self) { try schedule(3, "2001-02-01 12:00") }
+    }
+
+    @Test func personalGroupArchivesOnStartupAndOldReminderCannotExtendIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        let draft = LinkGroupDraft(name: "Temporary", botIDs: [ada.agent.id], leadID: ada.agent.id,
+                                   archiveSchedule: .at(Date().addingTimeInterval(1200)))
+        let made = try await runtime.createGroup(draft)
+        let warning = try #require(made.archiveWarningID)
+        let extended = try made.extending(warning: warning, schedule: .oneWeek)
+        #expect(extended.botIDs == draft.botIDs && extended.leadID == draft.leadID)
+        try await runtime.updateGroup(made, to: extended)
+        let fresh = try #require(runtime.groups.first { $0.id == made.id })
+        #expect(fresh.archiveWarningID == nil)
+        #expect(throws: LinkError.self) { try fresh.extending(warning: warning, schedule: .never) }
+        let past = Date().addingTimeInterval(-600)
+        _ = try runtime.repository.setGroupArchiveSchedule(.at(past), conversationID: made.id, now: past.addingTimeInterval(-100))
+        runtime.hub.watch()
+        defer { runtime.hub.stopWatching() }
+        let saved = try runtime.repository.loadConversations()
+        let archived = try #require(saved.first { $0.id == made.id })
+        #expect(archived.archivedAt != nil)
+        #expect(archived.archiveAt == nil)
     }
 
     /// New Group waits for a bot, as on the Mac: it is offered once this PC or a joined Hub has one.

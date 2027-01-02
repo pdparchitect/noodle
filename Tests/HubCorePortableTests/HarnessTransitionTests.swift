@@ -58,7 +58,8 @@ import XCTest
         func notify(immediately: Bool) -> UUID { notifications += 1; return UUID() }
         func promoteNotification(_ id: UUID) {}
         func heartbeat() {}
-        func wake() {}
+        var wakes = 0
+        func wake() { wakes += 1 }
         func organize() {}
     }
     @MainActor final class Factory {
@@ -69,19 +70,22 @@ import XCTest
         }
     }
     @MainActor final class Fixture {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let clock = Clock(), factory = Factory()
+        let root: URL
+        let clock: Clock, factory = Factory()
         let defaults: UserDefaults
         let suite = "Noodle.HarnessTransitionTests.\(UUID())"
         let runtime: AgentRuntimeCoordinator
         let repository: WorkspaceRepository
         let agent: AgentRecord
-        init(allowExtended: Bool = false) throws {
+        /// `earlier` is one this continues after a restart, with its bots and time but none of its preferences.
+        init(allowExtended: Bool = false, after earlier: Fixture? = nil) throws {
+            root = earlier?.root ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            clock = earlier?.clock ?? Clock()
             defaults = UserDefaults(suiteName: suite)!
             defaults.set(allowExtended, forKey: AgentAccessConfiguration.unrestrictedAccessKey)
             repository = WorkspaceRepository(rootURL: root)
             try repository.prepare()
-            agent = try repository.createAgent(named: "James", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+            agent = try earlier?.agent ?? repository.createAgent(named: "James", harnessIdentifier: HarnessProvider.codex.rawValue).agent
             let selection = HarnessSelection()
             selection.setFallbacks([.claudeCode]); selection.setFallback(on: true)
             let factory = factory, clock = clock
@@ -289,6 +293,251 @@ import XCTest
             f.runtime.reconcile(agents: [f.agent], repository: f.repository)
             XCTAssertEqual(f.factory.processes.count, 2)
         }
+    }
+
+    /// A bot paused on `limit` whose login `signedIn` answers for, counting how often it is asked.
+    @MainActor private final class Login {
+        var signedIn: Bool? = true
+        var asked = 0
+    }
+    private func pausedOnUsage(reset: TimeInterval = 3 * 86_400) throws -> (Fixture, Login, Process) {
+        let f = try fixture(), login = Login()
+        f.runtime.harnesses.setFallback(on: false)
+        f.runtime.checkSignIn = { _ in login.asked += 1; return login.signedIn }
+        let process = try f.start()
+        process.fail(.usageLimit, reset: f.clock.date + reset)
+        return (f, login, process)
+    }
+    private func reconcile(_ f: Fixture, _ agents: [AgentRecord]? = nil, after seconds: TimeInterval = 0) async {
+        f.clock.date += seconds
+        f.runtime.reconcile(agents: agents ?? [f.agent], repository: f.repository)
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// Nobody gets usage back on a login that is signed out, so the pause says what the person can do about it.
+    func testSignedOutDuringAUsagePauseAsksForASignIn() async throws {
+        let (f, login, process) = try pausedOnUsage()
+        var announced: [UUID] = []
+        f.runtime.onSignInRequired = { announced.append($0) }
+        let limit = f.runtime.snapshot(for: f.agent.id)
+        await reconcile(f)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "Signed in: it waits for its usage")
+        login.signedIn = nil
+        await reconcile(f, after: 11 * 60)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "No answer changes nothing")
+        login.signedIn = false
+        await reconcile(f, after: 11 * 60)
+        let paused = f.runtime.snapshot(for: f.agent.id)
+        XCTAssertEqual(paused.failure, .authenticationRequired)
+        XCTAssertEqual(paused.pauseSummary, "Paused: sign-in needed")
+        XCTAssertEqual(announced, [f.agent.id])
+        XCTAssertNotNil(f.runtime.signInRequest(agent: f.agent))
+        f.runtime.refresh(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), paused, "Reading the bots again keeps the reason")
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertTrue(f.factory.processes.last === process, "No turn and no start is spent on asking")
+    }
+
+    func testSigningInDuringAUsagePauseReturnsToTheLimitUntilItsReset() async throws {
+        for inSettings in [true, false] {
+            let (f, login, _) = try pausedOnUsage()
+            var paused = 0, signIns = 0
+            f.runtime.onPaused = { _ in paused += 1 }
+            f.runtime.onSignInRequired = { _ in signIns += 1 }
+            let limit = f.runtime.snapshot(for: f.agent.id)
+            login.signedIn = false
+            await reconcile(f)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, .authenticationRequired)
+            login.signedIn = true
+            if inSettings {
+                f.runtime.retryAfterSignIn(provider: .codex, profile: nil, agents: [f.agent], repository: f.repository)
+            } else { await reconcile(f, after: 3 * 60) }
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "Its usage is not back, and it says when it will be")
+            XCTAssertEqual(f.factory.processes.count, 1)
+            XCTAssertEqual(paused, 0, "The limit was announced when it paused")
+            login.signedIn = false
+            await reconcile(f, after: 11 * 60)
+            XCTAssertEqual(signIns, 2, "Signed out once more, the person is told once more")
+            login.signedIn = true
+            await reconcile(f, after: 3 * 60)
+            await reconcile(f, after: 3 * 86_400)
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    func testSigningInOnceTheUsageIsBackStartsTheBot() async throws {
+        for inSettings in [true, false] {
+            let (f, login, _) = try pausedOnUsage(reset: 3600)
+            login.signedIn = false
+            await reconcile(f)
+            await reconcile(f, after: 2 * 3600)
+            XCTAssertEqual(f.factory.processes.count, 1, "Its usage is back, but it is still signed out")
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, .authenticationRequired)
+            login.signedIn = true
+            if inSettings {
+                f.runtime.retryAfterSignIn(provider: .codex, profile: nil, agents: [f.agent], repository: f.repository)
+            } else { await reconcile(f, after: 3 * 60) }
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    /// Asking runs the harness's own command, so bots that share a login share the answer.
+    func testBotsPausedOnOneLoginAskAboutItOnceInAWhile() async throws {
+        let (f, login, _) = try pausedOnUsage()
+        let other = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        f.runtime.start(agent: other, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).fail(.usageLimit, reset: f.clock.date + 86_400)
+        for _ in 1...5 { await reconcile(f, [f.agent, other], after: 60) }
+        XCTAssertEqual(login.asked, 1)
+        login.signedIn = false
+        await reconcile(f, [f.agent, other], after: 10 * 60)
+        XCTAssertEqual(login.asked, 2)
+        for agent in [f.agent, other] {
+            XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+        }
+    }
+
+    /// With both logins signed out, either sign-in lets the bot go on.
+    func testSigningInToTheFallbackStillContinuesABotWhoseOwnLoginIsSignedOutToo() async throws {
+        let f = try fixture()
+        f.runtime.checkSignIn = { _ in false }
+        try f.start().fail(.usageLimit, reset: f.clock.date + 86_400)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).pauseSummary, "Paused: Claude Code needs sign-in · usage limit reached")
+        await reconcile(f)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).pauseSummary, "Paused: sign-in needed")
+        f.runtime.checkSignIn = { $0.provider == .claudeCode }
+        f.runtime.retryAfterSignIn(provider: .claudeCode, profile: nil, agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+    }
+
+    /// Claude Code 2.1's own words for a login that ended, none of which is the plan's limit.
+    func testClaudeWordsForAnEndedLoginAreASignInFailure() {
+        for text in ["OAuth token revoked", "OAuth token has been revoked", "OAuth access token has been revoked", "Login expired",
+                     "API Error: 401 Invalid authentication credentials"] {
+            XCTAssertTrue(ClaudeProtocol.isAuthenticationFailure(text), text)
+            XCTAssertFalse(ClaudeProtocol.isUsageLimit(text), text)
+        }
+        XCTAssertFalse(ClaudeProtocol.isAuthenticationFailure(
+            "You've hit your limit. For additional usage, run /login to switch to an API usage-billed account."))
+    }
+
+    /// Passes the time, then lets whatever that started finish: until `processes` have had `wakes` in all, or for a moment
+    /// where nothing more is expected.
+    private func reviewTasks(_ f: Fixture, after seconds: TimeInterval, until wakes: Int = 0, of processes: Process...) async throws {
+        f.clock.date += seconds
+        f.runtime.checkTaskReviews(repository: f.repository)
+        // Tasks and wakes are read and written off the main thread, which takes longer on a busy machine.
+        for step in 0..<500 {
+            try await Task.sleep(for: .milliseconds(10))
+            f.runtime.checkWakes(repository: f.repository)
+            if step >= 15, processes.reduce(0, { $0 + $1.wakes }) >= wakes { break }
+        }
+    }
+    private func idleBot(_ f: Fixture) async throws -> Process {
+        let process = try f.start()
+        process.canReceiveHeartbeat = true
+        try await reviewTasks(f, after: 0)
+        return process
+    }
+
+    func testAnIdleBotReviewsItsOldTasksAtMostOnceADay() async throws {
+        let f = try fixture(), process = try await idleBot(f), id = f.agent.id, made = f.clock.date
+        f.runtime.configureHeartbeats(enabled: false)
+        let old = try f.repository.addTask(agentID: id, title: "Find a venue", now: made)
+        let kept = try f.repository.addTask(agentID: id, title: "Watch the build", now: made)
+        try await reviewTasks(f, after: 86_400)
+        XCTAssertEqual(process.wakes, 0, "Nothing is old yet, so no turn is spent")
+        let fresh = try f.repository.addTask(agentID: id, title: "Book the train", now: f.clock.date)
+        try await reviewTasks(f, after: 86_400, until: 1, of: process)
+        XCTAssertEqual(process.wakes, 1)
+        let notes = try f.repository.listWakes(agentID: id).due.map(\.note)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(notes[0].contains("- \(old.id): Find a venue (open, unchanged for 2 days)"), notes[0])
+        XCTAssertTrue(notes[0].contains(kept.id.uuidString))
+        XCTAssertFalse(notes[0].contains(fresh.id.uuidString))
+        _ = try f.repository.updateTask(agentID: id, id: old.id, state: .dropped, now: f.clock.date)
+        for _ in 1...4 { try await reviewTasks(f, after: 5 * 3600) }
+        XCTAssertEqual(process.wakes, 1, "One review a day")
+        try await reviewTasks(f, after: 5 * 3600, until: 2, of: process)
+        XCTAssertEqual(process.wakes, 2)
+        let second = try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note)
+        XCTAssertTrue(second.contains(fresh.id.uuidString))
+        XCTAssertFalse(second.contains(kept.id.uuidString), "Looked at and kept, it waits as long as an old one again")
+        try await reviewTasks(f, after: 86_400, until: 3, of: process)
+        XCTAssertTrue(try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note).contains(kept.id.uuidString))
+    }
+
+    /// A server that restarts often must not spend a turn on the same tasks each time.
+    func testARestartBringsNoSecondReviewTheSameDay() async throws {
+        let f = try fixture(), process = try await idleBot(f)
+        _ = try f.repository.addTask(agentID: f.agent.id, title: "Find a venue", now: f.clock.date)
+        try await reviewTasks(f, after: 2 * 86_400, until: 1, of: process)
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: f.agent.id).due.count, 1, "Read, or the note would come again")
+        f.runtime.stopAll(); process.finishStop(true)
+
+        let again = try Fixture(after: f)
+        addTeardownBlock { @MainActor in again.cleanUp() }
+        let next = try await idleBot(again)
+        for _ in 1...3 { try await reviewTasks(again, after: 3600) }
+        XCTAssertEqual(next.wakes, 0)
+        try await reviewTasks(again, after: 2 * 86_400, until: 1, of: next)
+        XCTAssertEqual(next.wakes, 1, "Due again once as old as before")
+    }
+
+    func testABusyBotAndOneTurnedOffGetNoReview() async throws {
+        let f = try fixture(), process = try await idleBot(f)
+        _ = try f.repository.addTask(agentID: f.agent.id, title: "Find a venue", now: f.clock.date)
+        f.runtime.configureTaskReviews(everyDays: 0)
+        try await reviewTasks(f, after: 3 * 86_400)
+        XCTAssertEqual(process.wakes, 0)
+        f.runtime.configureTaskReviews(everyDays: 1)
+        process.canReceiveHeartbeat = false
+        try await reviewTasks(f, after: 600)
+        XCTAssertEqual(process.wakes, 0)
+        process.snapshot.phase = .working; process.launch.onSnapshot(process.snapshot)
+        process.snapshot.phase = .ready; process.launch.onSnapshot(process.snapshot)
+        process.canReceiveHeartbeat = true
+        try await reviewTasks(f, after: 600)
+        XCTAssertEqual(process.wakes, 0, "It answered someone ten minutes ago")
+        try await reviewTasks(f, after: 1800, until: 1, of: process)
+        XCTAssertEqual(process.wakes, 1)
+    }
+
+    func testBotsReviewTheirTasksOneAtATime() async throws {
+        let f = try fixture(), first = try await idleBot(f)
+        let other = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        f.runtime.start(agent: other, repository: f.repository)
+        let second = try XCTUnwrap(f.factory.processes.last)
+        second.canReceiveHeartbeat = true
+        for id in [f.agent.id, other.id] { _ = try f.repository.addTask(agentID: id, title: "Find a venue", now: f.clock.date) }
+        try await reviewTasks(f, after: 2 * 86_400, until: 1, of: first, second)
+        XCTAssertEqual(first.wakes + second.wakes, 1)
+        try await reviewTasks(f, after: 60, until: 1, of: first, second)
+        XCTAssertEqual(first.wakes + second.wakes, 1)
+        try await reviewTasks(f, after: 5 * 60, until: 2, of: first, second)
+        XCTAssertEqual([first.wakes, second.wakes], [1, 1])
+    }
+
+    func testAReviewSaysWhomATaskWaitsFor() throws {
+        let f = try fixture(), id = f.agent.id, made = f.clock.date
+        let ada = try f.repository.createAgent(named: "Ada").agent, bob = try f.repository.createAgent(named: "Bob").agent
+        for (title, author) in [("Pick a date", .user), ("Ask Ada", .agent(ada.id)), ("Ask Bob", .agent(bob.id))] as [(String, MessageAuthor)] {
+            let task = try f.repository.addTask(agentID: id, title: title, now: made)
+            _ = try f.repository.updateTask(agentID: id, id: task.id, state: .waiting, waitingOn: author, now: made)
+        }
+        _ = try f.repository.setAgentArchived(true, agentID: bob.id)
+        let review = try XCTUnwrap(f.repository.taskReview(of: [ada.id, id], reviewed: [:], now: made + 5 * 86_400))
+        XCTAssertEqual(review.agentID, id, "Ada has no tasks")
+        XCTAssertEqual(review.taskIDs.count, 3)
+        XCTAssertTrue(review.note.contains("Pick a date (waiting on your user, unchanged for 5 days)"), review.note)
+        XCTAssertTrue(review.note.contains("Ask Ada (waiting on Ada, unchanged for 5 days)"))
+        XCTAssertTrue(review.note.contains("Ask Bob (waiting on Bob, who is archived, unchanged for 5 days)"))
+        XCTAssertNil(f.repository.taskReview(of: [id], reviewed: Dictionary(uniqueKeysWithValues: review.taskIDs.map { ($0, made + 4 * 86_400) }),
+                                             now: made + 5 * 86_400))
     }
 
     func testPrimaryReturnDoesNotOverrideAPausedSafetyStop() throws {

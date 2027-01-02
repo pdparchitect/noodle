@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import NoodleCore
+@testable import NoodleCore
 import XCTest
 
 final class LocalWorkspaceTests: XCTestCase {
@@ -29,6 +29,95 @@ final class LocalWorkspaceTests: XCTestCase {
         drafts.clear(local)
         writer.flush()
         XCTAssertTrue(ConversationDrafts(repository: repository)[local].isEmpty)
+    }
+
+    /// Every listing asks for each bot's tasks and held calls, so they must not go through all conversations each time.
+    func testTasksAndHeldCallsLookOnlyAtTheirOwnConversations() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let made = WorkspaceRepository(rootURL: root)
+        try made.prepare()
+        let alfred = try made.createAgent(named: "Alfred").agent, oscar = try made.createAgent(named: "Oscar").agent
+        let groups = try ["Offsite", "House"].map {
+            try made.createGroup(named: $0, participantIDs: [alfred.id, oscar.id], existingAgents: [alfred, oscar])
+        }
+        for group in groups {
+            _ = try made.addTask(agentID: alfred.id, title: "Venue", conversationID: group.id)
+            _ = try made.addApproval(AgentApprovalRequest(agentID: alfred.id, conversationID: group.id, provider: "mail", providerTitle: "Mail",
+                                                          tool: "send", input: "{}", reason: "To book it"))
+        }
+        let repository = WorkspaceRepository(rootURL: root)
+        for id in [alfred.id, oscar.id] {
+            XCTAssertEqual(try repository.currentTasks(agentID: id).count, id == alfred.id ? 2 : 0)
+            XCTAssertEqual(try repository.currentApprovals(agentID: id).count, id == alfred.id ? 2 : 0)
+        }
+        XCTAssertEqual(repository.conversationRecords.reads, 0)
+        try repository.deleteConversation(id: groups[0].id)
+        XCTAssertEqual(try repository.currentTasks(agentID: alfred.id).map(\.conversationID), [groups[1].id])
+        XCTAssertEqual(try repository.currentApprovals(agentID: alfred.id).map(\.conversationID), [groups[1].id])
+    }
+
+    /// Messenger and other programs write these files too, so what is remembered must give way at once.
+    func testWhatListingsAskOfEachBotIsReadAgainOnlyOnceItChanged() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let elsewhere = WorkspaceRepository(rootURL: root), now = Date(timeIntervalSince1970: 2_000_000_000)
+        try elsewhere.prepare()
+        let alfred = try elsewhere.createAgent(named: "Alfred", backstory: "Runs the house").agent
+        let venue = try elsewhere.addTask(agentID: alfred.id, title: "Venue", now: now)
+        let call = try elsewhere.addApproval(AgentApprovalRequest(agentID: alfred.id, conversationID: nil, provider: "mail", providerTitle: "Mail",
+                                                                  tool: "send", input: "{}", reason: "To book it"), now: now)
+        let repository = WorkspaceRepository(rootURL: root)
+        for _ in 1...3 {
+            XCTAssertEqual(try repository.loadAgents().map(\.id), [alfred.id])
+            XCTAssertEqual(try repository.loadAgentBackstory(alfred), "Runs the house")
+            XCTAssertNil(try repository.loadAgentVoice(alfred))
+            XCTAssertEqual(try repository.currentTasks(agentID: alfred.id, now: now), [venue])
+            XCTAssertEqual(try repository.currentApprovals(agentID: alfred.id, now: now), [call])
+        }
+        XCTAssertEqual(repository.configurationRecords.reads, 1)
+        XCTAssertEqual(repository.taskRecords.reads, 1)
+        XCTAssertEqual(repository.approvalRecords.reads, 1)
+
+        try elsewhere.updateAgentVoice(alfred, voice: "marin")
+        _ = try elsewhere.updateTask(agentID: alfred.id, id: venue.id, state: .done, now: now)
+        _ = try elsewhere.withdrawApproval(agentID: alfred.id, id: call.id, now: now)
+        XCTAssertEqual(try repository.loadAgentVoice(alfred), "marin")
+        XCTAssertEqual(try repository.currentTasks(agentID: alfred.id, now: now).map(\.state), [.done])
+        XCTAssertEqual(try repository.currentApprovals(agentID: alfred.id, now: now).map(\.state), [.withdrawn])
+
+        let later = now.addingTimeInterval(30 * 86_400)
+        XCTAssertTrue(try repository.currentTasks(agentID: alfred.id, now: later).isEmpty, "Finished ones are still cleared")
+        XCTAssertTrue(try repository.currentApprovals(agentID: alfred.id, now: later).isEmpty)
+        XCTAssertTrue(try elsewhere.loadTasks(agentID: alfred.id).isEmpty, "And not only from memory")
+    }
+
+    func testAChangeTheCacheMissedSurvivesTheNextWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root), elsewhere = WorkspaceRepository(rootURL: root)
+        try repository.prepare()
+        let alfred = try repository.createAgent(named: "Alfred").agent
+        func request(_ tool: String) -> AgentApprovalRequest {
+            AgentApprovalRequest(agentID: alfred.id, conversationID: nil, provider: "mail", providerTitle: "Mail", tool: tool, input: "{}", reason: "To book it")
+        }
+        let venue = try repository.addTask(agentID: alfred.id, title: "Venue")
+        let call = try repository.addApproval(request("send"))
+        let train = try elsewhere.addTask(agentID: alfred.id, title: "Train")
+        _ = try elsewhere.claimApproval(agentID: alfred.id, id: call.id, approve: false, by: "Ada")
+
+        // As if both files still looked unchanged: what is remembered is old, under the stamp they have now.
+        let package = repository.storage(for: alfred.id).package.path
+        let tasks = package + "/tasks.json", approvals = package + "/approvals.json"
+        repository.taskRecords.store([venue], at: tasks, stamp: try XCTUnwrap(FileRecordCache<[AgentTask]>.stamp(directories: [], files: [tasks])))
+        repository.approvalRecords.store([call], at: approvals, stamp: try XCTUnwrap(FileRecordCache<[AgentApproval]>.stamp(directories: [], files: [approvals])))
+        XCTAssertEqual(try repository.loadTasks(agentID: alfred.id), [venue], "The cache is behind")
+        XCTAssertEqual(try repository.loadApprovals(agentID: alfred.id).map(\.state), [.pending])
+
+        let hotel = try repository.addTask(agentID: alfred.id, title: "Hotel")
+        _ = try repository.addApproval(request("delete"))
+        XCTAssertEqual(try elsewhere.loadTasks(agentID: alfred.id).map(\.id), [venue.id, train.id, hotel.id])
+        XCTAssertEqual(try elsewhere.loadApprovals(agentID: alfred.id).map(\.state), [.declined, .pending], "Declined stays declined")
     }
 
     func testDraftAbsenceRestartsAfterChatReturns() throws {

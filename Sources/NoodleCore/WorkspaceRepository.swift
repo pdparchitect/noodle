@@ -116,7 +116,7 @@ public struct GroupArchiveCheck: Sendable {
 extension BotConversation {
     public var archiveNotice: String {
         guard let archiveAt else { return "This group will no longer archive automatically." }
-        return "This group will archive automatically at \(ToolDates.string(archiveAt))."
+        return "This group will archive automatically on \(ToolDates.readable(archiveAt))."
     }
 }
 
@@ -166,6 +166,10 @@ public struct WorkspaceRepository: Sendable {
     public let handlesToolRequests: Bool
     let agentRecords = FileRecordCache<AgentRecord>()
     let conversationRecords = FileRecordCache<BotConversation>()
+    /// Each bot's agent.json, tasks and held calls, which every listing of the bots asks for.
+    let configurationRecords = FileRecordCache<AgentConfiguration>()
+    let taskRecords = FileRecordCache<[AgentTask]>()
+    let approvalRecords = FileRecordCache<[AgentApproval]>()
     let attachmentRecords = FileRecordCache<ConversationAttachment>()
     let transcriptReads = TranscriptReads()
 
@@ -283,6 +287,16 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("agent-locations.json")
     }
 
+    /// When each bot last got a review of its tasks, and each task was last in one. Beside the bots rather than in the app's
+    /// preferences, which a server whose account has no home folder cannot keep.
+    public func loadTaskReviewDates() -> [UUID: Date] { (try? read([UUID: Date].self, from: taskReviewsURL)) ?? [:] }
+
+    public func saveTaskReviewDates(_ dates: [UUID: Date]) throws { try write(dates, to: taskReviewsURL) }
+
+    private var taskReviewsURL: URL {
+        rootURL.appendingPathComponent("task-reviews.json")
+    }
+
     /// The groups' own notification levels, without those of conversations deleted, which are dropped and saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
     /// yet. `notificationsChanged` says whether any were dropped, for whoever mirrors them.
     public func keptConversationSettings(of known: Set<UUID>? = nil) throws -> KeptConversationSettings {
@@ -313,6 +327,11 @@ public struct WorkspaceRepository: Sendable {
 
     public func conversationDirectory(id: UUID) -> URL {
         conversationsURL.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+    }
+
+    /// Whether the conversation is still there, without reading any. Its folder says so even while its file is replaced.
+    func hasConversation(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: conversationDirectory(id: id).path)
     }
 
     public func attachmentsDirectory(conversationID: UUID) -> URL {
@@ -578,8 +597,14 @@ public struct WorkspaceRepository: Sendable {
         return true
     }
 
+    /// For what listings show. What a bot is allowed is always read from its file.
+    private func configuration(_ layout: AgentStorageLayout) throws -> AgentConfiguration {
+        try configurationRecords.value(ofFile: layout.configuration.path) { try AgentConfiguration.load(from: layout) }
+            ?? AgentConfiguration.load(from: layout)
+    }
+
     public func loadAgentBackstory(_ agent: AgentRecord) throws -> String {
-        try AgentConfiguration.load(from: storage(for: agent.id)).requireBackstory()
+        try configuration(storage(for: agent.id)).requireBackstory()
     }
 
     public func loadAgentPreferences(_ agent: AgentRecord) throws -> String {
@@ -624,7 +649,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     public func loadAgentHarnessProfile(_ agent: AgentRecord) throws -> UUID? {
-        try AgentConfiguration.load(from: storage(for: agent.id)).harnessProfile
+        try configuration(storage(for: agent.id)).harnessProfile
     }
 
     public func updateAgentHarnessProfile(_ agent: AgentRecord, profile: UUID?) throws {
@@ -635,7 +660,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     public func loadAgentVoice(_ agent: AgentRecord) throws -> String? {
-        try AgentConfiguration.load(from: storage(for: agent.id)).voice
+        try configuration(storage(for: agent.id)).voice
     }
 
     public func updateAgentVoice(_ agent: AgentRecord, voice: String?) throws {
@@ -748,8 +773,10 @@ public struct WorkspaceRepository: Sendable {
     /// untouched with why, so one bot never keeps the others from loading.
     public func loadAgentsSettingAside() throws -> (agents: [AgentRecord], setAside: [SetAsideAgent]) {
         try prepare()
-        let packages = try FileManager.default.contentsOfDirectory(at: agentsURL, includingPropertiesForKeys: nil,
-                                                                   options: [.skipsHiddenFiles])
+        // Named as `storage(for:)` names them: a listing may spell out a link on the way, such as /var, and the caches below
+        // would take the two for different files.
+        let packages = try FileManager.default.contentsOfDirectory(at: agentsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .map { agentsURL.appendingPathComponent($0.lastPathComponent, isDirectory: true) }
         var agents: [AgentRecord] = []
         var setAside: [SetAsideAgent] = []
         let root = rootURL.path, parent = agentsURL.path
@@ -771,7 +798,7 @@ public struct WorkspaceRepository: Sendable {
                 agentRecords.read()
                 try layout.restoreMissingFolders()
                 try layout.validate()
-                let configuration = try AgentConfiguration.load(from: layout)
+                let configuration = try configuration(layout)
                 _ = try configuration.requireBackstory()
                 if let stamp { agentRecords.store(configuration.agent, at: package, stamp: stamp) }
                 agents.append(configuration.agent)
@@ -783,7 +810,11 @@ public struct WorkspaceRepository: Sendable {
                                               helpURL: (error as? AgentStorageError)?.helpURL))
             }
         }
-        agentRecords.keep(packages.map(\.path))
+        let kept = packages.map(\.path)
+        agentRecords.keep(kept)
+        configurationRecords.keep(kept.map { $0 + "/agent.json" })
+        taskRecords.keep(kept.map { $0 + "/tasks.json" })
+        approvalRecords.keep(kept.map { $0 + "/approvals.json" })
         return (agents.sorted { $0.createdAt < $1.createdAt },
                 setAside.sorted { ($0.displayName ?? "", $0.id?.uuidString ?? "") < ($1.displayName ?? "", $1.id?.uuidString ?? "") })
     }
@@ -1431,7 +1462,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     /// One conversation, without reading the others.
-    func loadConversation(id: UUID) throws -> BotConversation {
+    package func loadConversation(id: UUID) throws -> BotConversation {
         let file = conversationDirectory(id: id).appendingPathComponent("conversation.json")
         guard FileManager.default.fileExists(atPath: file.path) else { throw WorkspaceError.missingConversation(id) }
         let conversation = try read(BotConversation.self, from: file)
@@ -2376,9 +2407,7 @@ public struct WorkspaceRepository: Sendable {
         interrupt: Bool = false
     ) throws -> ChatMessage {
         let text = try validatedName(body)
-        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
-            throw WorkspaceError.missingConversation(conversationID)
-        }
+        let conversation = try loadConversation(id: conversationID)
         try requireActive(conversation)
         var message = ChatMessage(
             id: id,
@@ -2581,6 +2610,16 @@ final class FileRecordCache<Value: Sendable>: @unchecked Sendable {
 
     func store(_ value: Value, at folder: String, stamp: [Int64]) {
         lock.withLock { records[folder] = (stamp, value) }
+    }
+
+    /// What `load` makes of a file, asked again only once the file changed; nil when there is none.
+    func value(ofFile path: String, load: () throws -> Value) rethrows -> Value? {
+        guard let stamp = Self.stamp(directories: [], files: [path]) else { return nil }
+        if let known = value(at: path, stamp: stamp) { return known }
+        read()
+        let value = try load()
+        store(value, at: path, stamp: stamp)
+        return value
     }
 
     /// A stamp that depends on what was read, taken again from the remembered copy.

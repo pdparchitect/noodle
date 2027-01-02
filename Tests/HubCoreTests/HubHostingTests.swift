@@ -661,4 +661,78 @@ import XCTest
         XCTAssertEqual(mirror.localAgentIDs, [])
         XCTAssertEqual(try f.local.loadAgents().map(\.id), [f.alfred.id])
     }
+
+    /// A question one of this Mac's bots asks reaches its owner's phone through the Hub, and the answer there is carried
+    /// out here once, while the question is open.
+    func testTheOwnerAnswersAQuestionFromThisMacOnAPhone() async throws {
+        let f = try await fixture()
+        let ada = try XCTUnwrap(f.hub.access.users.first { $0.name == "Ada" })
+        let phone = HubPairing(directory: f.folder.appendingPathComponent("Phone"), deviceName: "Phone")
+        await phone.join(try f.link.invite(ada).url().absoluteString)
+        let hosting = f.hosting(), camera = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "Camera", macOnly: false)
+        var open = [LinkHostedQuestion(botID: f.alfred.id, question: camera), LinkHostedQuestion(botID: UUID(), question: camera)]
+        var carriedOut: [Bool] = []
+        hosting.questions = { open }
+        hosting.answerQuestion = { decision in carriedOut.append(decision.allow); open = [] }
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        let events = try await f.mac.subscribe()
+        let following = Task { for try await event in events { if case .hostedDecision(let decision) = event { await hosting.decide(decision) } } }
+        addTeardownBlock { following.cancel() }
+        guard case .status = try await f.mac.request(.status) else { return XCTFail("no status") }
+        hosting.isConnected = true
+        try hosting.setPassesQuestions(true)
+        await hosting.step()
+        XCTAssertNil(hosting.error)
+        guard case .hostedMembers(let members) = try await phone.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(members.map(\.permissionQuestions), [[camera]], "Only of bots kept on the Hub")
+        let allow = LinkRequest.decideNoodletPermission(botID: f.alfred.id, questionID: camera.id, allow: true)
+        let answer = try await phone.request(allow)
+        XCTAssertEqual(answer, .done)
+        let again = try await phone.request(allow)
+        XCTAssertEqual(again, .alreadyAnswered)
+        XCTAssertEqual(carriedOut, [true])
+
+        // What the person saw must be what is still asked, and in time.
+        open = [LinkHostedQuestion(botID: f.alfred.id, question: camera)]
+        let other = LinkNoodletPermission(id: camera.id, title: "Clouds", text: "Microphone", macOnly: false)
+        await hosting.decide(LinkHostedDecision(botID: f.alfred.id, question: other, allow: true, secondsLeft: 15))
+        await hosting.decide(LinkHostedDecision(botID: f.alfred.id, question: camera, allow: true, secondsLeft: 0))
+        XCTAssertEqual(carriedOut, [true])
+
+        // Turned off, it takes back what the Hub shows.
+        await hosting.step()
+        try hosting.setPassesQuestions(false)
+        await hosting.step()
+        guard case .hostedMembers(let after) = try await phone.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(after.map(\.permissionQuestions), [nil])
+    }
+
+    /// Whoever runs a Hub could answer for the owner, so until they allow it on this Mac the Hub hears of no question, and
+    /// an answer it sends anyway changes nothing.
+    func testAHubAnswersNoQuestionUntilTheUserAllowsIt() async throws {
+        let f = try await fixture(), hosting = f.hosting()
+        let camera = LinkNoodletPermission(id: UUID(), title: "Clouds", text: "Camera", macOnly: false)
+        var carriedOut = 0
+        hosting.questions = { [LinkHostedQuestion(botID: f.alfred.id, question: camera)] }
+        hosting.answerQuestion = { _ in carriedOut += 1 }
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        let events = try await f.mac.subscribe()
+        let following = Task { for try await _ in events {} }
+        addTeardownBlock { following.cancel() }
+        guard case .status = try await f.mac.request(.status) else { return XCTFail("no status") }
+        hosting.isConnected = true
+        XCTAssertFalse(hosting.passesQuestions)
+        await hosting.step()
+        guard case .hostedMembers(let members) = try await f.mac.request(.hostedMembers) else { return XCTFail("no members") }
+        XCTAssertEqual(members.map(\.permissionQuestions), [nil])
+        await hosting.decide(LinkHostedDecision(botID: f.alfred.id, question: camera, allow: true, secondsLeft: 15))
+        XCTAssertEqual(carriedOut, 0)
+
+        // Kept for this Hub alone.
+        try hosting.setPassesQuestions(true)
+        XCTAssertTrue(f.hosting().passesQuestions)
+        let kept = f.folder.appendingPathComponent("answers-questions.json")
+        try JSONEncoder().encode(LinkIdentity().publicKey).write(to: kept)
+        XCTAssertFalse(f.hosting().passesQuestions, "Turned on for another Hub")
+    }
 }

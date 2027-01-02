@@ -198,7 +198,7 @@ import Observation
                 if !mirror.isConnected {
                     reasons[id] = "Offline: \(name) is not connected to this Mac. Carry on without it."
                 } else if let pause = mirror.pause(ofAgent: id) {
-                    reasons[id] = pause.summary
+                    reasons[id] = pause.shown()
                 }
             }
             for (id, device) in mirror.elsewhere where reasons[id] == nil && mirror.elsewhereAvailable[id] != true {
@@ -1232,6 +1232,9 @@ import Observation
                     case .hostedNote(let bot, let note):
                         // This Mac's own bots keep their IDs on the Hub.
                         if try ownAgents().contains(where: { $0.id == bot }) { onNote?(bot, note) }
+                    case .hostedDecision(let decision):
+                        // Other events keep flowing while the noodlet takes it.
+                        Task { await hosting.decide(decision) }
                     case .messageChanged(let message):
                         if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyChanges(of: message) }
                     case .usersChanged:

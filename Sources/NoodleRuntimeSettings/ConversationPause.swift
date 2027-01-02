@@ -40,21 +40,26 @@ public struct ConversationPauseBar: View {
                 .foregroundStyle(pause.tone.style)
                 .lineLimit(1)
                 .help(pause.detail ?? pause.summary)
-            switch pause.action {
-            case .signIn(let agent):
-                Button("Sign In…") { signIn(agent) }
-                    .help("Sign in to the harness \(agent.displayName) uses")
-            case .unsuspend(let agent):
-                Button("Unsuspend") { unsuspend(agent) }
-                    .help("Let \(agent.displayName) take new turns again")
-            case .kick(let agent):
-                Button("Kick") { kick(agent) }
-                    .disabled(runtime.changingAccess.contains(agent.id))
-                    .help("Kick \(agent.displayName)")
-            case nil:
-                EmptyView()
-            }
+            // In a narrow window the words give way, never the button.
+            Group { button }.fixedSize()
         }
         .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder private var button: some View {
+        switch pause.action {
+        case .signIn(let agent):
+            Button("Sign In…") { signIn(agent) }
+                .help("Sign in to the harness \(agent.displayName) uses")
+        case .unsuspend(let agent):
+            Button("Unsuspend") { unsuspend(agent) }
+                .help("Let \(agent.displayName) take new turns again")
+        case .kick(let agent):
+            Button("Kick") { kick(agent) }
+                .disabled(runtime.changingAccess.contains(agent.id))
+                .help("Kick \(agent.displayName)")
+        case nil:
+            EmptyView()
+        }
     }
 }

@@ -63,6 +63,27 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
         try checkRole()
     }
 
+    // MARK: Alerts
+
+    /// Turns alerts for sleeping phones on or off, or says how they are. Only the Hub's own admin: it lets another service
+    /// see when something waits for anyone here.
+    func alerts(_ on: Bool?) throws -> String {
+        guard role == .hub, let link else { throw LinkError("Only the Hub's own admin turns alerts on or off.") }
+        if let on, on != link.alertsThroughPush {
+            try link.setAlertsThroughPush(on)
+            access.note("Turned alerts for sleeping phones \(on ? "on" : "off")", about: [])
+        } else if on == nil, !link.canAlertThroughPush {
+            return "This Hub does not alert phones through Noodle Push."
+        }
+        guard link.alertsThroughPush else {
+            return "Alerts for sleeping phones are off." + (on == nil ? " Turn them on with: noodlectl alerts on" : "")
+        }
+        let phones = access.devices.filter { $0.replyPush != nil }.count
+        return "Alerts for sleeping phones are on. " + (phones == 0 ? "Each phone joins when Noodle next connects on it."
+            : "\(phones) \(phones == 1 ? "phone takes" : "phones take") them.")
+            + (on == true ? " Noodle Push sees this server's address, device and Hub identifiers, and when something waits, but not who wrote or what." : "")
+    }
+
     // MARK: People
 
     public func people() -> [HubPerson] { access.users.map(summary) }
@@ -222,6 +243,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     /// with nothing under it into one.
     case botLog(bot: String, person: String?, folded: Bool)
     case notify(HubNotice)
+    /// Turns alerts for sleeping phones through Noodle Push on or off, or with nil says whether they are on.
+    case alerts(Bool?)
     /// Usage over a period: everyone's, or one person's.
     case usage(LinkUsageQuery)
 }
@@ -382,6 +405,8 @@ extension HubAdministration {
         case .usage(let query):
             guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
             return HubAdminAnswer(usage: try await hubBots().usage(query, only: try query.person.map(person)))
+        case .alerts(let on):
+            return HubAdminAnswer(message: try alerts(on))
         case .notify(let notice):
             let bots = try hubBots()
             let reached = try bots.notify(notice.text, bots: try notice.bots.map { try bots.adminBot($0, of: nil) },

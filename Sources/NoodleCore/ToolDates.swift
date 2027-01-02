@@ -15,6 +15,16 @@ public enum ToolDates {
         ("yyyy-MM-dd'T'HH:mm:ss", true), ("yyyy-MM-dd'T'HH:mm", true),
         ("yyyy-MM-dd HH:mm:ss", true), ("yyyy-MM-dd HH:mm", true), ("yyyy-MM-dd", false)]
 
+    /// For a message both people and bots read, such as "8 January 2027 at 20:00 GMT". It names the time zone, as the message
+    /// may be read in another.
+    public static func readable(_ date: Date, in zone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = zone
+        formatter.dateFormat = "d MMMM yyyy 'at' HH:mm zzz"
+        return formatter.string(from: date).replacingOccurrences(of: "GMT+0", with: "GMT")
+    }
+
     /// The parsed moment, and whether the bot named a time of day at all.
     public static func parse(_ raw: String) -> (date: Date, hasTime: Bool)? {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)

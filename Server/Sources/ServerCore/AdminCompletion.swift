@@ -17,6 +17,7 @@ extension AdminCommandLine {
         items += ServerTransferCommand.syntax
         items += ServerToolCommand.syntax
         items += ServerNoticeCommand.syntax
+        items += ServerAlertsCommand.syntax
         items += ServerUsageCommand.syntax
         items += [
             CommandSyntax("computer [list]", "Lists computers lent to this server and whose each is."),

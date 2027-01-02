@@ -76,4 +76,11 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(ComposerAvailability.unavailableReason(for: group, members: [archived(ada), archived(grace)], member: "bot"),
                        "Every bot in this group is archived")
     }
+
+    /// People read when a group archives in its chat, not only bots.
+    func testADateInAMessageIsReadable() throws {
+        let date = Date(timeIntervalSince1970: 1_799_438_400)
+        XCTAssertEqual(ToolDates.readable(date, in: try XCTUnwrap(TimeZone(identifier: "Europe/London"))), "8 January 2027 at 20:00 GMT")
+        XCTAssertTrue(ToolDates.readable(date, in: try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))).hasPrefix("9 January 2027 at 05:00 "))
+    }
 }
