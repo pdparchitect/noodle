@@ -32,6 +32,8 @@ private final class TranscriptViewportRecorder {
     /// How far the end of the last row is below the top of what is shown; nil while that row is not built.
     var endOfRows: CGFloat?
     var viewportHeight: CGFloat = 0
+    /// While lost rows are brought back, the moves themselves lose and show them.
+    var isBringingRowsBack = false
     init(_ viewport: TranscriptViewport) { self.viewport = viewport }
 }
 
@@ -213,7 +215,7 @@ struct TranscriptScrollView<Content: View>: View {
             let blank = !shown.contains { $0 != .bottom }
             guard isBlank != blank else { return }
             isBlank = blank
-            if blank { timesBlank += 1 }
+            if blank, !viewportRecorder.isBringingRowsBack { timesBlank += 1 }
         }
         .task(id: timesBlank) { await bringRowsBack() }
         .onScrollPhaseChange { oldPhase, newPhase in
@@ -316,27 +318,41 @@ struct TranscriptScrollView<Content: View>: View {
     private var mayReturnToEnd: Bool { followsLatest && !userIsScrolling && !Task.isCancelled }
 
     /// A move of some distance makes the stack build its rows again. Which distance does varies, so the next one is tried
-    /// while nothing shows or the stack still counts twice what grew, which leaves space below the last message.
+    /// while nothing shows or the stack still counts twice what grew, which leaves space below the last message. On a busy
+    /// Mac rows also come and go in between, and a try can end before they are built: all of it is one run, which starts
+    /// only once, and a chat that stays blank is tried again ever more seldom.
     private func bringRowsBack() async {
         guard timesBlank > 0 else { return }
+        viewportRecorder.isBringingRowsBack = true
+        defer { viewportRecorder.isBringingRowsBack = false }
         // Opening and switching conversations pass through a moment without rows.
         try? await Task.sleep(for: .milliseconds(60))
-        guard isBlank, lastMessageID != nil, didRestoreInitialViewport else { return }
-        for distance: CGFloat in [300, 1_200, 500, 2_400, 900, 200] {
-            guard mayReturnToEnd else { return }
-            position.scrollTo(y: max(0, viewportRecorder.viewport.offset - distance))
-            try? await Task.sleep(for: .milliseconds(40))
-            guard mayReturnToEnd else { return }
-            scroll(to: .bottom, at: .bottom)
-            try? await Task.sleep(for: .milliseconds(80))
-            let space = abs((viewportRecorder.endOfRows ?? .infinity) - viewportRecorder.viewportHeight)
-            if !isBlank, viewportRecorder.viewport.isAtBottom, space < 2 { break }
-        }
-        // The rows built again can grow once more.
-        for _ in 0..<5 {
-            try? await Task.sleep(for: .milliseconds(200))
-            guard mayReturnToEnd else { return }
-            if !viewportRecorder.viewport.isAtBottom { scroll(to: .bottom, at: .bottom) }
+        let distances: [CGFloat] = [300, 1_200, 500, 2_400, 900, 200], most = 15
+        var tries = 0
+        while isBlank, tries < most {
+            var isRight = false
+            while !isRight, tries < (isBlank ? most : distances.count) {
+                if tries >= distances.count { try? await Task.sleep(for: .milliseconds(min(4_000, 250 << (tries - distances.count)))) }
+                guard followsLatest, lastMessageID != nil, !Task.isCancelled else { return }
+                guard !userIsScrolling, didRestoreInitialViewport else {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    continue
+                }
+                position.scrollTo(y: max(0, viewportRecorder.viewport.offset - distances[tries % distances.count]))
+                tries += 1
+                try? await Task.sleep(for: .milliseconds(40))
+                guard mayReturnToEnd else { continue }
+                scroll(to: .bottom, at: .bottom)
+                try? await Task.sleep(for: .milliseconds(80))
+                let space = abs((viewportRecorder.endOfRows ?? .infinity) - viewportRecorder.viewportHeight)
+                isRight = !isBlank && viewportRecorder.viewport.isAtBottom && space < 2
+            }
+            // The rows built again can grow once more.
+            for _ in 0..<5 where !isBlank {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard mayReturnToEnd else { return }
+                if !viewportRecorder.viewport.isAtBottom { scroll(to: .bottom, at: .bottom) }
+            }
         }
     }
 
