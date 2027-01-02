@@ -17,7 +17,7 @@
 
 ### Fixed
 
-- Updating with `noodled setup` on Linux restarts the server, so the new version runs at once. Before, the old one went on until the next restart.
+- Updating with `noodled setup` on Linux now offers to restart the server, so the new version really runs. Before, the old one went on. If you updated with setup before, restart the server once: `sudo systemctl restart noodled`.
 - A bot suspended until a time says when it continues only once, in the time zone of the device you look at.
 - The date a group archives itself is easy to read in the chat.
 - On Linux, when bots can’t call because the call helper or Opus is missing, such as after an update, noodled says so as it starts, and so does `noodlectl check`.

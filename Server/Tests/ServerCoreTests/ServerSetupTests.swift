@@ -89,6 +89,11 @@ final class ServerSetupTests: XCTestCase {
         func hasUser(_ name: String) -> Bool { users.contains(name) }
         func sandboxProblem() -> String? { sandbox }
         func hostName() -> String { "studio" }
+        /// What the service runs, and what setup installs.
+        var runs: String?
+        var installs = "Noodle Server 0.31.0 (release, commit b)"
+        func runningServer() -> String? { runs == nil ? nil : "/proc/7/exe" }
+        func version(of program: String) -> String? { program == "/proc/7/exe" ? runs : installs }
         func waitForServer(_ socket: URL) -> Bool { true }
     }
 
@@ -122,15 +127,44 @@ final class ServerSetupTests: XCTestCase {
         return machine
     }
 
-    /// Setup over a server that runs is how one updates it: the new program is in place before the server starts anew.
-    func testAnUpdateRestartsTheServerWithTheNewProgram() throws {
-        let ran = try setupWithProfile(probe: 0).ran.map { $0.joined(separator: " ") }
-        let installed = try XCTUnwrap(ran.lastIndex { $0.hasPrefix("install -m 755") && $0.hasSuffix(paths().installed.path) })
-        let reloaded = try XCTUnwrap(ran.firstIndex(of: "systemctl daemon-reload"))
-        let restarted = try XCTUnwrap(ran.firstIndex(of: "systemctl restart noodled"))
+    /// Setup over a server that runs is how one updates it. Starting a service that runs does nothing, so the old version
+    /// would go on: setup says so and asks, as a restart interrupts bots.
+    func testAnUpdateRestartsTheServerOnlyForAnotherVersionAndWithAYes() throws {
+        try FileManager.default.createDirectory(at: paths().configuration.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("name: Trial\n".utf8).write(to: paths().configuration)
+        func update(from running: String?, answer: String = "") throws -> (ran: [String], said: String) {
+            let machine = Machine(answers: ["", answer])
+            machine.runs = running
+            try ServerSetup(conversation: machine, system: machine, paths: paths()).run()
+            return (machine.ran.map { $0.joined(separator: " ") }, machine.said.joined(separator: "\n"))
+        }
+        let restart = "systemctl restart noodled", start = "systemctl start noodled"
+
+        var result = try update(from: "Noodle Server 0.30.0 (release, commit a)")
+        XCTAssertTrue(result.said.contains("The server still runs Noodle Server 0.30.0. Noodle Server 0.31.0 is installed."), result.said)
+        let installed = try XCTUnwrap(result.ran.lastIndex { $0.hasPrefix("install -m 755") && $0.hasSuffix(paths().installed.path) })
+        let reloaded = try XCTUnwrap(result.ran.firstIndex(of: "systemctl daemon-reload")), restarted = try XCTUnwrap(result.ran.firstIndex(of: restart))
         XCTAssertLessThan(installed, reloaded)
-        XCTAssertLessThan(reloaded, restarted)
-        XCTAssertTrue(ran.contains("systemctl enable noodled"))
+        XCTAssertLessThan(reloaded, restarted, "Return says yes")
+        XCTAssertTrue(result.said.contains("Noodle Server is running"))
+
+        result = try update(from: "Noodle Server 0.30.0 (release, commit a)", answer: "n")
+        XCTAssertFalse(result.ran.contains(restart))
+        XCTAssertTrue(result.said.contains("until you run: sudo systemctl restart noodled"))
+        XCTAssertFalse(result.said.contains("Noodle Server is running"))
+
+        result = try update(from: "Noodle Server 0.31.0 (release, commit a)")
+        XCTAssertTrue(result.said.contains("runs Noodle Server 0.31.0 (release, commit a)."), "Another build of it")
+        XCTAssertTrue(result.ran.contains(restart))
+
+        result = try update(from: "Noodle Server 0.31.0 (release, commit b)")
+        XCTAssertFalse(result.said.contains("Restart it now?"))
+        XCTAssertFalse(result.ran.contains(restart) || result.ran.contains(start), "It runs already")
+        XCTAssertTrue(result.said.contains("Noodle Server is running"))
+
+        result = try update(from: nil)
+        XCTAssertFalse(result.said.contains("Restart it now?"))
+        XCTAssertTrue(result.ran.contains(start))
     }
 
     func testSandboxProbeRunsFromRootAndUnexpectedStatusIsExplainedOnce() throws {
@@ -138,7 +172,7 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertTrue(machine.ran.contains(["/usr/bin/env", "-C", "/", "/usr/sbin/runuser", "-u", "noodled", "--",
                                             paths().installed.path, "--probe-sandbox"]))
         XCTAssertEqual(machine.said.filter { $0.contains("probe exit 126") }.count, 1)
-        XCTAssertTrue(machine.ran.contains(["systemctl", "restart", "noodled"]))
+        XCTAssertTrue(machine.ran.contains(["systemctl", "start", "noodled"]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths().profile.path))
         let working = try setupWithProfile(probe: 0)
         XCTAssertFalse(working.said.contains { $0.contains("probe exit") })
@@ -159,7 +193,7 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertTrue(first.said.contains { $0.contains("Loaded the AppArmor profile") })
         let second = try setupWithProfile(status: 1)
         XCTAssertTrue(second.said.contains { $0.contains("Could not load") })
-        XCTAssertTrue(second.ran.contains(["systemctl", "restart", "noodled"]))
+        XCTAssertTrue(second.ran.contains(["systemctl", "start", "noodled"]))
         XCTAssertEqual(try Data(contentsOf: paths().profile), expected)
     }
 
@@ -332,7 +366,7 @@ final class ServerSetupTests: XCTestCase {
             machine.allowAlerts = asked
             try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
             let ran = machine.ran.map { $0.joined(separator: " ") }
-            let start = try XCTUnwrap(ran.firstIndex { $0.contains("systemctl restart noodled") })
+            let start = try XCTUnwrap(ran.firstIndex { $0.contains("systemctl start noodled") })
             let alerts = ran.firstIndex { $0.contains("noodlectl alerts on") }
             XCTAssertEqual(alerts != nil, asked)
             if let alerts { XCTAssertGreaterThan(alerts, start) }
@@ -375,7 +409,7 @@ final class ServerSetupTests: XCTestCase {
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
             "systemctl enable noodled",
-            "systemctl restart noodled",
+            "systemctl start noodled",
             // The admin is added as noodlectl adds anyone, once the server runs.
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
             "/usr/bin/env -C / /usr/sbin/runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user invite Ada --qr --config \(paths().configuration.path)",
