@@ -17,6 +17,13 @@ import Testing
         #expect(content.categoryIdentifier != HeldCallNotification.category)
         #expect(PushTopic.route(userInfo: content.userInfo)?.conversation == bot.conversationID)
         #expect(content.userInfo[HeldCallNotification.approvalKey] as? String == question.id.uuidString)
+
+        let member = LinkHostedMember(id: UUID(), draft: LinkBotDraft(name: "Bo", provider: ""), available: true, deviceName: "Mac",
+                                      permissionQuestions: [question])
+        let hosted = HeldCallNotification.permission(question, member: member, topic: "home")
+        #expect(hosted.title == "Bo")
+        #expect(hosted.categoryIdentifier != HeldCallNotification.category, "Never answered from the lock screen")
+        #expect(hosted.userInfo[HeldCallNotification.approvalKey] as? String == question.id.uuidString)
     }
 
     private func approval(description: String = "", input: [String: String], reason: String) throws -> LinkApproval {

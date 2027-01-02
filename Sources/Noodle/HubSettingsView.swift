@@ -148,6 +148,17 @@ private struct HubRow: View {
                     Button("Leave") { confirmingLeave = true }
                         .buttonStyle(.accentLink)
                 }
+                if let hosting = mirror?.hosting, pairing.status?.takesHostedQuestions == true || hosting.passesQuestions {
+                    Toggle(isOn: Binding(get: { hosting.passesQuestions }, set: { passes in
+                        do { try hosting.setPassesQuestions(passes) } catch { store.errorMessage = error.localizedDescription }
+                    })) {
+                        Text("Answer permission questions through this Hub")
+                        Text("Only for a Hub you trust. Whoever runs it could answer for you.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
             }
         }
         .padding(.vertical, 4)

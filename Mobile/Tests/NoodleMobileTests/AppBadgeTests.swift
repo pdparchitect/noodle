@@ -34,6 +34,20 @@ import Testing
         #expect(AppBadge.unread(in: home.directory) == [second])
     }
 
+    /// A question of a noodlet on the person's Mac can come from the Mac itself and through a Hub: it counts once.
+    @Test func aQuestionFromTwoHubsCountsOnce() throws {
+        let hubs = folder()
+        let mac = try hub(in: hubs), studio = try hub(in: hubs), leaving = try hub(in: hubs, joined: false)
+        let question = UUID(), call = UUID()
+        AppBadge.setPendingApprovals([question], in: mac.directory)
+        AppBadge.setPendingApprovals([question, call], in: studio.directory)
+        AppBadge.setPendingApprovals([UUID()], in: leaving.directory)
+
+        #expect(AppBadge.count(hubs: hubs) == 2)
+        #expect(AppBadge.pendingApprovals(besides: studio.directory) == [question])
+        #expect(AppBadge.pendingApprovals(besides: mac.directory) == [question, call])
+    }
+
     /// Taken back by the Hub, as once read on any device, the conversation leaves the count. Word
     /// taken back about one not counted, or under another Hub's topic, changes nothing.
     @Test func wordTakenBackLeavesTheCount() throws {
