@@ -227,6 +227,23 @@ struct ChatSection: Equatable {
     var more: String? = nil
     var elsewhere: String? = nil
 
+    /// Partition after space filtering and ordering. Search and command
+    /// results continue to use the unfiltered source.
+    static func sidebar(_ sections: [Self], hideSuspended: Bool, searching: Bool) -> (visible: [Self], suspended: [ChatRow]) {
+        guard hideSuspended, !searching else { return (sections, []) }
+        var suspended = [ChatRow]()
+        let visible = sections.compactMap { section -> Self? in
+            let rows = section.rows.filter { row in
+                guard SuspendedChats.hides(row.suspendedIndefinitely, enabled: hideSuspended, unread: row.isUnread || row.mutedUnread) else { return true }
+                suspended.append(row)
+                return false
+            }
+            guard !rows.isEmpty || section.more != nil || section.elsewhere != nil else { return nil }
+            return Self(title: section.title, rows: rows, more: section.more, elsewhere: section.elsewhere)
+        }
+        return (visible, suspended)
+    }
+
     /// One status change or reply can replace a row and move it toward the
     /// front. Include section headers and footers in the NavigationView offsets.
     struct Edit {
@@ -308,6 +325,9 @@ struct ChatRow: Equatable, Identifiable {
         let count: Int
     }
     var shelf: Shelf? = nil
+    var suspendedIndefinitely = false
+    /// Muted Hub groups still return to the list on a reply, without changing badge counts.
+    var mutedUnread = false
 }
 
 extension ConversationRowDetail {

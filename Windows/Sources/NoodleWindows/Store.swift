@@ -255,7 +255,9 @@ import ProductIdentity
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
                        tip: [store.about(conversation), store.statusText(of: conversation)].compactMap { $0 }.joined(separator: "\n"),
                        detail: store.line(for: conversation, detail: detail),
-                       pause: runtime?.pause(of: conversation, among: members, namingSuspended: false))
+                       pause: runtime?.pause(of: conversation, among: members, namingSuspended: false),
+                       suspendedIndefinitely: SuspendedChats.allSuspended(members, expected: conversation.participantIDs.count,
+                           archived: { $0.archivedAt != nil }, indefinitely: \.isSuspendedIndefinitely))
     }
 
     var emptyState: (title: String, detail: String) {

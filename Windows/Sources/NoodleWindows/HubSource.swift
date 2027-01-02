@@ -263,14 +263,19 @@ import ProductIdentity
     }
 
     private func chatRow(_ row: HubList.Row) -> ChatRow {
+        let unread = row.chats.isUnread(row.thread)
+        let mutedUnread = unread && row.chats.notifications(of: row.thread) == .muted
         let tip = [row.chats.hubName, row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
-                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
+                       picture: picture(of: row.thread), isUnread: unread && !mutedUnread,
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
                                                                 status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
-                       pause: row.thread.bot.flatMap(Self.pause))
+                       pause: row.thread.bot.flatMap(Self.pause),
+                       suspendedIndefinitely: row.thread.bot?.isSuspendedIndefinitely ?? row.thread.group.map {
+                           SuspendedChats.allSuspended(in: $0, members: row.chats.members(of: $0))
+                       } ?? false, mutedUnread: mutedUnread)
     }
 
     /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
