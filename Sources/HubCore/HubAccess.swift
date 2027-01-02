@@ -154,6 +154,8 @@ public struct HubDevice: Identifiable, Codable, Hashable, Sendable {
     public var pushTopic: String?
     /// Whether it can show a question from a bot another of its user's devices runs, as it said with its topic.
     public var showsHostedQuestions: Bool?
+    /// The same for a call such a bot holds, as it said with its topic or for alerts.
+    public var showsHostedApprovals: Bool?
     /// How to ring the device through Noodle Push while it is away, if it gave the Hub a grant. Missing in
     /// files from before, which reads as none: the device sends one when it next connects.
     public var callPush: HubCallPush?
@@ -661,6 +663,13 @@ public struct HubSharing: Codable, Equatable, Sendable {
               devices[index].pushTopic != topic || devices[index].showsHostedQuestions != showsHostedQuestions else { return }
         devices[index].pushTopic = topic
         devices[index].showsHostedQuestions = showsHostedQuestions
+        save()
+    }
+
+    /// What a device says of itself stays until it says otherwise.
+    func setShowsHostedApprovals(_ shows: Bool?, for device: HubDevice) {
+        guard let shows, let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].showsHostedApprovals != shows else { return }
+        devices[index].showsHostedApprovals = shows
         save()
     }
 

@@ -824,4 +824,241 @@ import XCTest
         let published = await pushes.published
         XCTAssertEqual(published, ["new \(camera.id)"])
     }
+
+    // MARK: Held calls
+
+    private func held(_ input: String = #"{"to":"bob@example.com"}"#, reason: String = "Bob asked for it") -> LinkApproval {
+        LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Mail", tool: "send", toolDescription: "Sends a mail.", input: input,
+                     reason: reason, createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    /// Ada's Mac as it follows the Hub, taking up each decision the Hub passes on and answering as `outcome` says.
+    private func decideCalls(_ mac: HubPairing, _ outcome: @escaping @Sendable (LinkHostedApprovalDecision) async throws -> LinkDecisionOutcome?) async throws
+        -> Task<Void, Error> {
+        let events = try await mac.subscribe()
+        let following = Task {
+            for try await event in events {
+                guard case .hostedApprovalDecision(let decision) = event, let outcome = try await outcome(decision) else { continue }
+                if outcome == .done { _ = try await mac.request(.host(.claimDecision(id: decision.id))) }
+                _ = try await mac.request(.host(.decided(id: decision.id, outcome: outcome)))
+            }
+        }
+        addTeardownBlock { following.cancel() }
+        _ = try await mac.request(.status)
+        return following
+    }
+
+    /// What passes is the call exactly as it will run. One too long to read elsewhere is not sent at all, not even cut short.
+    func testOnlyACallShortEnoughToReadIsPassedOn() throws {
+        let bot = UUID(), call = held()
+        let passed = LinkHostedApproval(botID: bot, call)
+        XCTAssertEqual(passed.id, call.id)
+        XCTAssertEqual(passed.approval?.input, call.input)
+        XCTAssertEqual(passed.approval?.reason, call.reason)
+        XCTAssertEqual(passed.approval?.conversationID, bot, "The Mac's own conversations are not named")
+        let fits = String(repeating: "x", count: LinkHostedApproval.longest - 4)
+        XCTAssertNotNil(LinkHostedApproval(botID: bot, held(fits, reason: "Four")).approval)
+        let long = LinkHostedApproval(botID: bot, held(fits, reason: "Five."))
+        XCTAssertNil(long.approval)
+        let sent = String(decoding: try LinkProtocol.encode(LinkRequest.host(.approvals([long]))), as: UTF8.self)
+        for secret in ["xxx", "Five", "Mail", "send", "Sends"] { XCTAssertFalse(sent.contains(secret), secret) }
+        var wordy = held()
+        wordy.toolDescription = String(repeating: "d", count: 5_000)
+        XCTAssertEqual(LinkHostedApproval(botID: bot, wordy).approval?.toolDescription.count, 501)
+    }
+
+    /// However many calls wait, what the Mac tells the Hub stays one message: the 50 oldest whole, the rest only counted, and the
+    /// next moves up once one is decided.
+    func testOnlyTheOldestCallsArePassedOnAtOnce() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac
+        _ = try await decideCalls(mac) { _ in .done }
+        var held = (0..<60).map { place in
+            var call = self.held(String(repeating: "x", count: 3_900))
+            call.createdAt += TimeInterval(place)
+            return (bot: id, approval: call)
+        }
+        let oldest = held.map(\.approval.id)
+        _ = try await mac.request(.host(.approvals(LinkHostedApproval.list(held.shuffled()))))
+        let shown = try await members(of: phone)
+        XCTAssertEqual(shown.first?.approvals?.map(\.id), Array(oldest.prefix(50)))
+        XCTAssertEqual(shown.first?.approvalsOnDevice, 10)
+        let later = await problem { _ = try await phone.request(.decideApproval(LinkApprovalDecision(botID: id, approvalID: oldest[50], approve: true))) }
+        XCTAssertNotNil(later)
+        _ = try await phone.request(.decideApproval(LinkApprovalDecision(botID: id, approvalID: oldest[0], approve: true)))
+        held.removeFirst()
+        _ = try await mac.request(.host(.approvals(LinkHostedApproval.list(held))))
+        let next = try await members(of: phone)
+        XCTAssertEqual(next.first?.approvals?.map(\.id), Array(oldest[1...50]))
+        XCTAssertEqual(next.first?.approvalsOnDevice, 9)
+
+        // Each of these characters takes 25 bytes, and quotes are written as two.
+        for character in ["👨‍👩‍👧‍👦", "\""] {
+            let heavy = (0..<60).map { _ in (bot: id, approval: self.held(String(repeating: character, count: 3_900))) }
+            let list = LinkRequest.host(.approvals(LinkHostedApproval.list(heavy)))
+            XCTAssertLessThan(try LinkProtocol.encode(list).count, LinkLimits.request)
+            _ = try await mac.request(list)
+            let fits = try await members(of: phone), whole = fits.first?.approvals?.count ?? 0
+            XCTAssertGreaterThan(whole, 0)
+            XCTAssertEqual(whole + (fits.first?.approvalsOnDevice ?? 0), 60)
+        }
+    }
+
+    /// A call a bot holds on Ada's Mac reaches her phone here and nobody else, nothing of it is written down, and her answer
+    /// there closes it. Only one at a time: no answer here lets later calls run.
+    func testAHeldCallReachesItsOwnerAloneAndIsDecidedOnce() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac
+        let call = LinkHostedApproval(botID: id, held()), long = LinkHostedApproval(botID: id, held(String(repeating: "x", count: 9_000)))
+        _ = try await decideCalls(mac) { decision in
+            XCTAssertEqual(decision.botID, id)
+            XCTAssertEqual(decision.approval, call.approval)
+            XCTAssertTrue(decision.approve)
+            return .done
+        }
+        guard case .status(let status) = try await mac.request(.status) else { return XCTFail("no status") }
+        XCTAssertEqual(status.takesHostedApprovals, true)
+        guard case .group = try await phone.request(.createGroup(LinkGroupDraft(name: "Work", botIDs: [id]))) else { return XCTFail("no group") }
+        _ = try await mac.request(.host(.approvals([call, long])))
+
+        let shown = try await members(of: phone)
+        XCTAssertEqual(shown.first?.approvals, [call.approval!])
+        XCTAssertEqual(shown.first?.approvalsOnDevice, 1, "One more waits on the Mac")
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.ada.id), [call.id])
+        guard case .groups(let groups) = try await phone.request(.groups) else { return XCTFail("no groups") }
+        XCTAssertNil(groups.first?.hostedMembers?.first?.approvals)
+        let gracesPhone = f.gracesPhone, graces = try await members(of: gracesPhone), gracesBots = try await bots(of: gracesPhone)
+        XCTAssertEqual(graces, [])
+        XCTAssertEqual(gracesBots.first?.approvals, [])
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.grace.id), [])
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: f.hub.root, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }
+        XCTAssertFalse(files.contains { (try? Data(contentsOf: $0))?.range(of: Data("bob@example.com".utf8)) != nil }, "Kept in memory only")
+
+        let approve = LinkRequest.decideApproval(LinkApprovalDecision(botID: id, approvalID: call.id, approve: true))
+        let guest = await problem { _ = try await gracesPhone.request(approve) }
+        XCTAssertNotNil(guest)
+        let tooLong = await problem { _ = try await phone.request(.decideApproval(LinkApprovalDecision(botID: id, approvalID: long.id, approve: true))) }
+        XCTAssertEqual(tooLong, "This call can’t be shown here. Decide it on your Mac.")
+        let many = await problem { _ = try await phone.request(.allowApprovals(LinkApprovalAllowance(botID: id, approvalID: call.id, seconds: 900))) }
+        XCTAssertEqual(many, "This bot runs on your Mac. From here, approve its calls one at a time.")
+
+        let answer = try await phone.request(approve)
+        XCTAssertEqual(answer, .done)
+        let left = try await members(of: phone), again = try await phone.request(approve)
+        XCTAssertNil(left.first?.approvals)
+        XCTAssertEqual(left.first?.approvalsOnDevice, 1)
+        XCTAssertEqual(again, .alreadyAnswered)
+    }
+
+    /// Two devices decide at once, or the Mac was first, or its owner turned the switch off: one answer counts at most, and the
+    /// call goes everywhere. Another device of Ada's can neither list a call for the Mac's bot nor take a decision up.
+    func testOnlyTheFirstDecisionOnACallCounts() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), pad = try await f.hub.device("iPad", of: f.ada)
+        let mac = f.mac, taken = Taken(), call = LinkHostedApproval(botID: id, held())
+        _ = try await decideCalls(pad) { _ in XCTFail("Only the Mac hears a decision"); return nil }
+        _ = try await pad.request(.host(.approvals([call])))
+        let forged = try await members(of: pad)
+        XCTAssertNil(forged.first?.approvals)
+        _ = try await decideCalls(mac) { decision in
+            do {
+                _ = try await pad.request(.host(.claimDecision(id: decision.id)))
+                XCTFail("Another device took it up")
+            } catch {}
+            if let ignored = await taken.ignored { ignored(); return nil }
+            return await taken.first() ? .done : .alreadyAnswered
+        }
+        let list = LinkRequest.host(.approvals([call]))
+        func decide(_ approve: Bool) -> LinkRequest { .decideApproval(LinkApprovalDecision(botID: id, approvalID: call.id, approve: approve)) }
+        _ = try await mac.request(list)
+        async let one = phone.request(decide(true))
+        async let other = pad.request(decide(false))
+        let answers = try await [one, other]
+        XCTAssertEqual(answers.filter { $0 == .done }.count, 1)
+        XCTAssertEqual(answers.filter { $0 == .alreadyAnswered }.count, 1)
+
+        // Decided on the Mac, or no longer passed on, while the phone's answer is on its way.
+        f.hub.bots.hostedDecisionWait = .seconds(60)
+        let (heard, hear) = AsyncStream<Void>.makeStream()
+        await taken.ignore { hear.yield() }
+        _ = try await mac.request(list)
+        let waiting = Task { try await phone.request(decide(true)) }
+        for await _ in heard { break }
+        _ = try await mac.request(.host(.approvals([])))
+        let overtaken = try await waiting.value, gone = try await members(of: phone), late = try await phone.request(decide(true))
+        XCTAssertEqual(overtaken, .alreadyAnswered)
+        XCTAssertNil(gone.first?.approvals)
+        XCTAssertEqual(late, .alreadyAnswered)
+    }
+
+    /// The same call ID with another input is another call: an answer to what the phone showed never runs it.
+    func testADecisionIsForTheCallAsItWasShown() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac
+        f.hub.bots.hostedDecisionWait = .seconds(60)
+        var changed = held()
+        let shown = LinkHostedApproval(botID: id, changed)
+        changed.input = #"{"to":"everyone@example.com"}"#
+        let (heard, hear) = AsyncStream<LinkHostedApprovalDecision>.makeStream()
+        _ = try await decideCalls(mac) { hear.yield($0); return nil }
+        _ = try await mac.request(.host(.approvals([shown])))
+        let answering = Task { try await phone.request(.decideApproval(LinkApprovalDecision(botID: id, approvalID: shown.id, approve: true))) }
+        var passed: LinkHostedApprovalDecision?
+        for await decision in heard { passed = decision; break }
+        _ = try await mac.request(.host(.approvals([LinkHostedApproval(botID: id, changed)])))
+        let answer = try await answering.value
+        XCTAssertEqual(answer, .alreadyAnswered)
+        let claimed = await problem { _ = try await mac.request(.host(.claimDecision(id: passed!.id))) }
+        XCTAssertNotNil(claimed)
+    }
+
+    /// The Mac goes away with a decision on its way, or takes none up in time: it fails, and never runs later. Nothing is kept.
+    func testAHeldCallGoesWithItsMac() async throws {
+        let f = try await fixture()
+        let id = try await host(f), phone = try await f.hub.device("iPhone", of: f.ada), mac = f.mac, call = LinkHostedApproval(botID: id, held())
+        let approve = LinkRequest.decideApproval(LinkApprovalDecision(botID: id, approvalID: call.id, approve: true))
+        let away = "Your Mac could not be reached, so nothing was answered. Try again when it is connected."
+        let (heard, hear) = AsyncStream<LinkHostedApprovalDecision>.makeStream()
+        var decisions = heard.makeAsyncIterator()
+        let following = try await decideCalls(mac) { hear.yield($0); return nil }
+        _ = try await mac.request(.host(.approvals([call])))
+
+        f.hub.bots.hostedDecisionWait = .milliseconds(200)
+        let slow = await problem { _ = try await phone.request(approve) }
+        XCTAssertEqual(slow, away)
+        let late = await decisions.next(), claimed = await problem { _ = try await mac.request(.host(.claimDecision(id: late!.id))) }
+        XCTAssertNotNil(claimed)
+        let still = try await members(of: phone)
+        XCTAssertEqual(still.first?.approvals, [call.approval!], "It waits on the Mac as before")
+
+        f.hub.bots.hostedDecisionWait = .seconds(60)
+        let events = try await phone.subscribe()
+        _ = try await phone.request(.status)
+        let answering = Task { await self.problem { _ = try await phone.request(approve) } }
+        _ = await decisions.next()
+        following.cancel()
+        try await expect("that the call went", in: events) { if case .botsChanged = $0 { true } else { false } }
+        let failed = await answering.value, gone = try await members(of: phone)
+        XCTAssertEqual(failed, away)
+        XCTAssertNil(gone.first?.approvals)
+        XCTAssertEqual(f.hub.bots.pendingApprovalIDs(of: f.ada.id), [])
+        let off = await problem { _ = try await phone.request(approve) }
+        XCTAssertEqual(off, away)
+    }
+
+    /// A sleeping phone is woken for a held call once, and only one that can show it.
+    func testOnlyAPhoneThatShowsHeldCallsIsWoken() async throws {
+        let pushes = RecordedPushes()
+        let f = try await fixture(pushes: pushes)
+        let id = try await host(f), mac = f.mac, call = LinkHostedApproval(botID: id, held())
+        let old = try await f.hub.device("Old iPhone", of: f.ada), new = try await f.hub.device("iPhone", of: f.ada)
+        _ = try await old.request(.pushTopic(LinkPushTopic(topic: "old", showsHostedQuestions: true)))
+        _ = try await new.request(.pushTopic(LinkPushTopic(topic: "new", showsHostedQuestions: true, showsHostedApprovals: true)))
+        _ = try await decideCalls(mac) { _ in nil }
+        _ = try await mac.request(.host(.approvals([call, LinkHostedApproval(botID: id, held(String(repeating: "x", count: 9_000)))])))
+        for _ in 0..<100 where await pushes.published.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+        let published = await pushes.published
+        XCTAssertEqual(published, ["new \(call.id)"])
+    }
 }

@@ -153,6 +153,10 @@ enum LinkWireSamples {
                                      createdAt: date(), readUpTo: date(10), archivedAt: date(20), background: background,
                                      pinnedAt: date(30), notifications: .mentions)
     static let minimalGroup = LinkGroup(id: id(0x61), draft: LinkGroupDraft(name: "Pair", botIDs: [id(0x01)]), createdAt: date())
+    static let hostedCall = LinkHostedApproval(botID: id(0x05), LinkApproval(id: id(0x45), conversationID: id(0x46), providerTitle: "Mail", tool: "send",
+                                                                              toolDescription: "Sends a mail.", input: "{}", reason: "Bob asked", createdAt: date()))
+    static let hostedLongCall = LinkHostedApproval(botID: id(0x05), LinkApproval(id: id(0x47), conversationID: id(0x46), providerTitle: "Mail", tool: "send",
+                                                                                  input: String(repeating: "x", count: 4_001), reason: "", createdAt: date()))
     static let hostedQuestion = LinkNoodletPermission(id: id(0x43), title: "Clouds", text: "Clouds wants the camera.", macOnly: false)
     static let hostedMember = LinkHostedMember(id: id(0x05), draft: LinkBotDraft(name: "Cy", provider: "", publicDescription: "Runs on a Mac."),
                                                available: false, deviceName: "Mac")
@@ -266,6 +270,11 @@ enum LinkWireSamples {
                                  menu: "escape")
 
     static var alertGrant: CallGrant { var grant = callGrant; grant.alerts = true; return grant }
+    static var hostedMemberWithCalls: LinkHostedMember {
+        var member = LinkHostedMember(id: id(0x05), draft: minimalDraft, available: true, deviceName: "Mac")
+        (member.approvals, member.approvalsOnDevice) = ([hostedCall.approval!], 1)
+        return member
+    }
     static var noHarnessStatus: LinkStatus { var status = minimalStatus; status.noHarness = true; return status }
     static var noHarnessPlan: LinkPlanChoice {
         var plan = LinkPlanChoice(id: id(0xC9), name: "Guests")
@@ -474,6 +483,8 @@ enum LinkWireSamples {
         return [
             S.host("publish", .publish(id: id(0x05), fullDraft)),
             S.host("questions", .questions([LinkHostedQuestion(botID: id(0x05), question: hostedQuestion)])),
+            S.host("approvals", .approvals([hostedCall, hostedLongCall])),
+            S.request("pushTopic.hostedApprovals", .pushTopic(LinkPushTopic(topic: "topic-1", showsHostedApprovals: true))),
             S.host("claimDecision", .claimDecision(id: id(0x44))),
             S.host("decided", .decided(id: id(0x44), outcome: .done)),
             S.host("decided.already", .decided(id: id(0x44), outcome: .alreadyAnswered)),
@@ -626,6 +637,9 @@ enum LinkWireSamples {
                                                                  reason: "Your meeting starts soon", secondsLeft: 45))),
             S.event("callStopped", .callStopped(id: id(0xE9))),
             S.event("hostedNote", .hostedNote(botID: id(0x05), note: "Maintenance at nine.")),
+            S.response("hostedMembers.approvals", .hostedMembers([hostedMemberWithCalls])),
+            S.event("hostedApprovalDecision", .hostedApprovalDecision(LinkHostedApprovalDecision(id: id(0x44), botID: id(0x05), approval: hostedCall.approval!,
+                                                                                                 approve: true, secondsLeft: 15))),
             S.event("hostedDecision", .hostedDecision(LinkHostedDecision(id: id(0x44), botID: id(0x05), question: hostedQuestion, allow: false, secondsLeft: 15))),
         ]
     }

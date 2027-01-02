@@ -1247,6 +1247,8 @@ import Observation
                     case .hostedDecision(let decision):
                         // Other events keep flowing while the noodlet takes it.
                         Task { await hosting.decide(decision) }
+                    case .hostedApprovalDecision(let decision):
+                        Task { await hosting.decide(decision) }
                     case .messageChanged(let message):
                         if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyChanges(of: message) }
                     case .usersChanged:

@@ -289,6 +289,12 @@ plans lend. Its bots are restricted bots, with the same limits and the same gaps
   invitation link, so Noodle asks before joining from one. The Hub key it shows
   is the Hub's own and cannot be faked; the Hub's name can. Compare the key with
   the one the Hub shows under its invitation.
+- **Answering through someone else's Hub means trusting whoever runs it.** For a Hub
+  you joined, you can let your Mac's bots show you their noodlets' permission
+  questions and the calls they hold for approval through it. Both are off until you
+  turn them on, on the Mac and for that Hub only. Whoever runs the Hub can then read
+  them, a call's input included, and could answer in your place. Files and secrets
+  shared privately never go that way.
 - **Pairing with your own Mac is like sitting at it.** When this Mac is your
   Hub, a device paired with it can use every bot, browser, computer and noodlet
   on it. Remove a lost device in **Settings → Hub**.
