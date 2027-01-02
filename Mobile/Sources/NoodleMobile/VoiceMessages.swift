@@ -570,9 +570,13 @@ struct LiveVoiceWaveform: View {
     }
 }
 
-struct VoiceWaveform: View {
+struct VoiceWaveform: View, Animatable {
     let samples: [Float]
     var progress: Double = 0
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
 
     var body: some View {
         Canvas { context, size in
@@ -747,14 +751,19 @@ private final class VoicePlayer: @unchecked Sendable {
 struct VoiceMessagePlayer: View {
     let reactionMenu: AttachmentReactionMenu?
     let voice: LinkVoice
+    /// While the Hub does not have it yet.
+    let upload: HubChats.VoiceMessageUpload?
     @State private var recording: VoiceRecordingFile
     @State private var playback = VoicePlayback()
     @State private var showingTranscript = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `locate` finds the recording on the phone, downloading it the first time.
-    init(voice: LinkVoice, reactionMenu: AttachmentReactionMenu? = nil, locate: @escaping @MainActor () async throws -> URL) {
+    init(voice: LinkVoice, reactionMenu: AttachmentReactionMenu? = nil, upload: HubChats.VoiceMessageUpload? = nil,
+         locate: @escaping @MainActor () async throws -> URL) {
         self.voice = voice
         self.reactionMenu = reactionMenu
+        self.upload = upload
         _recording = State(initialValue: VoiceRecordingFile(locate: locate))
     }
 
@@ -762,11 +771,19 @@ struct VoiceMessagePlayer: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 2) {
                 VoicePlayButton(playback: playback, recording: recording)
-                VoiceWaveform(samples: voice.waveform, progress: playback.position / max(voice.duration, 1))
+                // Playing it shows where it is playing, also while it uploads.
+                let uploading = playback.playing ? nil : upload
+                VoiceWaveform(samples: voice.waveform, progress: uploading?.progress ?? playback.position / max(voice.duration, 1))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: upload?.progress)
+                    // Until the first piece has arrived, only that something is happening.
+                    .phaseAnimator(uploading?.stop != nil && uploading?.progress == 0 && !reduceMotion ? [1, 0.45] : [1]) { waveform, opacity in
+                        waveform.opacity(opacity)
+                    } animation: { _ in .easeInOut(duration: 0.7) }
                     .frame(height: 28)
                     .accessibilityElement()
-                    .accessibilityLabel("Playback position")
-                    .accessibilityValue(voiceTime(playback.position))
+                    .accessibilityLabel(uploading?.stop == nil ? "Playback position" : "Uploading")
+                    .accessibilityValue(uploading?.stop == nil ? voiceTime(playback.position)
+                        : (uploading?.progress ?? 0).formatted(.percent.precision(.fractionLength(0))))
                     .accessibilityAdjustableAction { direction in
                         guard recording.url != nil else { return }
                         let fraction = (playback.position + (direction == .increment ? 5 : -5)) / max(voice.duration, 1)
@@ -776,6 +793,15 @@ struct VoiceMessagePlayer: View {
                 Text(voiceTime(playback.playing ? playback.position : voice.duration))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .padding(.leading, 8)
+                if let stop = upload?.stop {
+                    Button(action: stop) {
+                        Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .frame(width: 32, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop Upload")
+                    .padding(.trailing, -12)
+                }
             }
             if let error = playback.error { Text(error).font(.caption).foregroundStyle(.red).padding(.leading, 8) }
         }
