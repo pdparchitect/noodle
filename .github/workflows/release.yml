@@ -11,6 +11,8 @@ on:
       - '!Scenarios/**'
       - '!.github/workflows/website.yml'
   pull_request:
+    # Ready for review, a draft compiles Pion and Rook too.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '**'
       - '!**.md'
@@ -83,6 +85,7 @@ jobs:
         env:
           RELEASE: ${{ steps.versions.outputs.any }}
           BEFORE: ${{ github.event.before }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-scope.py
       # What each job of this run tests, for the next update of the pull request.

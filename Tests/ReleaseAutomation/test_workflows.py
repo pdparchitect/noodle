@@ -1170,7 +1170,7 @@ class ScopeHistoryTests(unittest.TestCase):
         direct = self.commit('Direct', 'Sources/direct.swift')
         self.green(direct, head)
         self.assertEqual(self.push(direct, self.base), self.scope.EVERYTHING)
-    def pull_request_run(self, *paths, release='true'):
+    def pull_request_run(self, *paths, release='true', draft='false'):
         # GitHub tests a pull request as a merge of its branch into main.
         branch = f'pull-{len(self.git("branch").splitlines())}'
         self.git('checkout', '-q', '-b', branch, 'main')
@@ -1179,7 +1179,7 @@ class ScopeHistoryTests(unittest.TestCase):
         self.git('checkout', '-q', '--detach', 'main')
         self.git('merge', '-q', '--no-ff', '-m', 'Test merge', branch)
         try:
-            return self.scope.scope({'GITHUB_EVENT_NAME': 'pull_request', 'RELEASE': release}, self.root)[0]
+            return self.scope.scope({'GITHUB_EVENT_NAME': 'pull_request', 'RELEASE': release, 'DRAFT': draft}, self.root)[0]
         finally:
             self.git('checkout', '-q', 'main')
 
@@ -1372,6 +1372,12 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         path = 'Browser/Sources/Tabs.swift'
         self.assertEqual(self.pull_request_run(path, release='false'), ['checks', 'browser', 'pion'])
         self.assertEqual(self.pull_request_run(path, release='true'), [*self.scope.EVERYTHING, 'pion'])
+        # A draft compiles neither app. Marked as ready it runs again, which the workflow listens for.
+        self.assertEqual(self.pull_request_run(path, release='false', draft='true'), ['checks', 'browser'])
+        flow = workflow('release.yml')
+        self.assertEqual(flow.get('on', flow.get('true'))['pull_request']['types'], ['opened', 'synchronize', 'reopened', 'ready_for_review'])
+        choose = next(step for step in flow['jobs']['versions']['steps'] if step.get('id') == 'scope')
+        self.assertEqual(choose['env']['DRAFT'], '${{ github.event.pull_request.draft }}')
         before = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.push(self.commit('Tabs', path), before), ['checks', 'browser'])
 

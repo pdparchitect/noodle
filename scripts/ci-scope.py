@@ -9,7 +9,7 @@ A push to main that only lands a pull request whose last run passed CI runs none
 already ran them. Other pushes run what they change. A release pull request, changing only VERSION and
 CHANGELOG.md files, runs none either: the release run on main tests everything before publishing. The
 result is the JSON list `suites`: "checks" for the checks job and NAME for each test-NAME job,
-and on pull requests the affected compile-NAME jobs.
+and on pull requests the affected compile-NAME jobs, once the pull request is no draft.
 
 An update to a pull request does not test again what passed on the same files in the last day: each run keeps
 `sources`, a hash of the files each suite can depend on, and the next one leaves out the suites whose last job for
@@ -371,6 +371,8 @@ def scope(environment, root=ROOT):
             return [], "a release pull request: the release run on main tests every suite before publishing"
         nodes = graph(root)
         suites = EVERYTHING if environment.get("RELEASE") == "true" else affected(paths, nodes)
+        if environment.get("DRAFT") == "true":
+            return list(suites), "the draft's changes: Pion and Rook compile once it is ready for review"
         return [*suites, *pr_compiles(paths, nodes)], "the pull request's changes"
     if environment.get("RELEASE") == "true":
         return list(EVERYTHING), "a release is being validated: every suite runs"
