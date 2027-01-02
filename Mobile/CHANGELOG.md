@@ -5,6 +5,7 @@
 ### Added
 
 - A bot’s page has Activity, next to Tools, to see what the bot is doing on its Hub.
+- Choose Hide Suspended Bots in Settings to move bots and groups you have suspended into a Suspended section at the end of the list. They come back when they have a new message, and search still finds them.
 
 ### Fixed
 

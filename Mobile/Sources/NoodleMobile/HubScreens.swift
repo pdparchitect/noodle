@@ -1167,6 +1167,7 @@ struct SettingsView: View {
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
     @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
@@ -1205,6 +1206,7 @@ struct SettingsView: View {
                     Picker("Tasks", selection: $tasks) {
                         ForEach(TaskListFilter.allCases) { Text($0.name).tag($0) }
                     }
+                    Toggle("Hide Suspended Bots", isOn: $hidesSuspended)
                     Toggle("Show Library", isOn: $showsLibrary)
                     Toggle("Show in Spotlight", isOn: $showsInSpotlight)
                 } header: {

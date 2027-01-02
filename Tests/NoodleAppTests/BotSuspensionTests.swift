@@ -85,6 +85,37 @@ import XCTest
         XCTAssertTrue(f.runtime.runtime.heldAgents[f.a.id]?.hasPrefix("Spending budget reached.") == true)
     }
 
+    /// Hidden, suspended conversations wait at the end of the sidebar: a pinned one keeps its pin, one suspended until a
+    /// time stays where it is, and a new message brings one back, also in a muted group.
+    func testHidingSuspendedBotsMovesThemToTheirOwnSectionUntilAMessageArrives() throws {
+        let f = try fixture(), group = try f.group([f.a.id, f.b.id])
+        func sections() -> NoodleStore.SidebarSections { f.store.sidebarSections(.standard, hidesSuspended: true) }
+        f.store.setPinned(true, conversationID: f.directA.id)
+        f.store.setSuspended(until: AgentRecord.indefinitely, agentID: f.a.id)
+        f.store.setSuspended(until: Date().addingTimeInterval(3600), agentID: f.b.id)
+
+        XCTAssertEqual(sections().suspended.map(\.id), [f.directA.id], "Only the one that waits for someone")
+        XCTAssertTrue(sections().pinned.isEmpty)
+        XCTAssertEqual(sections().bots.map(\.id), [f.directB.id])
+        XCTAssertEqual(sections().groups.map(\.id), [group.id], "One of its bots comes back by itself")
+        XCTAssertTrue(f.store.isPinned(f.directA.id))
+        XCTAssertTrue(f.store.sidebarSections(.standard).suspended.isEmpty, "Off, nothing moves")
+        XCTAssertEqual(f.store.sidebarSections(.standard).pinned.compactMap { $0.conversation?.id }, [f.directA.id])
+
+        f.store.setSuspended(until: AgentRecord.indefinitely, agentID: f.b.id)
+        XCTAssertEqual(Set(sections().suspended.map(\.id)), [f.directA.id, f.directB.id, group.id])
+
+        f.store.setMuted(true, conversationID: group.id)
+        for conversation in [group, f.directA] {
+            try f.repository.append(ChatMessage(conversationID: conversation.id, author: .agent(f.a.id), body: "Done",
+                                                createdAt: Date().addingTimeInterval(10), delivery: .delivered))
+        }
+        f.store.refreshTranscripts()
+        XCTAssertEqual(sections().suspended.map(\.id), [f.directB.id])
+        XCTAssertEqual(sections().pinned.compactMap { $0.conversation?.id }, [f.directA.id])
+        XCTAssertEqual(sections().groups.map(\.id), [group.id])
+    }
+
     /// Suspend All Bots in Group suspends each bot in it this Mac may suspend for the time chosen, leaving out an
     /// archived bot, one another device runs and one already suspended until someone unsuspends it. The group stays.
     func testSuspendingAllBotsInAGroupSuspendsEachForTheTimeChosenAndUnsuspendingBringsThemBack() throws {

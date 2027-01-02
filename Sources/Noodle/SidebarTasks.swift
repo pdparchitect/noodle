@@ -344,6 +344,7 @@ struct SidebarListPickers: View {
     @AppStorage(ConversationRowDetail.key) private var detail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationOrder.key) private var order = ConversationOrder.standard.rawValue
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
 
     var body: some View {
         Picker("Line", selection: $detail) {
@@ -363,6 +364,8 @@ struct SidebarListPickers: View {
         }
         .pickerStyle(.inline)
         .labelsHidden()
+        Divider()
+        Toggle("Hide Suspended Bots", isOn: $hidesSuspended)
     }
 }
 
