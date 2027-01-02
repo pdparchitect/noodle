@@ -98,7 +98,8 @@ import XCTest
         XCTAssertEqual(factory.made.first?.stopped, true)
         XCTAssertEqual(link.state, .listening(port: other))
         XCTAssertEqual(link.takenPort, usual)
-        XCTAssertEqual(link.portNotice, "Another program had port 38415 when the Hub started, so it uses port 51000 for now. It tries 38415 again at each start.")
+        XCTAssertEqual(link.portNotice, "Another program had port 38415 at the last start, so port 51000 is used for now. 38415 is tried again at each start.")
+        XCTAssertEqual(link.shortPortNotice, "Using port 51000, as 38415 was taken.")
         link.manualAddress = "home.example.com"
         XCTAssertTrue(link.portNotice?.contains("it still leads to 38415. Open 51000 there too") == true)
         link.manualAddress = ""
@@ -121,6 +122,7 @@ import XCTest
         XCTAssertEqual(third.state, .listening(port: usual))
         XCTAssertEqual(Set(third.endpoints.map(\.port)), [usual], "Devices are told only the usual one")
         XCTAssertNil(third.portNotice)
+        XCTAssertNil(third.shortPortNotice)
         third.stop()
     }
 

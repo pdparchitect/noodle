@@ -329,9 +329,15 @@ import ProductIdentity
     /// What to tell whoever keeps the Hub while it listens on another port than its usual one.
     public var portNotice: String? {
         guard let takenPort, case .listening(let current) = state else { return nil }
-        let moved = "Another program had port \(takenPort) when the Hub started, so it uses port \(current) for now. It tries \(takenPort) again at each start."
+        let moved = "Another program had port \(takenPort) at the last start, so port \(current) is used for now. \(takenPort) is tried again at each start."
         guard !manualAddress.isEmpty else { return moved }
-        return moved + " If you opened a port on your router yourself, it still leads to \(takenPort). Open \(current) there too, or end the other program and start the Hub again."
+        return moved + " If you opened a port on your router yourself, it still leads to \(takenPort). Open \(current) there too, or end the other program and start again."
+    }
+
+    /// The same in a few words, for where the details are a step away.
+    public var shortPortNotice: String? {
+        guard let takenPort, case .listening(let current) = state else { return nil }
+        return "Using port \(current), as \(takenPort) was taken."
     }
 
     public func stop() {
