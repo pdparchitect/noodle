@@ -1686,7 +1686,12 @@ import ProductIdentity
         #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
+        #if os(Windows)
+        // Noodle for Windows has no clock for its own groups yet, so a limit set from a phone would never end one.
+        result.schedulesGroupArchive = bots != nil && !access.isPersonal
+        #else
         result.schedulesGroupArchive = bots != nil
+        #endif
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
         return result
