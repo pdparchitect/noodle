@@ -505,7 +505,10 @@ public enum LinkHostRequest: Codable, Equatable, Sendable {
     /// their owner alone, and only while this device follows it. Answered with `done`. Only for a Hub whose status
     /// says `takesHostedQuestions`.
     case questions([LinkHostedQuestion])
-    /// Takes up the owner's answer named in `hostedDecision`, right before carrying it out. Answered with `done` while
+    /// Every call this device's bots hold for approval now, the same way: for their owner alone, kept by the Hub nowhere but
+    /// in memory. Answered with `done`. Only for a Hub whose status says `takesHostedApprovals`.
+    case approvals([LinkHostedApproval])
+    /// Takes up the owner's answer named in `hostedDecision` or `hostedApprovalDecision`, right before carrying it out. Answered with `done` while
     /// the owner still waits for it, and refused after, so an answer that came too late is never carried out.
     case claimDecision(id: UUID)
     /// How that answer went. Answered with `done`.
@@ -547,6 +550,71 @@ public struct LinkHostedDecision: Codable, Equatable, Identifiable, Sendable {
         self.botID = botID
         self.question = question
         self.allow = allow
+        self.secondsLeft = secondsLeft
+    }
+}
+
+/// A call one of a device's own bots holds for approval, as the device tells a Hub. Whoever runs the Hub can read what is
+/// in it, so the device sends nothing of a call the owner could not decide elsewhere anyway.
+public struct LinkHostedApproval: Codable, Equatable, Identifiable, Sendable {
+    /// The most characters of input and reason that are passed on. A longer call is decided on the device, as nobody should
+    /// approve what was cut short.
+    public static let longest = 4_000
+    /// The most calls passed on at once, and how many bytes they may be together as they are sent: a character may take many.
+    /// So what a device tells a Hub always fits into one message, of which it reads `LinkLimits.request`.
+    public static let most = 50
+    static let mostBytes = LinkLimits.request / 2
+    static let longestDescription = 500
+
+    public var botID: UUID
+    public var id: UUID
+    /// The call exactly as it will run; nil for one that only the device itself shows for now.
+    public var approval: LinkApproval?
+
+    /// Decides here, before anything is sent, whether the call may pass.
+    public init(botID: UUID, _ approval: LinkApproval) {
+        self.botID = botID
+        id = approval.id
+        guard approval.input.count + approval.reason.count <= Self.longest else { return }
+        var passed = approval
+        // The device's own conversations mean nothing to the Hub.
+        passed.conversationID = botID
+        // What the tool says of itself only explains, and may be a page.
+        if passed.toolDescription.count > Self.longestDescription {
+            passed.toolDescription = passed.toolDescription.prefix(Self.longestDescription) + "…"
+        }
+        self.approval = passed
+    }
+
+    /// What a device tells a Hub of the calls its bots hold: the oldest as they are, and of those beyond `most` only that they
+    /// wait. They move up as others are decided.
+    public static func list(_ held: [(bot: UUID, approval: LinkApproval)]) -> [LinkHostedApproval] {
+        var calls = 0, bytes = 0
+        return held.sorted { ($0.approval.createdAt, $0.approval.id.uuidString) < ($1.approval.createdAt, $1.approval.id.uuidString) }.map { call in
+            var listed = LinkHostedApproval(botID: call.bot, call.approval)
+            guard listed.approval != nil else { return listed }
+            let size = (try? LinkProtocol.encode(LinkRequest.host(.approvals([listed]))).count) ?? .max
+            if calls < most, size <= mostBytes - bytes { (calls, bytes) = (calls + 1, bytes + size) } else { listed.approval = nil }
+            return listed
+        }
+    }
+}
+
+/// The owner's decision, from another of their devices, on a call a bot holds on the device that runs it.
+public struct LinkHostedApprovalDecision: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var botID: UUID
+    /// The call as the owner saw it, which must be the one still held.
+    public var approval: LinkApproval
+    public var approve: Bool
+    /// As in `LinkHostedDecision`.
+    public var secondsLeft: Double
+
+    public init(id: UUID = UUID(), botID: UUID, approval: LinkApproval, approve: Bool, secondsLeft: Double) {
+        self.id = id
+        self.botID = botID
+        self.approval = approval
+        self.approve = approve
         self.secondsLeft = secondsLeft
     }
 }
@@ -629,6 +697,11 @@ public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
     /// The permission questions it has open there, answered with `decideNoodletPermission`. Only in its owner's own
     /// `hostedMembers`, never in a group; nil without any, and from a Hub from before them.
     public var permissionQuestions: [LinkNoodletPermission]?
+    /// The calls it holds there for its owner's approval, oldest first, decided one at a time with `decideApproval`. For
+    /// its owner alone, as the questions; none has a conversation on this Hub.
+    public var approvals: [LinkApproval]?
+    /// How many more it holds that only that device shows, as they are too long to decide elsewhere or too many.
+    public var approvalsOnDevice: Int?
 
     public init(id: UUID, draft: LinkBotDraft, available: Bool, deviceName: String,
                 permissionQuestions: [LinkNoodletPermission]? = nil) {
@@ -639,7 +712,7 @@ public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
         self.permissionQuestions = permissionQuestions
     }
 
-    private enum CodingKeys: String, CodingKey { case id, draft, available, deviceName, permissionQuestions }
+    private enum CodingKeys: String, CodingKey { case id, draft, available, deviceName, permissionQuestions, approvals, approvalsOnDevice }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -648,6 +721,8 @@ public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
         available = try c.decode(.available, or: false)
         deviceName = try c.decode(.deviceName, or: "")
         permissionQuestions = try c.decodeIfPresent([LinkNoodletPermission].self, forKey: .permissionQuestions)
+        approvals = try c.decodeIfPresent([LinkApproval].self, forKey: .approvals)
+        approvalsOnDevice = try c.decodeIfPresent(Int.self, forKey: .approvalsOnDevice)
     }
 }
 
@@ -1126,6 +1201,8 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     /// Pushed to the device that runs the bot: its owner answered a question the bot has open there. The device takes it
     /// up with `claimDecision`, carries it out and says how it went with `decided`.
     case hostedDecision(LinkHostedDecision)
+    /// The same for a call one of its bots holds.
+    case hostedApprovalDecision(LinkHostedApprovalDecision)
 }
 
 /// Someone else on the Hub, as anyone sharing a bot sees them.
@@ -1274,6 +1351,11 @@ public struct LinkUserDevice: Codable, Equatable, Identifiable, Sendable {
 public struct LinkPlanChoice: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
+    /// True for a plan that lends no harness, so bots can't run on the Hub for the people on it. Nil otherwise, and from an
+    /// older Hub.
+    public var noHarness: Bool?
+    /// How many bots of each person would stop if they moved to it, without those none would. Nil from an older Hub.
+    public var stopsBots: [UUID: Int]?
 
     public init(id: UUID, name: String) {
         self.id = id
@@ -1688,8 +1770,13 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
     /// offer its own bots for a group here.
     public var hostsGroupMembers: Bool
+    /// True when the user's plan lends no harness, as a choice: bots can't run on the Hub for them, and `harnesses` is empty.
+    /// Nil when it lends some, even if those are off for now, and from an older Hub.
+    public var noHarness: Bool?
     /// Whether the Hub shows its user the permission questions of bots their devices run, so a Mac may send `questions`.
     public var takesHostedQuestions: Bool?
+    /// Whether a device may also show its bots' held calls to their owner here. Nil from an older Hub.
+    public var takesHostedApprovals: Bool?
     /// Only true authorizes a device to send group archive commands. Older Hubs omit this.
     public var schedulesGroupArchive: Bool?
     /// Whether the Hub shows its user their own bots' activity, with `activity` and `watchActivity`, so a device may offer
@@ -1763,7 +1850,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, repliesThroughPush, replyPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, takesHostedQuestions, schedulesGroupArchive, showsActivity, browsesComputerFiles,
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, noHarness, takesHostedQuestions, takesHostedApprovals, schedulesGroupArchive, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
@@ -1798,7 +1885,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
+        noHarness = try c.decodeIfPresent(Bool.self, forKey: .noHarness)
         takesHostedQuestions = try c.decodeIfPresent(Bool.self, forKey: .takesHostedQuestions)
+        takesHostedApprovals = try c.decodeIfPresent(Bool.self, forKey: .takesHostedApprovals)
         schedulesGroupArchive = try c.decodeIfPresent(Bool.self, forKey: .schedulesGroupArchive)
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
@@ -2142,13 +2231,14 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// The input as one line per value, for the person to read before deciding.
-    public var inputLines: [(name: String, value: String)] {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return [] }
-        return object.keys.sorted().map { key in
-            if let text = object[key] as? String { return (key, text) }
-            let data = object[key].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed]) }
-            return (key, data.map { String(decoding: $0, as: UTF8.self) } ?? "")
-        }
+    public var inputLines: [(name: String, value: String)] { CallText.lines(of: input) }
+
+    /// The whole call on its row in a list, after the tool; nil when it does not fit.
+    public var wholeRow: String? { CallText.row(tool: tool, providerTitle: providerTitle, input: input) }
+
+    /// What a notification says of it, and whether it may be approved there.
+    public func notice(from botName: String) -> ApprovalNotice {
+        ApprovalNotice(tool: tool, providerTitle: providerTitle, input: input, reason: reason, botName: botName)
     }
 }
 
@@ -2700,10 +2790,13 @@ public struct LinkPushTopic: Codable, Equatable, Sendable {
     /// Whether the device shows questions listed in `hostedMembers`. The Hub wakes no other device for one, as it
     /// could not say what the ping is about.
     public var showsHostedQuestions: Bool?
+    /// The same for held calls listed there.
+    public var showsHostedApprovals: Bool?
 
-    public init(topic: String?, showsHostedQuestions: Bool? = nil) {
+    public init(topic: String?, showsHostedQuestions: Bool? = nil, showsHostedApprovals: Bool? = nil) {
         self.topic = topic
         self.showsHostedQuestions = showsHostedQuestions
+        self.showsHostedApprovals = showsHostedApprovals
     }
 }
 

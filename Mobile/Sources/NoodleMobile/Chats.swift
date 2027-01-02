@@ -1583,7 +1583,7 @@ enum WidgetLibraryState {
         case .callStopped(let id):
             calls.stopRinging(id)
             return
-        case .hostedNote, .hostedDecision:
+        case .hostedNote, .hostedDecision, .hostedApprovalDecision:
             // Only a device that runs bots gets these.
             return
         }
@@ -4375,6 +4375,11 @@ struct ConversationScrolling: ViewModifier {
     /// Whether it is on its way to the end after your own message, aimed while the new row's height was a guess.
     @State private var settling = false
     @State private var end: CGPoint?
+    /// Whether nothing of any message is in view.
+    @State private var isBlank = false
+    @State private var timesBlank = 0
+    /// While lost rows are brought back, the moves themselves lose and show them.
+    @State private var isBringingRowsBack = false
 
     func body(content: Content) -> some View {
         content
@@ -4433,6 +4438,15 @@ struct ConversationScrolling: ViewModifier {
                 end = bounds.end
                 if following.atBottom { scrollToEnd() }
             }
+            // SwiftUI can lose a lazy stack's rows when several at its end grow after they showed, as loading pictures and
+            // cards do: the conversation is at its end, and nothing is drawn until it is scrolled (#951). So it is scrolled,
+            // and back. Only then: one that shows any part of a message, or was scrolled away from its end, never moves here.
+            .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.0001) { shown in
+                guard isBlank != shown.isEmpty else { return }
+                isBlank = shown.isEmpty
+                if shown.isEmpty, !isBringingRowsBack { timesBlank += 1 }
+            }
+            .task(id: timesBlank) { await bringRowsBack() }
             .onChange(of: landing) { _, id in
                 guard let id, id != latest?.id else { return }
                 // Reading there now, so new replies no longer pull the conversation to the end.
@@ -4484,6 +4498,31 @@ struct ConversationScrolling: ViewModifier {
             withAnimation { scrollToEnd() }
         } else if let latest {
             withAnimation { position.scrollTo(id: latest.id, anchor: .bottom) }
+        }
+    }
+
+    private var mayReturnToEnd: Bool { following.atBottom && !following.scrolling && !Task.isCancelled }
+
+    /// A move of some distance makes the stack build its rows again. Which distance does varies, so the next one is tried
+    /// while nothing shows. On a busy phone rows also come and go in between, and a try can end before they are built: all
+    /// of it is one run, which starts only once, and a conversation that stays blank is tried again ever more seldom.
+    private func bringRowsBack() async {
+        guard timesBlank > 0 else { return }
+        isBringingRowsBack = true
+        defer { isBringingRowsBack = false }
+        // Opening a conversation passes through a moment without rows.
+        try? await Task.sleep(for: .milliseconds(60))
+        let distances: [CGFloat] = [300, 1_200, 500, 2_400, 900, 200]
+        for tries in 0..<15 where isBlank {
+            if tries >= distances.count { try? await Task.sleep(for: .milliseconds(min(4_000, 250 << (tries - distances.count)))) }
+            guard latest != nil, mayReturnToEnd, let end else { return }
+            position.scrollTo(y: max(0, end.y - distances[tries % distances.count]))
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled, !following.scrolling else { return }
+            if #available(iOS 27, *) { scrollToEnd() } else { position.scrollTo(edge: .bottom) }
+            try? await Task.sleep(for: .milliseconds(80))
+            // Rows that only showed on the way are lost again a moment later.
+            if !isBlank { try? await Task.sleep(for: .milliseconds(200)) }
         }
     }
 

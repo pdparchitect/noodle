@@ -53,54 +53,48 @@ import XCTest
         XCTAssertFalse(hasControl("1 more in another space", in: all))
     }
 
-    /// AppKit keeps a closed popover's window, and its default button with it: a Return meant for the message field
-    /// decided the call again, or approved one whose popover was closed without deciding.
-    func testAClosedApprovalNoLongerTakesReturn() async throws {
-        for approves in [true, false] {
-            let oscar = AgentRecord(displayName: "Oscar"), store = Host()
-            var decisions = 0, errors: [String] = []
-            store.approvals.agent = { $0 == oscar.id ? oscar : nil }
-            store.approvals.person = { "Ada" }
-            store.approvals.onError = { errors.append($0) }
-            store.approvals.decide = { approval, _, approve in
-                decisions += 1
-                var decided = approval
-                decided.state = approve ? .done : .declined
-                return decided
-            }
-            let call = AgentApproval(conversationID: nil, provider: "tracker", providerTitle: "Tracker", tool: "create_issue", input: "{}",
-                                     reason: "To file it", state: .pending, createdAt: Date())
-            store.approvals.reload([oscar.id: [call]])
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-            let window = try XCTUnwrap(host(Opened(store: store, agent: oscar, approval: call)).window)
-            // A popover only opens from a window that is shown; this one is clear.
-            window.alphaValue = 0
-            window.orderFront(nil)
-            defer { window.orderOut(nil) }
-
-            var popover: NSWindow?
-            try await wait {
-                popover = NSApp.windows.first { $0 !== window && !before.contains(ObjectIdentifier($0)) && $0.isVisible }
-                return popover != nil
-            }
-            let shown = try XCTUnwrap(popover), content = try XCTUnwrap(shown.contentView)
-            shown.alphaValue = 0
-            let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                           windowNumber: shown.windowNumber, context: nil, characters: "\r",
-                                                           charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-            let closing = try await control("Open Conversation", in: content)
-            if approves {
-                XCTAssertTrue(shown.performKeyEquivalent(with: returnKey), "Return approves while it is open")
-            } else {
-                press(closing)
-            }
-            try await wait { !shown.isVisible && decisions == (approves ? 1 : 0) }
-
-            XCTAssertFalse(shown.performKeyEquivalent(with: returnKey), "Return is no longer the popover's")
-            try await Task.sleep(for: .milliseconds(200))
-            XCTAssertEqual(decisions, approves ? 1 : 0, "a Return after it closed decides nothing")
-            XCTAssertEqual(errors, [])
+    /// A Return meant for the message field, or typed before the call was read, never approves it: neither while it is open
+    /// nor after, as AppKit keeps a closed popover's window.
+    func testReturnNeverApproves() async throws {
+        let oscar = AgentRecord(displayName: "Oscar"), store = Host()
+        var decisions = 0, errors: [String] = []
+        store.approvals.agent = { $0 == oscar.id ? oscar : nil }
+        store.approvals.person = { "Ada" }
+        store.approvals.onError = { errors.append($0) }
+        store.approvals.decide = { approval, _, approve in
+            decisions += 1
+            var decided = approval
+            decided.state = approve ? .done : .declined
+            return decided
         }
+        let call = AgentApproval(conversationID: nil, provider: "tracker", providerTitle: "Tracker", tool: "create_issue", input: "{}",
+                                 reason: "To file it", state: .pending, createdAt: Date())
+        store.approvals.reload([oscar.id: [call]])
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let window = try XCTUnwrap(host(Opened(store: store, agent: oscar, approval: call)).window)
+        // A popover only opens from a window that is shown; this one is clear.
+        window.alphaValue = 0
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        var popover: NSWindow?
+        try await wait {
+            popover = NSApp.windows.first { $0 !== window && !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+            return popover != nil
+        }
+        let shown = try XCTUnwrap(popover), content = try XCTUnwrap(shown.contentView)
+        shown.alphaValue = 0
+        let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                       windowNumber: shown.windowNumber, context: nil, characters: "\r",
+                                                       charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        let closing = try await control("Open Conversation", in: content)
+        XCTAssertFalse(shown.performKeyEquivalent(with: returnKey), "Return approves the open call")
+        press(closing)
+        try await wait { !shown.isVisible }
+        XCTAssertFalse(shown.performKeyEquivalent(with: returnKey), "Return is still the popover's")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(decisions, 0)
+        XCTAssertEqual(errors, [])
     }
 
     /// A row shows the call's first value as plain text on one line, so a bot's Markdown heading or code fence at the
@@ -114,5 +108,31 @@ import XCTest
         XCTAssertEqual(argument("## Summary\n\nThe **monorepo** needs `ENG-604`"), "Summary The monorepo needs ENG-604")
         XCTAssertEqual(argument("```\nterraform plan\n```\nThen apply"), "terraform plan Then apply")
         XCTAssertNil(argument("  "))
+    }
+
+    /// A banner on the Mac has four lines, and Approve without being opened up.
+    func testABannerHasApproveOnlyWhereItShowsTheWholeCall() {
+        func shows(_ input: [String: String]) -> Bool {
+            let input = String(decoding: try! JSONSerialization.data(withJSONObject: input, options: .sortedKeys), as: UTF8.self)
+            let notice = AgentApproval(conversationID: nil, provider: "linear", providerTitle: "Linear", tool: "create_issue", input: input,
+                                       reason: String(repeating: "Because. ", count: 20), createdAt: Date()).notice(from: "Alfred")
+            XCTAssertTrue(notice.canApprove, "Short enough for a phone")
+            return AgentNotifications.showsWhole(notice.call)
+        }
+        XCTAssertTrue(shows([:]))
+        XCTAssertTrue(shows(["id": "NOO-412", "title": "Tidy the sidebar"]))
+        XCTAssertFalse(shows(["assignee": "Ada Lovelace", "body": "The sidebar jumps when a bot starts to work, please look", "title": "Tidy"]))
+        XCTAssertFalse(shows(["title": String(repeating: "W", count: 60)]), "Wide letters")
+    }
+
+    /// Nobody approves several calls at once that the sidebar cuts short or folds.
+    func testSeveralCallsAreApprovedTogetherOnlyWhereTheSidebarShowsEachInFull() {
+        func call(_ input: String) -> AgentApproval {
+            AgentApproval(conversationID: nil, provider: "linear", providerTitle: "Linear", tool: "delete_comment", input: input, reason: "r", createdAt: Date())
+        }
+        let short = (1...2).map { call(#"{"id":"NOO-\#($0)"}"#) }
+        XCTAssertTrue(ApprovalText.canApproveTogether(short, of: 2))
+        XCTAssertFalse(ApprovalText.canApproveTogether(short, of: AgentApprovalDesk.collapsedCount + 1), "Some are folded")
+        XCTAssertFalse(ApprovalText.canApproveTogether(short + [call(#"{"body":"One","id":"2"}"#)], of: 3), "One row leaves a value out")
     }
 }

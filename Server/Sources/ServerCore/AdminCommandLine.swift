@@ -12,18 +12,22 @@ public enum AdminCommandLine {
     nonisolated(unsafe) public static var json = false
 
     /// Sends what `parse` makes of the words; `render` says a list, or else the answer's sentence is said. With
-    /// `--json`, the answer's own fields are the document.
+    /// `--json`, the answer's own fields are the document. `before` can ask the server something first, and stop.
     static func run(socket: URL, say: (String) -> Void, complain: (String) -> Void,
-                    parse: () throws -> HubAdminCommand, render: (HubAdminAnswer) -> String?) -> Int32 {
+                    parse: () throws -> HubAdminCommand, before: (HubAdminCommand) throws -> Void = { _ in },
+                    render: (HubAdminAnswer) -> String?) -> Int32 {
         let command: HubAdminCommand
         switch parsed(parse, complain: complain) {
         case .success(let parsed): command = parsed
         case .failure(let failure): return failure.status
         }
         do {
+            try before(command)
             let answer = try ServerControl.admin(command, socket: socket)
             if json { say(try CommandOutput.document(answer)) } else if let text = render(answer) ?? answer.message { say(text) }
             return 0
+        } catch let stopped as AdminWords.Usage {
+            return fail(stopped.message, code: .refused, complain: complain)
         } catch {
             return fail(error, complain: complain)
         }

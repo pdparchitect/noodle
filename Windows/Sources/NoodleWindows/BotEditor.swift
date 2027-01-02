@@ -831,4 +831,7 @@ struct CreationPlace {
     let name: String
     let chats: any ConversationEditing
     var preferred: Set<Foundation.UUID> = []
+
+    /// Whether New Bot offers it: not a Hub whose plan for this person lends no harness. Groups it still takes.
+    @MainActor var runsBots: Bool { (chats as? HubChats)?.pairing.status?.noHarness != true }
 }

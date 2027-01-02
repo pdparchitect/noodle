@@ -164,6 +164,26 @@
 
     }
   },
+  "event.hostedApprovalDecision" : {
+    "hostedApprovalDecision" : {
+      "_0" : {
+        "approval" : {
+          "conversationID" : "00000000-0000-0000-0000-000000000005",
+          "createdAt" : 1700000000,
+          "id" : "00000000-0000-0000-0000-000000000045",
+          "input" : "{}",
+          "providerTitle" : "Mail",
+          "reason" : "Bob asked",
+          "tool" : "send",
+          "toolDescription" : "Sends a mail."
+        },
+        "approve" : true,
+        "botID" : "00000000-0000-0000-0000-000000000005",
+        "id" : "00000000-0000-0000-0000-000000000044",
+        "secondsLeft" : 15
+      }
+    }
+  },
   "event.hostedDecision" : {
     "hostedDecision" : {
       "_0" : {
@@ -1096,6 +1116,39 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.host.approvals" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "approvals" : {
+            "_0" : [
+              {
+                "approval" : {
+                  "conversationID" : "00000000-0000-0000-0000-000000000005",
+                  "createdAt" : 1700000000,
+                  "id" : "00000000-0000-0000-0000-000000000045",
+                  "input" : "{}",
+                  "providerTitle" : "Mail",
+                  "reason" : "Bob asked",
+                  "tool" : "send",
+                  "toolDescription" : "Sends a mail."
+                },
+                "botID" : "00000000-0000-0000-0000-000000000005",
+                "id" : "00000000-0000-0000-0000-000000000045"
+              },
+              {
+                "botID" : "00000000-0000-0000-0000-000000000005",
+                "id" : "00000000-0000-0000-0000-000000000047"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.host.bots" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2017,6 +2070,19 @@
     "request" : {
       "pushTopic" : {
         "_0" : {
+          "topic" : "topic-1"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.pushTopic.hostedApprovals" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "pushTopic" : {
+        "_0" : {
+          "showsHostedApprovals" : true,
           "topic" : "topic-1"
         }
       }
@@ -3616,6 +3682,38 @@
       ]
     }
   },
+  "response.hostedMembers.approvals" : {
+    "hostedMembers" : {
+      "_0" : [
+        {
+          "approvals" : [
+            {
+              "conversationID" : "00000000-0000-0000-0000-000000000005",
+              "createdAt" : 1700000000,
+              "id" : "00000000-0000-0000-0000-000000000045",
+              "input" : "{}",
+              "providerTitle" : "Mail",
+              "reason" : "Bob asked",
+              "tool" : "send",
+              "toolDescription" : "Sends a mail."
+            }
+          ],
+          "approvalsOnDevice" : 1,
+          "available" : true,
+          "deviceName" : "Mac",
+          "draft" : {
+            "avatarColorIndex" : 0,
+            "backstory" : "",
+            "imageGeneration" : false,
+            "name" : "Bo",
+            "provider" : "codex",
+            "publicDescription" : ""
+          },
+          "id" : "00000000-0000-0000-0000-000000000005"
+        }
+      ]
+    }
+  },
   "response.hostedMembers.questions" : {
     "hostedMembers" : {
       "_0" : [
@@ -4399,6 +4497,43 @@
       }
     }
   },
+  "response.status.noHarness" : {
+    "status" : {
+      "_0" : {
+        "browsesComputerFiles" : false,
+        "canPairDevices" : false,
+        "canShareBots" : false,
+        "endpoints" : [
+
+        ],
+        "explainsPauses" : false,
+        "harnesses" : [
+
+        ],
+        "hasLibrary" : false,
+        "hostsGroupMembers" : false,
+        "hubName" : "Hub",
+        "isAdmin" : false,
+        "keepsAnnotations" : false,
+        "mutesGroups" : false,
+        "noHarness" : true,
+        "notifiesMentions" : false,
+        "offersBrowsers" : true,
+        "offersComputers" : true,
+        "offersNoodlets" : true,
+        "opensComputerTerminals" : false,
+        "planName" : "",
+        "protocolVersion" : 1,
+        "ringsThroughPush" : false,
+        "showsActivity" : false,
+        "signsInToBrowsers" : false,
+        "stopsBots" : false,
+        "streamsNoodlets" : true,
+        "suspendsBots" : false,
+        "userName" : ""
+      }
+    }
+  },
   "response.toolCatalog" : {
     "toolCatalog" : {
       "_0" : [
@@ -4516,6 +4651,26 @@
             "name" : "Bo",
             "plan" : "00000000-0000-0000-0000-0000000000C9"
           }
+        ]
+      }
+    }
+  },
+  "response.users.noHarness" : {
+    "users" : {
+      "_0" : {
+        "plans" : [
+          {
+            "id" : "00000000-0000-0000-0000-0000000000C9",
+            "name" : "Guests",
+            "noHarness" : true,
+            "stopsBots" : [
+              "00000000-0000-0000-0000-0000000000C0",
+              2
+            ]
+          }
+        ],
+        "users" : [
+
         ]
       }
     }

@@ -327,9 +327,9 @@ struct LocalRuntimeTests {
         #expect(names() == ["Ada", "Ben"], "read again without another change")
     }
 
-    /// The ⋯ menu offers what the Mac's does: the bot's calls to the tool, approving it for a while, then every call,
-    /// and only what applies; a running grant offers Stop Auto-Approving with the minutes left.
-    @Test func theSeveralCallsMenuOffersWhatTheMacsDoes() async throws {
+    /// The ⋯ menu offers approving the tool for a while, then declining the bot's calls to it and every call, and only what
+    /// applies; a running grant offers Stop Auto-Approving with the minutes left. It never approves calls unread.
+    @Test func theSeveralCallsMenuOffersOnlyWhatApplies() async throws {
         let desk = AgentApprovalDesk()
         let ben = AgentRecord(displayName: "Ben"), ada = AgentRecord(displayName: "Ada")
         desk.agent = { [ben, ada] id in [ben, ada].first { $0.id == id } }
@@ -347,8 +347,7 @@ struct LocalRuntimeTests {
 
         desk.reload([ben.id: [held("suspend"), held("suspend")], ada.id: [held("delete")]])
         let two = try #require(desk.groups([ben, ada]).first { $0.agent.id == ben.id })
-        #expect(titles(two, all: desk.pending([ben, ada])) == [["Approve All 2 from Ben · suspend"], lengths, ["Approve All 3"],
-                                                              ["Decline All 2 from Ben · suspend"], ["Decline All 3"]])
+        #expect(titles(two, all: desk.pending([ben, ada])) == [lengths, ["Decline All 2 from Ben · suspend"], ["Decline All 3"]])
 
         // Approving for a while decides those waiting through `decide`, which here leaves them as they are.
         _ = await desk.allow(one, for: .quarterHour)

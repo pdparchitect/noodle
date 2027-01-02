@@ -461,6 +461,131 @@ import XCTest
         XCTAssertEqual(messages.last?.author, .agent(agent.id))
     }
 
+    /// Every row in the app's list asks whose its bots and conversation are, so only a bot or group that came or went
+    /// says so, and not each message.
+    func testOnlyABotThatCameOrWentChangesWhatIsTheHubs() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let local = try conversation(of: agent.id, in: f.local)
+        await mirror.sync()
+        func toldOnce(_ what: String, inverted: Bool) -> XCTestExpectation {
+            let told = expectation(description: what)
+            told.isInverted = inverted
+            withObservationTracking {
+                XCTAssertTrue(mirror.owns(conversation: local.id))
+                XCTAssertTrue(mirror.localAgentIDs.contains(agent.id))
+            } onChange: { told.fulfill() }
+            return told
+        }
+        let message = toldOnce("A message changed whose bots they are", inverted: true)
+        _ = try f.local.sendUserMessage(conversationID: local.id, body: "Hello")
+        await mirror.pushPending()
+        let remote = try XCTUnwrap(f.hub.repository.loadAgents().first), there = try conversation(of: remote.id, in: f.hub.repository)
+        _ = try f.hub.repository.latestMessages(for: remote.id)
+        _ = try f.hub.repository.sendAgentMessage(agentID: remote.id, conversationID: there.id, body: "Good evening.")
+        await mirror.sync()
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local.id).count, 2)
+        await fulfillment(of: [message], timeout: 0.2)
+
+        let bot = toldOnce("A new bot is the Hub's", inverted: false)
+        _ = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        await mirror.sync()
+        await fulfillment(of: [bot], timeout: 1)
+        XCTAssertEqual(mirror.localAgentIDs.count, 2)
+    }
+
+    /// Written here while the Hub had something newer than this Mac knew, as after being offline: the Hub gets it last, so
+    /// it is last here, too, and every device shows the chat alike.
+    func testWhatIsWrittenHereBeforeTheHubsMessagesCameGoesBehindThem() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        _ = try f.hub.bots.send("Before", id: UUID(), in: bot.conversationID, for: f.ada)
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: bot.conversationID))
+        // On the phone, while this Mac is away; then two here, before it heard of them.
+        _ = try f.hub.bots.send("On the phone", id: UUID(), in: bot.conversationID, for: f.ada)
+        _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "The answer")
+        _ = try f.local.sendUserMessage(conversationID: local, body: "On the Mac")
+        _ = try f.local.sendUserMessage(conversationID: local, body: "And one more")
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let order = ["Before", "On the phone", "The answer", "On the Mac", "And one more"]
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: bot.conversationID).map(\.body), order, "On the Hub")
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), order, "On this Mac")
+        await mirror.sync()
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), order)
+    }
+
+    /// The same in the first seconds after joining, while the chat's whole history is on its way.
+    func testWhatIsWrittenRightAfterJoiningGoesBehindTheHistory() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        await mirror.sync()
+        let local = try XCTUnwrap(mirror.localConversation(remote: bot.conversationID))
+        for index in 0..<150 { _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "\(index)") }
+        _ = try f.local.sendUserMessage(conversationID: local, body: "Hello")
+        await mirror.sync()
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), (0..<150).map { "\($0)" } + ["Hello"])
+    }
+
+    private func chat() throws -> (repository: WorkspaceRepository, bot: UUID, chat: UUID) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        try repository.prepare()
+        let made = try repository.createAgent(named: "Jeeves", harnessIdentifier: "codex")
+        return (repository, made.agent.id, made.conversation.id)
+    }
+
+    /// One of two messages written here reached the Hub before an answer, the other did not go yet: the answer goes between.
+    func testAnAnswerGoesBetweenWhatTheHubHasAndWhatStillWaits() throws {
+        let (repository, bot, chat) = try chat()
+        func copy(_ body: String) -> ChatMessage { ChatMessage(conversationID: chat, author: .agent(bot), body: body, delivery: .delivered) }
+        let stamp = repository.messagesStamp(conversationID: chat), known = try repository.loadMessages(conversationID: chat)
+        // Both written after the chat was read, so what was read then does not count any more.
+        let sent = try repository.sendUserMessage(conversationID: chat, body: "Sent")
+        _ = try repository.sendUserMessage(conversationID: chat, body: "Waits")
+        let earlier = copy("Earlier"), answer = copy("Answer")
+        try repository.append([earlier, answer], ordered: [earlier.id, sent.id, answer.id], to: chat, known: (known, stamp))
+        XCTAssertEqual(try repository.loadMessages(conversationID: chat).map(\.body), ["Earlier", "Sent", "Answer", "Waits"])
+    }
+
+    /// A long chat is read once for a page, not again to add it, also when something waits here.
+    func testAddingAHubsMessagesDoesNotReadTheChatAgain() throws {
+        let (repository, bot, chat) = try chat()
+        func add(_ body: String) throws -> Int {
+            let stamp = repository.messagesStamp(conversationID: chat), known = try repository.loadMessages(conversationID: chat)
+            let message = ChatMessage(conversationID: chat, author: .agent(bot), body: body, delivery: .delivered)
+            let reads = repository.transcriptReads.all
+            try repository.append([message], ordered: [message.id], to: chat, known: (known, stamp))
+            return repository.transcriptReads.all - reads
+        }
+        // An empty chat has nothing to add to yet, so the first is written with the file.
+        _ = try add("First")
+        XCTAssertEqual(try add("Second"), 0)
+        _ = try repository.sendUserMessage(conversationID: chat, body: "Waits")
+        XCTAssertEqual(try add("Third"), 0)
+        XCTAssertEqual(try repository.loadMessages(conversationID: chat).map(\.body), ["First", "Second", "Third", "Waits"])
+    }
+
+    /// Nor does following the Hub read more for a new message than for none.
+    func testAMessageFromTheHubCausesNoMoreReadsThanASyncWithoutOne() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "One")
+        await mirror.sync()
+        var before = f.local.transcriptReads.all
+        await mirror.sync()
+        let quiet = f.local.transcriptReads.all - before
+        _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Two")
+        before = f.local.transcriptReads.all
+        await mirror.sync()
+        XCTAssertEqual(f.local.transcriptReads.all - before, quiet)
+        let local = try XCTUnwrap(mirror.localConversation(remote: bot.conversationID))
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), ["One", "Two"])
+    }
+
     func testBotsMadeOrRemovedElsewhereFollowTheHub() async throws {
         let f = try await fixture()
         let mirror = f.mirror()

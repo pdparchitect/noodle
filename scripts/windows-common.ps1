@@ -85,13 +85,16 @@ if (Test-Path $windowsLockfile) {
 function Invoke-ReleaseBuild {
     $ErrorActionPreference = 'Continue'
     & python "$PSScriptRoot/with-release-stamp.py" swift @args 2>&1 | ForEach-Object { "$_" }
-    if ($LASTEXITCODE -ne 0) { throw "Release build failed." }
+    if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $(Format-ExitCode $LASTEXITCODE)." }
 }
+
+# With its hexadecimal form, as Windows documents why a program ended, such as 0xC0000005 for a crash.
+function Format-ExitCode([int] $Code) { '{0} (0x{0:X8})' -f $Code }
 
 function Invoke-Swift {
     $ErrorActionPreference = 'Continue'
     & swift @args 2>&1 | ForEach-Object { "$_" }
-    if ($LASTEXITCODE -ne 0) { throw "swift $($args -join ' ') failed." }
+    if ($LASTEXITCODE -ne 0) { throw "swift $($args -join ' ') failed with exit code $(Format-ExitCode $LASTEXITCODE)." }
 }
 
 # Copies into $Folder the DLLs the program there loads that Windows does not have, and those they load in turn:

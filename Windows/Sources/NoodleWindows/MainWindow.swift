@@ -30,6 +30,7 @@ import WinUI
     private var sidebarItems: [String: NavigationViewItem] = [:]
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
+    private let launcher = QuickLauncher()
     private var badgeCount = 0
     private let search: AutoSuggestBox
     private let createMenu = MenuFlyout()
@@ -329,6 +330,7 @@ import WinUI
             window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
                     ComputerWindow.closeExcept([])
+                    ActivityWindow.update { _ in nil }
                     hubs.stop()
                     runtime.stop()
                 }
@@ -342,6 +344,10 @@ import WinUI
                 items += [nil, ("Quit Noodle", true, { [weak self] in self?.quit() })]
                 return items
             }
+            // From here on the quick launcher opens over any app, also while only the icon shows.
+            notifier.shortcutPressed = { [weak self] in self?.perform(.chooseConversation) }
+            Shortcuts.global = GlobalShortcut(window: notifier.window)
+            Shortcuts.global?.update()
             Task { @MainActor in await runtime.checkHarnesses() }
             // Once the window is up: on an Arm PC, an x64 build offers the Arm one.
             root.loaded.addHandler { [weak self] _, _ in
@@ -373,6 +379,7 @@ import WinUI
                 // Without the icon nothing could bring the window back or quit, so closing quits.
                 guard self.notifier.isShown else {
                     self.quitting = true
+                    self.launcher.discard()
                     self.libraryWindow?.close()
                     for opened in self.windows.values { opened.close() }
                     FileViewer.closeAll()
@@ -405,6 +412,7 @@ import WinUI
     func quit() {
         conversation.drafts.flush()
         quitting = true
+        launcher.discard()
         libraryWindow?.close()
         for opened in windows.values { opened.close() }
         FileViewer.closeAll()
@@ -539,7 +547,7 @@ import WinUI
         switch shortcut {
         case .newBot:
             Task { @MainActor in
-                _ = await BotEditor.run(nil, in: places, over: root,
+                _ = await BotEditor.run(nil, in: places.filter { $0.runsBots }, over: root,
                     pickPicture: { [window] in await Self.pickPicture(for: window) },
                     created: { [weak self] bot, place in await self?.open(.bot(bot), in: place) })
             }
@@ -558,6 +566,7 @@ import WinUI
         case .commandPalette:
             let items = paletteItems(for: Self.paletteConversation(asked: ownWindow, selected: selection))
             Task { @MainActor in await CommandPaletteDialog.show(items, over: root) }
+        case .chooseConversation: launcher.toggle { launcherItems() }
         case .showTasks: showTasks()
         case .showLibrary: showLibraryWindow()
         case .showUsage: showUsage()
@@ -574,6 +583,33 @@ import WinUI
     static func paletteConversation(asked: String?, selected: String?) -> String? {
         guard let asked else { return selected }
         return asked == selected ? asked : nil
+    }
+
+    /// The quick launcher's: bots and groups alone, each opening in a floating window. One suspended until someone
+    /// unsuspends it is left out, as are archived ones, as on the Mac.
+    private func launcherItems() -> [PaletteItem] {
+        let sections = source.sections, drafts = conversation.drafts
+        let suspended = Set(sections.flatMap(\.rows).filter(\.suspendedIndefinitely).map(\.id))
+        var items = PaletteItem.conversations(in: sections, open: { [weak self] in self?.openWindow($0, floating: true) },
+                                              send: { [weak self, source] text, id in
+            Task { @MainActor in
+                do { try await source.send(text, files: [], to: id, interrupt: false) } catch {
+                    // It waits in the message box, where the person can see why and try again.
+                    var unsent = WindowDrafts.Entry()
+                    unsent.draft.text = text
+                    drafts.restore(unsent, in: id)
+                    self?.openWindow(id, floating: true)
+                    guard let root = self?.windows[id]?.pane.root else { return }
+                    await Dialog.tell("That didn’t work", error.localizedDescription, over: root)
+                }
+            }
+        })
+        for index in items.indices where suspended.contains(items[index].id) { items[index].isLeftOut = true }
+        return items + PaletteItem.conversations(in: [ChatSection(title: "Archived", rows: source.archived)], open: { _ in }).map { item in
+            var left = item
+            left.isLeftOut = true
+            return left
+        }
     }
 
     private func paletteItems(for conversation: String?) -> [PaletteItem] {
@@ -593,7 +629,7 @@ import WinUI
             let names = bots.filter { item.bots.contains($0.id) }.map { $0.draft.name }
             items.append(.listing(item, bots: names) { [weak self] in self?.openListing($0) })
         }
-        if !places.isEmpty {
+        if places.contains(where: { $0.runsBots }) {
             items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
         }
         if GroupEditor.canStart(in: places) {
@@ -1105,6 +1141,7 @@ import WinUI
         }
         if let tasks, page === tasks.root { tasks.refresh() }
         ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        ActivityWindow.update { (DesktopSource.isLocal($0) ? localCard : card)?.activityName(of: $0) }
         NoodletPlayer.reconcile { pairing, id in hubs?.permitsSharedCopy(id, on: pairing) == true }
         if let library, page === library.root {
             if let space, showsLibrary { library.refresh(in: space) } else { returnToChat() }
@@ -1240,21 +1277,26 @@ import WinUI
         id.hasPrefix("approval/") || id.hasPrefix("task/") || id.hasPrefix("library/") || id.hasPrefix("shelf/")
     }
 
+    /// A held call or a task opens on its own, and the conversation on screen stays, selected in the sidebar again.
+    private func openOnItsOwn(_ id: String) async {
+        guard let hubs, let work else { return }
+        sections = []
+        refresh()
+        if let held = hubs.held(id) {
+            await work.showApproval(held)
+        } else if let mine = local.held(id), let desk = local.runtime?.approvals {
+            let conversation = local.conversation(of: mine.approval, agentID: mine.group.agent.id)
+            await work.showApproval(mine.approval, of: mine.group, all: local.allHeld, desk: desk,
+                                    openConversation: conversation.map { chat -> () -> Void in { [weak self] in self?.open(chat) } })
+        } else if id.hasPrefix("task/"), let task = Foundation.UUID(uuidString: String(id.dropFirst(5))) {
+            showTasks(focusing: task)
+        }
+    }
+
     private func select(_ id: String) {
-        // A held call or a task opens on its own, and the conversation on screen stays.
-        if let hubs, let work, Self.opensOnItsOwn(id) {
-            let held = hubs.held(id), task = id.hasPrefix("task/") ? Foundation.UUID(uuidString: String(id.dropFirst(5))) : nil
-            sections = []
-            refresh()
-            if let held { Task { @MainActor in await work.showApproval(held) } }
-            if let mine = local.held(id), let desk = local.runtime?.approvals {
-                let all = local.allHeld, conversation = local.conversation(of: mine.approval, agentID: mine.group.agent.id)
-                Task { @MainActor [weak self] in
-                    await work.showApproval(mine.approval, of: mine.group, all: all, desk: desk,
-                                            openConversation: conversation.map { chat -> () -> Void in { self?.open(chat) } })
-                }
-            }
-            if let task { showTasks(focusing: task) }
+        if Self.opensOnItsOwn(id), hubs != nil, work != nil {
+            // After the click is handled: redrawing the sidebar removes the item clicked, which WinUI is still using until then.
+            Task { @MainActor [weak self] in await self?.openOnItsOwn(id) }
             return
         }
         // Resolve the target before replacing Settings or Usage with a writable conversation.
@@ -1413,7 +1455,7 @@ import WinUI
             contextMenus[chat.id] = menu
             item.contextFlyout = menu
         } else if chat.id.hasPrefix("approval/") {
-            // Approve and Decline right in the row, as on a Mac.
+            // Decline right in the row, as on a Mac.
             let menu = MenuFlyout()
             menu.opening.addHandler { [weak self, weak menu] _, _ in
                 MainActor.assumeIsolated {
@@ -1473,7 +1515,7 @@ import WinUI
         opened.refresh(source.chat(id))
     }
 
-    /// A held call's menu: Approve, Decline, and for this PC's bots Open Conversation.
+    /// A held call's menu: Review…, as its row shows only part of the call, Decline, and for this PC's bots Open Conversation.
     private func fillApproval(_ menu: MenuFlyout, for id: String) {
         menu.items.clear()
         func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
@@ -1488,14 +1530,14 @@ import WinUI
             menu.items.append(item)
         }
         if let mine = local.held(id), let desk = local.runtime?.approvals {
-            add("Approve") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: true) }
+            add("Review…") { [weak self] in self?.select(id) }
             add("Decline") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: false) }
             if let chat = local.conversation(of: mine.approval, agentID: mine.group.agent.id) {
                 menu.items.append(MenuFlyoutSeparator())
                 add("Open Conversation") { [weak self] in self?.open(chat) }
             }
         } else if let held = hubs?.held(id) {
-            add("Approve") { try await held.chats.decide(held.approval, of: held.bot, approve: true) }
+            add("Review…") { [weak self] in self?.select(id) }
             add("Decline") { try await held.chats.decide(held.approval, of: held.bot, approve: false) }
         }
     }
@@ -1717,11 +1759,16 @@ enum Xaml {
         """) as! ScrollViewer
     }
 
-    /// The generated click event captures its Swift button wrapper weakly. Keep the
-    /// wrapper alive until WinUI has registered the handler on the native control.
+    /// To add handlers to a control from markup. A generated event captures its control's Swift wrapper weakly, so a handler
+    /// added to one that is found and let go in the same breath is never called. This keeps the wrapper alive until WinUI has
+    /// registered the handler on the native control.
+    static func with<Element>(_ root: FrameworkElement, _ name: String, _ connect: (Element) -> Void) {
+        let element: Element = find(root, name)
+        withExtendedLifetime(element) { connect(element) }
+    }
+
     static func onClick(_ root: FrameworkElement, _ name: String, _ handler: @escaping WinUI.RoutedEventHandler) {
-        let button: Button = find(root, name)
-        withExtendedLifetime(button) { _ = button.click.addHandler(handler) }
+        with(root, name) { (button: Button) in button.click.addHandler(handler) }
     }
 
     static func find<Element>(_ root: FrameworkElement, _ name: String) -> Element {

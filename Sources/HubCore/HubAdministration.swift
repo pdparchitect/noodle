@@ -219,6 +219,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case renamePerson(String, to: String)
     case suspendPerson(String, Bool)
     case movePerson(String, plan: String)
+    /// Which of someone's bots would stop on a plan, to say before they move there.
+    case botsStopping(String, plan: String)
     case setAdmin(String, Bool)
     case setPairing(String, Bool)
     case removePerson(String)
@@ -316,6 +318,12 @@ extension HubAdministration {
             let user = try person(typed), plan = try plan(planName)
             try move(user, toPlan: plan.id.uuidString)
             return HubAdminAnswer(message: "\(user.name) is on the \(plan.name) plan now.", person: summary(try person(typed)))
+        case .botsStopping(let typed, let planName):
+            let user = try person(typed), plan = try plan(planName)
+            let names = try hubBots().lentBots().stopping(of: user.id, on: plan).map(\.displayName)
+            return HubAdminAnswer(message: names.isEmpty ? nil : "\(user.name)'s \(names.count == 1 ? "bot" : "bots") \(Self.listed(names)) would stop "
+                                  + "on the \(plan.name) plan, as it does not lend what \(names.count == 1 ? "it runs" : "they run") on. "
+                                  + "Chats stay, and messages wait until a plan lends it again.")
         case .setAdmin(let typed, let isAdmin):
             let user = try person(typed)
             try setAdmin(isAdmin, for: user)
@@ -428,6 +436,7 @@ extension HubAdministration {
     /// Returns the harness it runs on.
     private func configure(_ draft: inout LinkBotDraft, with settings: HubBotSettings, for owner: HubUser) throws -> LinkHarness {
         guard !owner.isSuspended else { throw LinkError("\(owner.name) is suspended; resume them first.") }
+        guard !access.lendsNoHarness(to: owner) else { throw LinkError("\(owner.name)'s plan has no harness, so bots can't run here for them.") }
         let lent = link?.harnesses(for: owner) ?? []
         let lends = lent.isEmpty ? "" : " It lends \(Self.listed(lent.map(Self.login)))."
         if let name = settings.name { draft.name = name }

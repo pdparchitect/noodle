@@ -248,10 +248,7 @@ struct NoodleApp: App {
         .commandsRemoved()
 
         Window("Export", id: "export") {
-            ExportView(agents: store.exportableAgents, groups: store.exportableGroups,
-                       afterward: "These are archived here. Import the export on your Hub; when a bot shows up, it takes its place in your groups here.",
-                       picture: { AnyView(BotAvatar(agent: $0, size: 24)) },
-                       export: { try store.moveOut(bots: $0, groups: $1, into: $2) })
+            ExportWindow(store: store)
                 .frame(minWidth: 420, minHeight: 420)
                 .onDisappear { store.releaseExportHold() }
         }
@@ -273,6 +270,19 @@ struct NoodleApp: App {
     private static func write(_ value: String, to handle: FileHandle) {
         guard !value.isEmpty, let data = value.data(using: .utf8) else { return }
         try? handle.write(contentsOf: data)
+    }
+}
+
+/// Reads the bots and groups in a view of its own: read in the app's body, each message would make every window's
+/// toolbar and the menus anew, even while the Export window is closed.
+private struct ExportWindow: View {
+    let store: NoodleStore
+
+    var body: some View {
+        ExportView(agents: store.exportableAgents, groups: store.exportableGroups,
+                   afterward: "These are archived here. Import the export on your Hub; when a bot shows up, it takes its place in your groups here.",
+                   picture: { AnyView(BotAvatar(agent: $0, size: 24)) },
+                   export: { try store.moveOut(bots: $0, groups: $1, into: $2) })
     }
 }
 

@@ -23,6 +23,8 @@ import UserNotifications
     nonisolated static let agentKey = "agent"
     /// A held call's banner offers its decision; either needs the Mac unlocked.
     static let approvalCategory = "approval"
+    /// A call the notification cannot show in full has no Approve: a click opens it to read.
+    static let longApprovalCategory = "approval-long"
     nonisolated static let approveAction = "approve", declineAction = "decline"
     /// One at a time: a call rings again by replacing it.
     private static let ringingIdentifier = "ringing"
@@ -47,10 +49,10 @@ import UserNotifications
     static func configure(delegate: any UNUserNotificationCenterDelegate) {
         let center = UNUserNotificationCenter.current()
         center.delegate = delegate
+        let decline = UNNotificationAction(identifier: declineAction, title: "Decline", options: [.authenticationRequired])
         center.setNotificationCategories([UNNotificationCategory(identifier: approvalCategory, actions: [
-            UNNotificationAction(identifier: approveAction, title: "Approve", options: [.authenticationRequired]),
-            UNNotificationAction(identifier: declineAction, title: "Decline", options: [.authenticationRequired]),
-        ], intentIdentifiers: [])])
+            UNNotificationAction(identifier: approveAction, title: "Approve", options: [.authenticationRequired]), decline,
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: longApprovalCategory, actions: [decline], intentIdentifiers: [])])
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
             if let error {
                 logger.error("Notification authorization failed: \(error.localizedDescription)")
@@ -167,16 +169,28 @@ import UserNotifications
     static func postApproval(_ approval: AgentApproval, from agent: AgentRecord) {
         let content = UNMutableNotificationContent()
         content.title = agent.displayName
-        content.subtitle = ApprovalText.asks(approval)
-        let input = approval.inputLines.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
-        content.body = MessageSegment.notificationText([input, approval.reason].filter { !$0.isEmpty }.joined(separator: "\n"))
+        let notice = approval.notice(from: agent.displayName)
+        // A phone opens a notification up before its buttons show; here Approve is there beside what a banner shows.
+        let canApprove = notice.canApprove && showsWhole(notice.call)
+        content.body = canApprove ? notice.text : notice.openText
         content.sound = .default
         content.interruptionLevel = .timeSensitive
-        content.categoryIdentifier = approvalCategory
+        content.categoryIdentifier = canApprove ? approvalCategory : longApprovalCategory
         var info: [String: Any] = [approvalKey: approval.id.uuidString, agentKey: agent.id.uuidString]
         if let conversation = approval.conversationID { info[conversationIDKey] = conversation.uuidString }
         content.userInfo = info
         add(content, identifier: "approval-\(approval.id.uuidString)", agent: agent, pictureName: UUID().uuidString)
+    }
+
+    /// Whether a banner shows all of the text, under its title and beside a picture. It has four lines and never more, with
+    /// Approve in its Options, and with the pointer on it that button covers the end of the last two: hence this width. The
+    /// system's text size does not change it.
+    static func showsWhole(_ text: String) -> Bool {
+        let font = NSFont.systemFont(ofSize: 13), options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        func height(_ text: String) -> CGFloat {
+            (text as NSString).boundingRect(with: CGSize(width: 175, height: CGFloat.greatestFiniteMagnitude), options: options, attributes: [.font: font]).height
+        }
+        return height(text) <= height("\n\n\n ") + 1
     }
 
     static func withdrawApproval(_ id: UUID) {

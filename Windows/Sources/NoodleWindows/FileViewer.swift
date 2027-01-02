@@ -120,12 +120,14 @@ import WinUI
         }
         (Xaml.find(view, "Rendered") as Grid).children.append(rendered)
         (Xaml.find(view, "Text") as TextBlock).text = text
-        (Xaml.find(view, "Mode") as SelectorBar).selectionChanged.addHandler { [weak view] sender, _ in
-            MainActor.assumeIsolated {
-                guard let view else { return }
-                let source = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name == "SourceItem"
-                (Xaml.find(view, "Preview") as ScrollViewer).visibility = source ? .collapsed : .visible
-                (Xaml.find(view, "Source") as ScrollViewer).visibility = source ? .visible : .collapsed
+        Xaml.with(view, "Mode") { (control: SelectorBar) in
+            control.selectionChanged.addHandler { [weak view] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let view else { return }
+                    let source = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name == "SourceItem"
+                    (Xaml.find(view, "Preview") as ScrollViewer).visibility = source ? .collapsed : .visible
+                    (Xaml.find(view, "Source") as ScrollViewer).visibility = source ? .visible : .collapsed
+                }
             }
         }
         return view
@@ -188,18 +190,22 @@ import WinUI
         </Grid>
         """) as! Grid
         files = Xaml.find(root, "Files")
-        (Xaml.find(root, "Filter") as TextBox).textChanged.addHandler { [weak self] sender, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.filter = (sender as? TextBox)?.text ?? ""
-                self.draw()
+        Xaml.with(root, "Filter") { (control: TextBox) in
+            control.textChanged.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.filter = (sender as? TextBox)?.text ?? ""
+                    self.draw()
+                }
             }
         }
-        (Xaml.find(root, "Hide") as CheckBox).click.addHandler { [weak self] sender, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.hidesViewed = (sender as? CheckBox)?.isChecked == true
-                self.draw()
+        Xaml.with(root, "Hide") { (control: CheckBox) in
+            control.click.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.hidesViewed = (sender as? CheckBox)?.isChecked == true
+                    self.draw()
+                }
             }
         }
         draw()
@@ -252,13 +258,15 @@ import WinUI
                 self.redraw(file)
             }
         }
-        (Xaml.find(row, "Viewed") as CheckBox).click.addHandler { [weak self] sender, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                // Ticked files fold away.
-                if (sender as? CheckBox)?.isChecked == true { self.viewed.insert(file.path); self.expanded.remove(file.path) } else { self.viewed.remove(file.path) }
-                self.save(self.viewed)
-                self.draw()
+        Xaml.with(row, "Viewed") { (control: CheckBox) in
+            control.click.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Ticked files fold away.
+                    if (sender as? CheckBox)?.isChecked == true { self.viewed.insert(file.path); self.expanded.remove(file.path) } else { self.viewed.remove(file.path) }
+                    self.save(self.viewed)
+                    self.draw()
+                }
             }
         }
         if isOpen { for element in content(of: file) { row.children.append(element) } }

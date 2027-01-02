@@ -30,6 +30,9 @@ import SurfaceWire
         var harnesses: Bool?
         /// Says someone just signed in to this login, written as in the file.
         var signedIn: String?
+        /// Asks whose bots would stop if the server started again with this text as its file: the admin may read a file that the
+        /// server's account cannot.
+        var stopping: String?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -108,6 +111,13 @@ import SurfaceWire
             guard let login = ServerAdminCommands.target([written]) else { return Reply(error: "There is no login called \(written).") }
             do { try hub.signedIn(login) } catch { return Reply(error: error.localizedDescription) }
             return Reply(message: "Bots waiting on \(written) start again.")
+        }
+        if let text = request.stopping {
+            do {
+                let stopping = try ServerAccess.stopping(with: ServerConfiguration(yaml: text), bots: hub.bots,
+                                                     access: hub.access, profiles: hub.repository.harnessProfiles)
+                return Reply(message: stopping.map { "\($0.person): \($0.bots.joined(separator: ", "))" }.joined(separator: "\n"))
+            } catch { return Reply(error: error.localizedDescription) }
         }
         if request.harnesses == true {
             let runtime = hub.runtime
@@ -462,6 +472,11 @@ import SurfaceWire
     /// Tells the server answering at `socket` that someone signed in to `login`, written as in the file.
     public nonisolated static func signedIn(_ login: String, socket: URL) throws {
         _ = try said(ask(Request(signedIn: login), socket: socket))
+    }
+
+    /// Whose bots would stop if the running server started again with `file`, each as "Ada: Alfred, Jeeves".
+    public nonisolated static func stopping(with file: URL, socket: URL) throws -> [String] {
+        try said(ask(Request(stopping: String(contentsOf: file, encoding: .utf8)), socket: socket)).split(separator: "\n").map(String.init)
     }
 
     /// Every login the server's file names, with what the running server knows of its usage.

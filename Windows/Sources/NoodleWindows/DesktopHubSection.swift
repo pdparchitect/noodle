@@ -84,7 +84,8 @@ import WinUI
             case .failed(let reason):
                 status.text = "Couldn’t start hosting. \(reason) Turn this off and on to retry."
             case .listening(let port):
-                status.text = "\(service.hubName) is listening on UDP port \(port). Keep Noodle open and this PC awake."
+                let listening = service.shortPortNotice ?? "\(service.hubName) is listening on UDP port \(port)."
+                status.text = "\(listening) Keep Noodle open and this PC awake."
                 actions.visibility = .visible
             }
             for device in host.access.devices { devices.children.append(row(device, on: service)) }
@@ -133,6 +134,7 @@ import WinUI
             <StackPanel Spacing="4">
               <TextBlock Text="Addresses" Style="{StaticResource BodyStrongTextBlockStyle}"/>
               <TextBlock x:Name="Endpoints" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+              <TextBlock x:Name="PortNotice" TextWrapping="Wrap" Visibility="Collapsed"/>
             </StackPanel>
             <TextBox x:Name="Address" Header="Remote address (optional)"/>
             <TextBlock Text="Use an address that already reaches this PC. Noodle won’t open a port on your router."
@@ -147,6 +149,11 @@ import WinUI
         address.placeholderText = "example.com:\(port)"
         address.text = link.manualAddress
         (Xaml.find(dialog, "Endpoints") as TextBlock).text = link.endpoints.map(\.description).joined(separator: "\n")
+        if let notice = link.portNotice {
+            let shown: TextBlock = Xaml.find(dialog, "PortNotice")
+            shown.text = notice
+            shown.visibility = .visible
+        }
         let choices = link.uploadLimitChoices
         for bytes in choices { limit.items.append("\(bytes / 1_000_000) MB") }
         limit.selectedIndex = Int32(choices.firstIndex(of: link.uploadLimit) ?? 0)

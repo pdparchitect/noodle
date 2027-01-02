@@ -6,6 +6,32 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.127.0] - 2027-01-02
+
+### Added
+
+- On Windows, press Ctrl+Alt+Space in any app to find a bot or group. Open its chat over your work, or type @, its name and a message to send one without leaving the app. Change the keys or turn them off in Settings under Keybindings, which also says when another program uses them.
+- On Windows, see what a bot has been doing, line by line as it works: choose Activity in its profile, or right-click it and choose Show Activity. Works for bots on this PC and your own bots on a Hub.
+- On Windows, New Bot leaves out a Hub whose plan for you has no harness, and an admin sees No Harness beside such a plan in Settings under Hub.
+
+### Fixed
+
+- On Windows, right-click a call a bot holds for your approval and choose Review… to see all of it before you decide. It also says how many values the call has, and shows empty values and characters you can’t see.
+- On Windows, opening an approval from the list no longer risks closing Noodle.
+- On Mac, a chat no longer opens blank when its newest messages have pictures or cards that are still loading.
+- On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
+- On Mac, the sidebar shows that a bot is working on its selected row, too.
+- On Mac, what you write to a bot on a Hub while the Mac is offline comes after what was said meanwhile, as on your other devices.
+- On Mac, the share button on a noodlet’s card is easy to see on any picture.
+- On Mac, sharing a noodlet with a Hub that can’t be reached says so, instead of asking you to update the Hub.
+- On Windows, Copy under a voice message’s transcript and Reset in a bot’s budget do what they say. So do Viewed, Hide viewed and the file filter in a patch, and Source in a Markdown document.
+- On Windows, quitting Noodle no longer makes it forget when bots last had a heartbeat or which logins have run out of usage.
+- When another program has the port this Mac or PC serves your devices on, Settings now says so and which port is used meanwhile. At the next start, it returns to the usual port if it’s free. Devices that only know the other port still find it.
+- On Windows, a bot no longer seems to be working, with a Stop button, while its Hub can’t be reached.
+- On Windows, when an update is ready to install, its window comes back in front of Noodle, without interrupting what you type.
+- On Mac and iPhone, a notification of a call that waits for you shows its input exactly as it will run, and has Approve only when all of it fits. Open a longer one to read and decide.
+- On Mac and iPhone, Approve All is there only when the list shows each of the calls in full, and a call you open says how many values it has. On Mac, it shows every line of each value to its end, and Return no longer approves.
+
 ## [0.126.0] - 2027-01-02
 
 ### Added

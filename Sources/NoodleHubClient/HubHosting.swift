@@ -64,20 +64,36 @@ import Observation
     @ObservationIgnored public var answerQuestion: (LinkHostedDecision) async throws -> Void = { _ in
         throw LinkError("This permission question is no longer open.")
     }
-    /// Whether the user lets this Hub show them the questions of bots here and pass on their answers. Only the Hub says who
-    /// answered, so whoever runs it could read them and answer instead: off until the user turns it on, on this Mac, and
-    /// only for the Hub they turned it on for.
-    public var passesQuestions: Bool { trusted != nil && trusted == pairing.hub?.key }
-    private var trusted: LinkPublicKey?
+    /// The calls held for approval here, of any bot. Only those short enough to read elsewhere are passed on whole.
+    @ObservationIgnored public var approvals: () -> [(bot: UUID, approval: LinkApproval)] = { [] }
+    /// Takes the owner's decision on one, as the same one made here, if it still waits. It returns once it's taken and does
+    /// not wait for an approved call to finish, which may take minutes: the owner's device waits only seconds.
+    @ObservationIgnored public var answerApproval: (LinkHostedApprovalDecision) async throws -> Void = { _ in
+        throw LinkError("This approval was already decided.")
+    }
 
-    public func setPassesQuestions(_ passes: Bool) throws {
-        let hub = passes ? pairing.hub?.key : nil
+    /// What the user may let a Hub show them of the bots here, and pass their answers on to. Only the Hub says who answered, so
+    /// whoever runs it could read it and answer instead: each is off until the user turns it on, on this Mac, and only for the
+    /// Hub they turned it on for.
+    private enum Passing: String, CaseIterable {
+        case questions = "answers-questions.json", approvals = "answers-approvals.json"
+    }
+    public var passesQuestions: Bool { passes(.questions) }
+    public var passesApprovals: Bool { passes(.approvals) }
+    public func setPassesQuestions(_ passes: Bool) throws { try set(.questions, passes) }
+    public func setPassesApprovals(_ passes: Bool) throws { try set(.approvals, passes) }
+    private var trusted: [Passing: LinkPublicKey] = [:]
+
+    private func passes(_ kind: Passing) -> Bool { trusted[kind] != nil && trusted[kind] == pairing.hub?.key }
+
+    private func set(_ kind: Passing, _ passes: Bool) throws {
+        let hub = passes ? pairing.hub?.key : nil, file = directory.appendingPathComponent(kind.rawValue)
         if let hub {
-            try JSONEncoder().encode(hub).write(to: trustedURL, options: .atomic)
-        } else if FileManager.default.fileExists(atPath: trustedURL.path) {
-            try FileManager.default.removeItem(at: trustedURL)
+            try JSONEncoder().encode(hub).write(to: file, options: .atomic)
+        } else if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
         }
-        trusted = hub
+        trusted[kind] = hub
     }
 
     /// Runs when the bots shared from here, or whom with, changed.
@@ -89,6 +105,7 @@ import Observation
             // What the Hub showed while this Mac was away is told again.
             reported = [:]
             reportedQuestions = nil
+            reportedApprovals = nil
             if isConnected { needsFullSync = true }
         }
     }
@@ -96,7 +113,7 @@ import Observation
     @ObservationIgnored private let pairing: HubPairing
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let url: URL
-    @ObservationIgnored private let trustedURL: URL
+    @ObservationIgnored private let directory: URL
     private var entries: [Entry] = []
     /// The person's messages the Hub still shows as not taken, by conversation.
     @ObservationIgnored private var waiting: [UUID: Set<UUID>] = [:]
@@ -107,6 +124,7 @@ import Observation
     @ObservationIgnored private var reported: [UUID: LinkBotPhase] = [:]
     /// The questions the Hub was last told of; nil until it was told since this Mac connected.
     @ObservationIgnored private var reportedQuestions: [LinkHostedQuestion]?
+    @ObservationIgnored private var reportedApprovals: [LinkHostedApproval]?
     @ObservationIgnored private var needsFullSync = true
     /// This Mac's bots in its user's groups on the Hub, as `HubMirror` last copied them, which stay on the Hub when
     /// shared with nobody.
@@ -123,8 +141,10 @@ import Observation
         self.repository = repository
         url = directory.appendingPathComponent("hosted.json")
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))) ?? []
-        trustedURL = directory.appendingPathComponent("answers-questions.json")
-        trusted = try? JSONDecoder().decode(LinkPublicKey.self, from: Data(contentsOf: trustedURL))
+        self.directory = directory
+        for kind in Passing.allCases {
+            trusted[kind] = try? JSONDecoder().decode(LinkPublicKey.self, from: Data(contentsOf: directory.appendingPathComponent(kind.rawValue)))
+        }
     }
 
     public var hostedAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
@@ -199,7 +219,7 @@ import Observation
         for entry in entries { deleteCopies(of: entry) }
         entries = []
         try? FileManager.default.removeItem(at: url)
-        try? setPassesQuestions(false)
+        for kind in Passing.allCases { try? set(kind, false) }
         onChange?()
     }
 
@@ -228,6 +248,7 @@ import Observation
             try await sendDelivered()
             try await sendPhases()
             try await sendQuestions()
+            try await sendApprovals()
             error = nil
         } catch {
             needsFullSync = needsFullSync || full
@@ -371,11 +392,18 @@ import Observation
         }
     }
 
+    private var kept: Set<UUID> { Set(entries.filter { !$0.archived }.map(\.agent)) }
+
     /// The questions open now of the bots kept on the Hub, which shows them to this Mac's user alone.
     private func openQuestions() -> [LinkHostedQuestion] {
-        guard passesQuestions else { return [] }
-        let kept = Set(entries.filter { !$0.archived }.map(\.agent))
-        return questions().filter { kept.contains($0.botID) }
+        let kept = kept
+        return passesQuestions ? questions().filter { kept.contains($0.botID) } : []
+    }
+
+    /// The same for the calls they hold.
+    private func openApprovals() -> [LinkHostedApproval] {
+        let kept = kept
+        return passesApprovals ? LinkHostedApproval.list(approvals().filter { kept.contains($0.bot) }) : []
     }
 
     private func sendQuestions() async throws {
@@ -387,22 +415,46 @@ import Observation
         reportedQuestions = open
     }
 
-    /// The user's answer from another device. The question must still be the one they saw, and the Hub first confirms
-    /// that they still wait, so one that arrives late changes nothing.
+    private func sendApprovals() async throws {
+        let open = openApprovals()
+        guard pairing.status?.takesHostedApprovals == true, passesApprovals || reportedApprovals != nil,
+              reportedApprovals != open else { return }
+        _ = try await pairing.request(.host(.approvals(open)))
+        reportedApprovals = open
+    }
+
+    /// The user's answer from another device. The question must still be the one they saw.
     public func decide(_ decision: LinkHostedDecision) async {
-        let deadline = ContinuousClock.now + .seconds(decision.secondsLeft)
         let asked = LinkHostedQuestion(botID: decision.botID, question: decision.question)
+        await decide(decision.id, secondsLeft: decision.secondsLeft, passes: passesQuestions,
+                     isOpen: { !asked.question.macOnly && self.openQuestions().contains(asked) },
+                     carryOut: { try await self.answerQuestion(decision) })
+    }
+
+    /// The same for a call: exactly the one they saw, its input and all.
+    public func decide(_ decision: LinkHostedApprovalDecision) async {
+        await decide(decision.id, secondsLeft: decision.secondsLeft, passes: passesApprovals,
+                     isOpen: { self.openApprovals().contains { $0.botID == decision.botID && $0.approval == decision.approval } },
+                     carryOut: { try await self.answerApproval(decision) })
+    }
+
+    /// The Hub first confirms that the user still waits, so an answer that arrives late changes nothing.
+    private func decide(_ id: UUID, secondsLeft: Double, passes: Bool, isOpen: () -> Bool, carryOut: () async throws -> Void) async {
+        let deadline = ContinuousClock.now + .seconds(secondsLeft)
         var outcome = LinkDecisionOutcome.alreadyAnswered
-        if !passesQuestions {
+        if !passes {
             outcome = .failed("Your Mac does not take answers through this Hub. Answer there, or turn it on in Noodle’s settings for this Hub.")
-        } else if !asked.question.macOnly, openQuestions().contains(asked) {
-            guard (try? await pairing.request(.host(.claimDecision(id: decision.id)))) != nil, ContinuousClock.now < deadline else { return }
-            do {
-                try await answerQuestion(decision)
-                outcome = .done
-            } catch { outcome = .failed(error.localizedDescription) }
+        } else if isOpen() {
+            guard (try? await pairing.request(.host(.claimDecision(id: id)))) != nil, ContinuousClock.now < deadline else { return }
+            // Decided here while the Hub confirmed.
+            if isOpen() {
+                do {
+                    try await carryOut()
+                    outcome = .done
+                } catch { outcome = .failed(error.localizedDescription) }
+            }
         }
-        _ = try? await pairing.request(.host(.decided(id: decision.id, outcome: outcome)))
+        _ = try? await pairing.request(.host(.decided(id: id, outcome: outcome)))
     }
 
     // MARK: Messages

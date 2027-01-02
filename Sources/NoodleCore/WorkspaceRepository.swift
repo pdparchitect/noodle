@@ -1854,6 +1854,29 @@ public struct WorkspaceRepository: Sendable {
         }
     }
 
+    /// Copies from a Hub, in the order of `page`, which also names what is here already. They go before what the person
+    /// wrote here and the Hub does not have, as the Hub gets that after them. Not for a conversation this Mac's own bots
+    /// are in: how far each has read is a position in it. `known` is the chat as last read, with its stamp from before
+    /// that: it is read again only if it changed since, and as a rule nothing waits and the copies are only added.
+    public func append(_ copies: [ChatMessage], ordered page: [UUID], to conversationID: UUID,
+                       known: (messages: [ChatMessage], stamp: [Int64]?)) throws {
+        try withConversationLock(conversationID) {
+            var messages = messagesStamp(conversationID: conversationID) == known.stamp ? known.messages
+                : try loadMessages(conversationID: conversationID)
+            let waiting = messages.reversed().prefix { $0.author == .user && $0.delivery == .queued }.count
+            guard waiting > 0 else { return try add(copies, to: conversationID) }
+            var next = messages.count - waiting
+            let copies = Dictionary(copies.map { ($0.id, $0) }) { first, _ in first }
+            for id in page {
+                if let copy = copies[id] {
+                    messages.insert(copy, at: next)
+                    next += 1
+                } else if let place = messages[next...].firstIndex(where: { $0.id == id }) { next = place + 1 }
+            }
+            try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+        }
+    }
+
     /// Called under the conversation lock.
     private func add(_ messages: [ChatMessage], to conversationID: UUID) throws {
         let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")

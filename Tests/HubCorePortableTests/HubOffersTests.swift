@@ -236,4 +236,90 @@ import XCTest
         defer { f.hub.bots.stop() }
         XCTAssertEqual(f.hub.processes().map(\.configuration.displayName), ["Jeeves"])
     }
+
+    // MARK: Plans that lend no harness
+
+    /// A plan without a harness says so as a choice, to the person and to admins, with how many bots a move would stop.
+    func testAPlanCanLendNoHarness() async throws {
+        let f = try lending(started: false), access = f.hub.access
+        try await f.hub.start()
+        let phone = try await f.hub.device("iPhone", of: f.ada)
+        func status() async throws -> LinkStatus {
+            guard case .status(let status) = try await phone.request(.status) else { throw LinkError("no status") }
+            return status
+        }
+        let before = try await status()
+        XCTAssertNil(before.noHarness)
+        XCTAssertEqual(before.harnesses.count, 1)
+        func stopping(on plan: HubPlan) throws -> [String] {
+            f.hub.bots.lentBots().stopping(of: f.ada.id, on: try XCTUnwrap(access.plans.first { $0.id == plan.id })).map(\.displayName)
+        }
+        XCTAssertEqual(try stopping(on: f.guests), ["Kai"])
+        XCTAssertEqual(try stopping(on: f.family), [])
+
+        access.setAdmin(true, for: f.ada)
+        guard case .users(let users) = try await phone.request(.users) else { return XCTFail("no users") }
+        let guests = try XCTUnwrap(users.plans.first { $0.id == f.guests.id }), family = try XCTUnwrap(users.plans.first { $0.id == f.family.id })
+        XCTAssertEqual(guests.noHarness, true)
+        XCTAssertEqual(guests.stopsBots, [f.ada.id: 1])
+        XCTAssertNil(family.noHarness)
+        XCTAssertEqual(family.stopsBots, [:])
+
+        let admin = try HubAdministration(f.hub.link, as: .hub)
+        let warning = try await admin.perform(.botsStopping("ada", plan: "Guests")).message
+        XCTAssertEqual(warning, "Ada's bot Kai would stop on the Guests plan, as it does not lend what it runs on. Chats stay, and messages wait until a plan lends it again.")
+        let none = try await admin.perform(.botsStopping("ada", plan: "Family")).message
+        XCTAssertNil(none)
+        XCTAssertEqual(f.ada.plan, f.family.id, "Asking moves nobody")
+
+        access.move(f.ada, to: f.guests)
+        let after = try await status()
+        XCTAssertEqual(after.noHarness, true)
+        XCTAssertEqual(after.harnesses, [])
+        do {
+            _ = try await phone.request(.createBot(LinkBotDraft(name: "Jeeves", provider: "codex")))
+            XCTFail("Made a bot")
+        } catch { XCTAssertEqual((error as? LinkError)?.message, "Your plan has no harness, so bots can’t run on this Hub for you.") }
+        do {
+            _ = try await admin.perform(.createBot(person: "Ada", HubBotSettings(name: "Jeeves", harness: "codex")))
+            XCTFail("Made a bot")
+        } catch { XCTAssertEqual((error as? LinkError)?.message, "Ada's plan has no harness, so bots can't run here for them.") }
+    }
+
+    /// Which bots would stop goes by each owner's own plan: not those it does not lend now, and not archived ones.
+    func testLentBotsAreThoseTheirOwnersPlansLendNow() throws {
+        let f = try lending(started: false), access = f.hub.access, bea = try access.addUser(named: "Bea")
+        func bot(_ name: String, of owner: HubUser, on harness: String = "codex") throws -> AgentRecord {
+            let agent = try f.hub.repository.createAgent(named: name, harnessIdentifier: harness).agent
+            access.setOwner(owner, ofBot: agent.id)
+            return agent
+        }
+        access.move(bea, to: f.guests)
+        _ = try bot("Held", of: bea)
+        _ = try bot("Claudia", of: f.ada, on: "claude-code")
+        _ = try bot("Alfred", of: f.ada)
+        try f.hub.repository.setAgentArchived(true, agentID: bot("Old", of: f.ada).id)
+        let guests = try XCTUnwrap(access.plans.first { $0.id == f.guests.id }), lent = f.hub.bots.lentBots()
+        XCTAssertEqual(lent.stopping(of: f.ada.id, on: guests).map(\.displayName), ["Alfred", "Kai"])
+        XCTAssertEqual(lent.stopping(of: bea.id, on: guests), [])
+    }
+
+    /// Someone on such a plan still talks with a bot shared with them, and brings one from their own Mac into a group.
+    func testWithoutAHarnessTheRestOfTheHubIsThere() async throws {
+        let f = try lending(), bea = try f.hub.access.addUser(named: "Bea")
+        try await f.hub.start()
+        f.hub.access.move(bea, to: f.guests)
+        _ = try f.hub.bots.share(f.kai.id, with: [bea.id], for: f.ada)
+        let mac = try await f.hub.device("Mac", of: bea)
+        guard case .bots(let bots) = try await mac.request(.bots), let shared = bots.first else { return XCTFail("nothing shared") }
+        XCTAssertEqual(shared.draft.name, "Kai")
+        _ = try await mac.request(.send(LinkOutgoingMessage(conversationID: shared.conversationID, id: UUID(), body: "Hello")))
+        for _ in 0..<50 where f.process?.notifications == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThan(f.process?.notifications ?? 0, 0)
+
+        let own = UUID()
+        guard case .hostedBot = try await mac.request(.host(.publish(id: own, LinkBotDraft(name: "Alfred", provider: "")))) else { return XCTFail("not brought") }
+        guard case .group(let group) = try await mac.request(.createGroup(LinkGroupDraft(name: "House", botIDs: [own]))) else { return XCTFail("no group") }
+        XCTAssertEqual(group.hostedMembers?.map(\.id), [own])
+    }
 }

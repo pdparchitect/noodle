@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2027-01-02
+
+### Added
+
+- A plan can lend no harness, with `harnesses: []`. People on it use shared bots, groups and bots from their own Mac. `noodlectl user plan` and `noodlectl check` name the bots that would stop.
+
+### Fixed
+
+- A noodlet someone shared shows the picture its author gave it.
+- On a Mac, the server starts without a `network` section in noodled.yaml. It stopped with “The local address and port are already in use.”
+- On Linux, restarting the server no longer gives every quiet bot a heartbeat at once. It also remembers across a restart how old a bot’s session is, and which logins have run out of usage, so a bot stays on its fallback. The first start with this version still wakes quiet bots once.
+
 ## [0.31.0] - 2027-01-02
 
 ### Added

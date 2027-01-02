@@ -204,18 +204,18 @@ extension HubChats {
     }
 }
 
-/// A notification for each call a bot holds for the person, with Approve and Decline, which decide it without opening
-/// the app. Posted as the app hears of the call from the Hub, unless its ping already showed it, and taken back once it
-/// is decided on any device.
+/// A notification for each call a bot holds for the person, with Decline, and with Approve where it shows the whole call,
+/// which decide it without opening the app. Posted as the app hears of the call from the Hub, unless its ping already
+/// showed it, and taken back once it is decided on any device.
 enum ApprovalNotifications {
     private static let log = ProductLog(.mobile, .access)
 
     /// Either button needs the phone unlocked.
     static func register() {
+        let decline = UNNotificationAction(identifier: HeldCallNotification.declineAction, title: "Decline", options: [.authenticationRequired, .destructive])
         UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: HeldCallNotification.category, actions: [
-            UNNotificationAction(identifier: HeldCallNotification.approveAction, title: "Approve", options: [.authenticationRequired]),
-            UNNotificationAction(identifier: HeldCallNotification.declineAction, title: "Decline", options: [.authenticationRequired, .destructive]),
-        ], intentIdentifiers: [])])
+            UNNotificationAction(identifier: HeldCallNotification.approveAction, title: "Approve", options: [.authenticationRequired]), decline,
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: HeldCallNotification.longCategory, actions: [decline], intentIdentifiers: [])])
     }
 
     /// Announces the Hub's new held calls, takes back those decided, and keeps the icon's number, from the list just
@@ -257,7 +257,7 @@ enum ApprovalNotifications {
     /// The call a notification is about, with the decision when one of its buttons was chosen.
     static func decision(in response: UNNotificationResponse) -> (topic: String, decision: LinkApprovalDecision?, route: NotificationRoute)? {
         let info = response.notification.request.content.userInfo
-        guard response.notification.request.content.categoryIdentifier == HeldCallNotification.category,
+        guard [HeldCallNotification.category, HeldCallNotification.longCategory].contains(response.notification.request.content.categoryIdentifier),
               let topic = info[LinkPush.topicField] as? String,
               let conversation = (info[LinkPush.conversationField] as? String).flatMap(UUID.init(uuidString:)),
               let approval = (info[HeldCallNotification.approvalKey] as? String).flatMap(UUID.init(uuidString:)),
@@ -328,15 +328,18 @@ struct ApprovalSeveralItems: View {
         "\(approve ? "Approve" : "Decline") All \(count)" + (scope.map { " from \($0)" } ?? "")
     }
 
+    /// Approving needs each call read, so it is offered only for those whose row shows all of them.
+    static func offers(_ calls: [ApprovalEntry], approve: Bool) -> Bool { !approve || calls.allSatisfy { $0.approval.wholeRow != nil } }
+
     var body: some View {
         Section {
-            ForEach(groups, id: \.first?.id) { group in
+            ForEach(groups.filter { Self.offers($0, approve: approve) }, id: \.first?.id) { group in
                 Button(Self.title(approve: approve, count: group.count, scope: group.first?.scope), role: approve ? nil : .destructive) {
                     decide(group, approve)
                 }
             }
             // Left out when it would only repeat the one group.
-            if all.count > 1, groups.first?.count != all.count {
+            if all.count > 1, groups.first?.count != all.count, Self.offers(all, approve: approve) {
                 Button(Self.title(approve: approve, count: all.count, scope: nil), role: approve ? nil : .destructive) { decide(all, approve) }
             }
         }
@@ -401,12 +404,14 @@ struct ApprovalListRow: View {
         HStack(spacing: 10) {
             AgentAvatar(face: BotFace(entry.bot), size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.action)
-                    .lineLimit(1)
+                // A short call is there in full, on a second line if need be, as several can then be approved at once.
+                let whole = entry.approval.wholeRow
+                Text(whole.map { "\(entry.approval.tool) \($0)" } ?? entry.action)
+                    .lineLimit(whole == nil ? 1 : nil)
                 Text("\(entry.bot.draft.name) · \(entry.approval.providerTitle)")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
-                    .lineLimit(1)
+                    .lineLimit(whole == nil ? 1 : nil)
             }
             Spacer(minLength: 4)
             Text(entry.approval.createdAt, style: .relative)
@@ -459,21 +464,25 @@ struct ApprovalSheet: View {
     }
 
     var body: some View {
+        let lines = entry.approval.inputLines
         NavigationStack {
             Form {
                 Section {
                     if !entry.approval.toolDescription.isEmpty {
                         ToolDescription(text: MarkdownPlainText.convert(entry.approval.toolDescription, lines: true))
                     }
-                    ForEach(entry.approval.inputLines, id: \.name) { line in
+                    // By place, as two names may look the same once what is hidden in them shows.
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         LabeledContent(line.name) {
-                            Text(line.value)
+                            Text(line.value.isEmpty ? "(empty)" : line.value)
                                 .font(.body.monospaced())
                                 .textSelection(.enabled)
                         }
                     }
                 } header: {
-                    Text(entry.approval.providerTitle)
+                    // The whole name of the tool, which the title may cut, and how much there is to read.
+                    Text([entry.approval.tool, entry.approval.providerTitle, CallText.count(of: lines.count)].compactMap(\.self)
+                        .map(CallText.visible).joined(separator: " · "))
                 }
                 Section {
                     Text(MarkdownPlainText.convert(entry.approval.reason, lines: true))

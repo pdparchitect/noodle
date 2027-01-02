@@ -10,13 +10,17 @@ import WinSDK
 /// kept with NoodleCore's KeyboardShortcutPreferences under the Mac's name.
 @MainActor enum Shortcuts {
     /// The shortcuts this app acts on, in the order its menu and Settings list them.
-    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .commandPalette, .showTasks, .showLibrary, .showUsage, .stopBot]
+    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .commandPalette, .chooseConversation, .showTasks, .showLibrary, .showUsage, .stopBot]
 
     static let defaultsKey = "Noodle.keyboardShortcuts.v1"
     static var preferences = KeyboardShortcutPreferences(data: UserDefaults.standard.data(forKey: defaultsKey),
                                                          catalog: offered.map(\.definition))
     /// While Settings waits for a new shortcut, the windows leave the keys to it.
-    static var isRecording = false
+    static var isRecording = false {
+        didSet { if isRecording != oldValue { global?.update() } }
+    }
+    /// Choose Conversation's, which Windows hears in any app; set once there is a window to tell.
+    static var global: GlobalShortcut?
 
     /// The shortcut's key now, nil once cleared.
     static func binding(for shortcut: NoodleShortcut) -> KeyBinding? { preferences.binding(for: shortcut.definition) }
@@ -29,6 +33,7 @@ import WinSDK
         if changed.isDefault { UserDefaults.standard.removeObject(forKey: defaultsKey) }
         else { UserDefaults.standard.set(try? JSONEncoder().encode(changed), forKey: defaultsKey) }
         UserDefaults.standard.synchronize()
+        global?.update()
     }
 
     /// What already has a key on Windows that NoodleCore's list, made for the Mac, does not know: the message box's
@@ -76,10 +81,10 @@ import WinSDK
 
     static let settings = Key(code: 188, control: true, shift: false, alt: false)
 
-    /// A binding as Windows keys; nil for one Windows cannot press the same way, such as a double tap.
+    /// A binding as Windows keys, with the Mac's Control as Ctrl too; nil for one Windows cannot press the same way, such as a double tap.
     static func key(for binding: KeyBinding) -> Key? {
         guard !binding.isDoubleTap, let code = virtualKey(binding.key) else { return nil }
-        return Key(code: code, control: binding.modifiers.contains(.command), shift: binding.modifiers.contains(.shift),
+        return Key(code: code, control: !binding.modifiers.isDisjoint(with: [.command, .control]), shift: binding.modifiers.contains(.shift),
                    alt: binding.modifiers.contains(.option))
     }
 
@@ -117,8 +122,9 @@ import WinSDK
             alt: GetKeyState(Int32(VK_MENU)) < 0)
     }
 
-    /// Which offered shortcut, if any, a key is.
+    /// Which offered shortcut, if any, a key pressed in a window is. Choose Conversation comes from Windows, whatever
+    /// window is in front; where it does not, the key is another program's or types something.
     static func shortcut(for key: Key) -> NoodleShortcut? {
-        offered.first { binding(for: $0).flatMap(self.key(for:)) == key }
+        offered.first { $0 != .chooseConversation && binding(for: $0).flatMap(self.key(for:)) == key }
     }
 }

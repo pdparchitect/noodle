@@ -626,6 +626,8 @@ import NoodleCore
                 return model.grown.contains(last) && model.visible.contains(last) && atBottom(scroll)
             }
             try await settle()
+            // Rows lost as they grew come back a moment later (`bringRowsBack`), which ends at the end.
+            try await waitUntil(within: .seconds(3)) { model.visible.contains(last) && findScroll(window.contentView!).map(atBottom) == true }
             let scroll = try XCTUnwrap(findScroll(window.contentView!))
             print("[transcript] grown to \(grown): newest shown=\(model.visible.contains(last)) rows shown=\(model.visible.count)"
                 + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
@@ -633,6 +635,121 @@ import NoodleCore
             XCTAssertTrue(model.visible.contains(last), "The newest message, grown to \(grown)pt, is out of view")
             XCTAssertTrue(atBottom(scroll), "The transcript, its newest message grown to \(grown)pt, is not at its end")
         }
+    }
+
+    /// Opens long chats whose newest messages grow once they showed, and looks at what is really drawn (#951). Without
+    /// `bringRowsBack` most of these are blank on a Mac with macOS 27.3 and a Retina display, and one was on GitHub's, with
+    /// macOS 26. A busy Mac shows more of it, so what a failed case was doing is printed.
+    func testAChatIsNeverBlankWhenItsNewestMessagesGrow() async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        struct Case { var grown: CGFloat, rows: Int, delay: Int, count: Int }
+        let cases = [Case(grown: 460, rows: 3, delay: 150, count: 160), Case(grown: 800, rows: 3, delay: 150, count: 160),
+                     Case(grown: 460, rows: 3, delay: 150, count: 40), Case(grown: 460, rows: 6, delay: 150, count: 160),
+                     Case(grown: 460, rows: 1, delay: 150, count: 160), Case(grown: 300, rows: 3, delay: 150, count: 160),
+                     Case(grown: 460, rows: 3, delay: 0, count: 160), Case(grown: 460, rows: 12, delay: 150, count: 160),
+                     Case(grown: 460, rows: 3, delay: 150, count: 25), Case(grown: 460, rows: 3, delay: 150, count: 60),
+                     Case(grown: 800, rows: 2, delay: 400, count: 40), Case(grown: 460, rows: 3, delay: 600, count: 160)]
+        // All at once, as each needs a few seconds.
+        let models = cases.map { GrowingTranscriptModel(count: $0.count, grownHeight: $0.grown, growing: $0.rows, delay: $0.delay) }
+        let windows = models.map { window(GrowingTranscriptFixture(model: $0)) }
+        defer { for window in windows { window.close(); window.contentView = nil } }
+        func isRight(_ window: NSWindow) throws -> Bool {
+            guard let content = window.contentView, let scroll = findScroll(content) else { return false }
+            return try drawsMessages(content) && atBottom(scroll)
+        }
+        // Until what grows has grown and the rows had time to come back.
+        try await Task.sleep(for: .seconds(2))
+        try await waitUntil(within: .seconds(12)) { try windows.allSatisfy(isRight) }
+        for (index, window) in windows.enumerated() {
+            let content = try XCTUnwrap(window.contentView)
+            let scroll = try XCTUnwrap(findScroll(content)), model = models[index]
+            let state = "case \(index + 1), offset \(scroll.contentView.bounds.minY) of \(scroll.documentView!.frame.height), "
+                + "\(model.visible.count) rows said to show, \(model.grown.count) of \(model.growing) grown"
+            XCTAssertTrue(try drawsMessages(content), "Nothing is drawn: \(state)")
+            XCTAssertTrue(atBottom(scroll), "Not at its end: \(state)")
+        }
+    }
+
+    private func scrollUp(_ scroll: NSScrollView) async throws {
+        wheel(scroll, delta: 0, phase: 1)
+        for _ in 0..<12 {
+            wheel(scroll, delta: 200, phase: 2)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        wheel(scroll, delta: 0, phase: 4)
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// Scrolled up, a chat stays where the person left it, whatever grows at its end.
+    func testAChatScrolledUpStaysThereWhileItsNewestMessagesGrow() async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        let model = GrowingTranscriptModel(count: 160, grownHeight: 460, growing: 3, delay: 1_500)
+        let window = window(GrowingTranscriptFixture(model: model))
+        defer { window.close(); window.contentView = nil }
+        try await settle()
+        let scroll = try XCTUnwrap(findScroll(try XCTUnwrap(window.contentView)))
+        let end = scroll.contentView.bounds.minY
+        try await scrollUp(scroll)
+        let left = scroll.contentView.bounds.minY
+        XCTAssertLessThan(left, end - 500, "The test did not scroll")
+        try await waitUntil(within: .seconds(4)) { !model.grown.isEmpty }
+        try await Task.sleep(for: .milliseconds(1_500))
+        XCTAssertFalse(model.grown.isEmpty, "Nothing grew")
+        XCTAssertEqual(scroll.contentView.bounds.minY, left, accuracy: 1)
+    }
+
+    /// Someone who scrolls up just after the rows came back is not pulled down to the end again.
+    func testScrollingUpRightAfterTheRowsCameBackStaysThere() async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        let model = GrowingTranscriptModel(count: 160, grownHeight: 460, growing: 6, delay: 150)
+        let window = window(GrowingTranscriptFixture(model: model))
+        defer { window.close(); window.contentView = nil }
+        let content = try XCTUnwrap(window.contentView)
+        try await waitUntil(within: .seconds(6)) { model.grown.count >= 2 }
+        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil(within: .seconds(6)) { try drawsMessages(content) }
+        let scroll = try XCTUnwrap(findScroll(content)), end = scroll.contentView.bounds.minY
+        try await scrollUp(scroll)
+        XCTAssertLessThan(scroll.contentView.bounds.minY, end - 500, "The test did not scroll")
+        try await Task.sleep(for: .milliseconds(1_500))
+        XCTAssertFalse(atBottom(scroll), "Pulled back to the end")
+        XCTAssertTrue(try drawsMessages(content))
+    }
+
+    /// What was said elsewhere goes in above the newest messages, also above what is on screen (#974): the chat stays at its
+    /// end and shows it.
+    func testMessagesGoingInAboveTheScreenLeaveTheChatAtItsEnd() async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        let model = GrowingTranscriptModel(count: 160, grownHeight: 200, growing: 0, delay: 0)
+        let window = window(GrowingTranscriptFixture(model: model))
+        defer { window.close(); window.contentView = nil }
+        let content = try XCTUnwrap(window.contentView)
+        try await settle()
+        for place in [2, 12] {
+            model.ids.insert(contentsOf: [UUID(), UUID()], at: model.ids.count - place)
+            try await settle()
+            let scroll = try XCTUnwrap(findScroll(content))
+            try await waitUntil(within: .seconds(3)) { try drawsMessages(content) && atBottom(scroll) }
+            XCTAssertTrue(try drawsMessages(content), "Put in \(place) from the end: nothing is drawn")
+            XCTAssertTrue(atBottom(scroll), "Put in \(place) from the end: not at its end")
+            XCTAssertTrue(model.visible.contains(try XCTUnwrap(model.ids.last)))
+        }
+    }
+
+    /// Whether any of the fixture's blue is in the window's own picture.
+    private func drawsMessages(_ view: NSView) throws -> Bool {
+        let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: picture)
+        for y in stride(from: 0, to: picture.pixelsHigh, by: 16) {
+            for x in stride(from: 0, to: picture.pixelsWide, by: 40) {
+                if let color = picture.colorAt(x: x, y: y), color.blueComponent - color.redComponent > 0.05 { return true }
+            }
+        }
+        return false
     }
 
     private func findScroll(_ view: NSView) -> NSScrollView? {
@@ -728,15 +845,19 @@ private struct FullTranscriptLayoutFixture: View {
 }
 
 /// Rows of varied heights whose last few grow or shrink once shown, as a picture only the Hub has does when it comes.
-@MainActor private final class GrowingTranscriptModel {
-    let ids: [UUID]
+@MainActor @Observable private final class GrowingTranscriptModel {
+    var ids: [UUID]
     let grownHeight: CGFloat
-    var visible: Set<UUID> = []
+    @ObservationIgnored var visible: Set<UUID> = []
     /// Rows that have taken their grown height.
-    var grown: Set<UUID> = []
-    init(count: Int, grownHeight: CGFloat) {
+    @ObservationIgnored var grown: Set<UUID> = []
+    /// How many of the newest grow, and how many milliseconds after they show.
+    let growing: Int, delay: Int
+    init(count: Int, grownHeight: CGFloat, growing: Int = 3, delay: Int = 150) {
         ids = (0..<count).map { _ in UUID() }
         self.grownHeight = grownHeight
+        self.growing = growing
+        self.delay = delay
     }
 }
 
@@ -746,7 +867,7 @@ private struct GrowingTranscriptFixture: View {
         TranscriptScrollView(initialViewport: TranscriptViewport(), lastMessageID: model.ids.last,
             lastMessageIsFromUser: false, bottomOverlayHeight: 70, saveViewport: { _ in }) {
             ForEach(Array(model.ids.enumerated()), id: \.element) { index, id in
-                GrowingTranscriptRow(model: model, id: id, index: index, grows: index >= model.ids.count - 3)
+                GrowingTranscriptRow(model: model, id: id, index: index, grows: index >= model.ids.count - model.growing)
                     .id(TranscriptScrollTarget.message(id))
             }
         }
@@ -770,7 +891,7 @@ private struct GrowingTranscriptRow: View {
             if visible { model.visible.insert(id) } else { model.visible.remove(id) }
             guard visible, grows, !loaded else { return }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(model.delay))
                 loaded = true
                 model.grown.insert(id)
             }

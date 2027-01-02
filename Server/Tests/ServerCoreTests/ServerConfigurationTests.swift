@@ -130,6 +130,25 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.plans, [])
     }
 
+    /// A plan may lend no harness. Checking asks about one that does not say so, and names settings it has no use for.
+    func testAPlanCanLendNoHarness() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          codex: {}
+        plans:
+          Family: { harnesses: [codex], tokens: { limit: 2000000, per: week } }
+          Guests: { harnesses: [] }
+          Forgotten: {}
+          Idle: { harnesses: [], tokens: { limit: 2000000, per: week } }
+        """)
+        XCTAssertEqual(configuration.plans.map(\.lendsHarness), [true, false, false, false])
+        XCTAssertEqual(configuration.notices(), [
+            "plans.Forgotten names no harnesses, so bots can't run here for the people on it. If that is what you want, write harnesses: [].",
+            "plans.Idle: tokens does nothing on a plan that lends no harness.",
+        ])
+        XCTAssertFalse(configuration.problems().contains { $0.contains("plans.") })
+    }
+
     /// Limits on what bots may use: all of them together, and each person on a plan. Neither unless the file says.
     func testLimitsAreForAllBotsAndForEachPersonOnAPlan() throws {
         let configuration = try ServerConfiguration(yaml: """

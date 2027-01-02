@@ -13,11 +13,13 @@ import Observation
 public final class SubscriptionUsageStore {
     public static let defaultsKey = "Noodle.subscriptionUsage.v1"
     public private(set) var accounts: [String: SubscriptionUsage]
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let memory: RuntimeMemory
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        accounts = defaults.data(forKey: Self.defaultsKey)
+    public convenience init(defaults: UserDefaults = .standard) { self.init(memory: RuntimeMemory(defaults: defaults)) }
+
+    public init(memory: RuntimeMemory) {
+        self.memory = memory
+        accounts = memory.data(Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode([String: SubscriptionUsage].self, from: $0) } ?? [:]
     }
 
@@ -54,6 +56,6 @@ public final class SubscriptionUsageStore {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(accounts) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
+        memory.set(data, for: Self.defaultsKey)
     }
 }

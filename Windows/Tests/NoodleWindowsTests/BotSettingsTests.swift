@@ -26,7 +26,9 @@ struct BotSettingsTests {
         let made = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try made.prepare()
         let ada = try made.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
-        defaults.set([ada.id.uuidString: Date().addingTimeInterval(-3600).timeIntervalSince1970], forKey: "Noodle.heartbeat.lastActivityDates")
+        let memory = RuntimeMemory(file: root.appendingPathComponent("runtime-memory.json"))
+        memory.set([ada.id: Date().addingTimeInterval(-3600)], for: "Noodle.heartbeat.lastActivityDates")
+        memory.writeNow()
         let bots = StandInBots()
         let runtime = try LocalRuntime(root: root, messenger: messenger, credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults,
                                        discovery: HarnessDiscovery(fixed: [.codex: #"C:\Stand-in\codex.exe"#]), makeProcess: { bots.make($0) })

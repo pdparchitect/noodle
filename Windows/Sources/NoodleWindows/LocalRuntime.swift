@@ -90,6 +90,7 @@ import WinSDK
         // turned on, with the choice kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
         let runtime = AgentRuntimeCoordinator(discovery: discovery, defaults: defaults,
+                                              memory: RuntimeMemory(file: root.appendingPathComponent("runtime-memory.json")),
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
@@ -651,6 +652,8 @@ extension LocalRuntime: ProfileActions {
     var mutesGroups: Bool { true }
     var notifiesMentions: Bool { true }
     var everyGroupNotifications: LinkNotifications { hub.groupNotifications(for: owner) }
+
+    func activity(of bot: LinkBot) -> ActivityWindow.Source? { .init(log: coordinator.activity.log(for: bot.id)) }
 
     func members(of group: LinkGroup) -> [LinkBot] {
         let bots = self.bots

@@ -100,8 +100,12 @@ import ProductIdentity
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
     @ObservationIgnored private let port: UInt16
-    /// Keep an alternate port once paired devices have been told where to find this Hub.
+    /// The port the Hub moved to when its usual one was taken. Devices paired then may know only that one, so it stays open
+    /// beside the usual one after the way back, until each of them has been here since `returned`.
     @ObservationIgnored private var alternatePort: UInt16?
+    @ObservationIgnored private var returned: Date?
+    /// The usual port, while another program has it and the Hub listens elsewhere.
+    public private(set) var takenPort: UInt16?
     @ObservationIgnored private let localEndpoints: (UInt16) -> [LinkEndpoint]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listen: LinkListen
@@ -156,6 +160,7 @@ import ProductIdentity
         var uploadLimit: Int?
         var name: String?
         var alternatePort: UInt16?
+        var returned: Date?
     }
 
     public init(hubName: String, directory: URL, access: HubAccess, profiles: HarnessProfilesController,
@@ -223,6 +228,7 @@ import ProductIdentity
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
         alternatePort = settings?.alternatePort
+        returned = settings?.returned
         bots?.placeName = hubName
         noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
@@ -264,10 +270,14 @@ import ProductIdentity
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
             let identity = try identity.get()
-            let preferredPort = alternatePort ?? port
-            var candidate = preferredPort
+            forgetAlternatePort()
+            // The usual port first at each start, then the one it moved to before, then any. Addresses someone chose are never
+            // replaced by others: taken, they are an error.
+            var tries = [[port] + (alternatePort.map { [$0] } ?? []), [port], alternatePort.map { [$0] } ?? [], [0]].filter { !$0.isEmpty }
+            if alternatePort == nil { tries.remove(at: 1) }
             while true {
-                let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: candidate)])
+                let ports = tries.removeFirst()
+                let policy = networkPolicy ?? LinkNetwork(bindings: ports.map { .init(interface: "all", port: $0) })
                 let bindings = try policy.resolve(interfaces: interfaces())
                 let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
                     await self?.reply(to: request, from: key) ?? .response(Data())
@@ -275,17 +285,13 @@ import ProductIdentity
                 self.server = server
                 do {
                     try await server.start()
-                } catch LinkListenError.addressInUse where networkPolicy == nil && candidate != 0 {
+                } catch LinkListenError.addressInUse where networkPolicy == nil && !tries.isEmpty {
                     guard listenerGeneration == ticket else { return }
-                    candidate = 0
                     continue
                 }
                 guard listenerGeneration == ticket else { server.stop(); return }
-                let boundPort = server.port ?? candidate
-                if networkPolicy == nil, candidate != preferredPort, boundPort != 0 {
-                    alternatePort = boundPort
-                    saveSettings()
-                }
+                let boundPort = server.port ?? ports[0]
+                if networkPolicy == nil { noteListening(on: boundPort) }
                 state = .listening(port: boundPort)
                 watchNetwork()
                 publishAddresses()
@@ -299,6 +305,39 @@ import ProductIdentity
             return
         }
         await openRouterPort()
+    }
+
+    /// Keeps where the Hub moved to, or that it is back.
+    private func noteListening(on bound: UInt16) {
+        let before = (alternatePort, returned)
+        if port == 0 || bound == port {
+            takenPort = nil
+            if alternatePort != nil { returned = returned ?? now() }
+        } else {
+            (takenPort, alternatePort, returned) = (port, bound, nil)
+        }
+        if before != (alternatePort, returned) { saveSettings() }
+    }
+
+    /// Back on its usual port, the Hub needs the other one no longer once every device has heard where it is.
+    private func forgetAlternatePort() {
+        guard let returned, access.devices.allSatisfy({ ($0.lastSeen ?? .distantPast) > returned }) else { return }
+        (alternatePort, self.returned) = (nil, nil)
+        saveSettings()
+    }
+
+    /// What to tell whoever keeps the Hub while it listens on another port than its usual one.
+    public var portNotice: String? {
+        guard let takenPort, case .listening(let current) = state else { return nil }
+        let moved = "Another program had port \(takenPort) at the last start, so port \(current) is used for now. \(takenPort) is tried again at each start."
+        guard !manualAddress.isEmpty else { return moved }
+        return moved + " If you opened a port on your router yourself, it still leads to \(takenPort). Open \(current) there too, or end the other program and start again."
+    }
+
+    /// The same in a few words, for where the details are a step away.
+    public var shortPortNotice: String? {
+        guard let takenPort, case .listening(let current) = state else { return nil }
+        return "Using port \(current), as \(takenPort) was taken."
     }
 
     public func stop() {
@@ -316,6 +355,7 @@ import ProductIdentity
         server = nil
         network?.stop()
         networkPath = nil
+        takenPort = nil
         state = .stopped
         publishAddresses()
     }
@@ -340,7 +380,7 @@ import ProductIdentity
     public var manualEndpoint: LinkEndpoint? { LinkEndpoint(text: manualAddress, defaultPort: listeningPort) }
 
     private var listeningPort: UInt16 {
-        if case .listening(let port) = state { port } else { alternatePort ?? port }
+        if case .listening(let port) = state { port } else { returned == nil ? alternatePort ?? port : port }
     }
 
     /// Noodle checks in every minute while it runs, so a device quiet for longer is gone.
@@ -818,14 +858,19 @@ import ProductIdentity
         let pending = bots.pendingApprovalIDs(of: user), known = pushedApprovals[user] ?? []
         guard pending != known else { return }
         pushedApprovals[user] = pending
-        for id in pending.subtracting(known) { alertDevices(of: user, .held, about: id) }
+        // Calls that bots on the user's own devices hold are told only to devices that show them.
+        let calls = Set(bots.hostedApprovals(of: user).compactMap(\.approval?.id))
+        for id in pending.subtracting(known) {
+            alertDevices(of: user, .held, about: id) { !calls.contains(id) || $0.showsHostedApprovals == true }
+        }
         guard let pushes else { return }
         let devices = access.devices.filter { $0.user == user && $0.pushTopic != nil }
         let away = devices.filter { !isFollowing($0) }
         let hosted = Set(bots.hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
         Task {
             for id in pending.subtracting(known) {
-                for device in away where !hosted.contains(id) || device.showsHostedQuestions == true {
+                for device in away where (!hosted.contains(id) || device.showsHostedQuestions == true)
+                    && (!calls.contains(id) || device.showsHostedApprovals == true) {
                     do { try await pushes.publish(topic: device.pushTopic!, conversation: id, unread: 1) }
                     catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription)") }
                 }
@@ -867,11 +912,12 @@ import ProductIdentity
 
     /// Alerts the user's devices that are away and gave a grant for it. What a phone still shows once it is read or decided
     /// elsewhere goes when the phone next connects, as an alert cannot be taken back.
-    private func alertDevices(of user: UUID, _ kind: LinkAlert.Kind, about id: UUID, message: UUID? = nil) {
+    private func alertDevices(of user: UUID, _ kind: LinkAlert.Kind, about id: UUID, message: UUID? = nil,
+                              if shows: (HubDevice) -> Bool = { _ in true }) {
         guard alerts, let alertPusher else { return }
         let alert = LinkAlert(kind: kind, conversationID: id, messageID: message,
                               expiresAt: Int64(now().addingTimeInterval(LinkAlert.lifetime).timeIntervalSince1970))
-        for device in access.devices where device.user == user && !isFollowing(device) {
+        for device in access.devices where device.user == user && !isFollowing(device) && shows(device) {
             guard let push = device.replyPush, push.expiresAt > now(), access.user(for: device)?.isSuspended == false else { continue }
             Task { [weak self] in
                 let result = await alertPusher.alert(alert, with: push)
@@ -1100,8 +1146,7 @@ import ProductIdentity
             return try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
                 ? .done : .alreadyAnswered
         case .decideApproval(let decision):
-            try await hubBots().decideApproval(decision, for: try user(key))
-            return .done
+            return try await hubBots().decideApproval(decision, for: try user(key)) ? .done : .alreadyAnswered
         case .allowApprovals(let allowance):
             try await hubBots().allowApprovals(allowance, for: try user(key))
             return .done
@@ -1201,7 +1246,9 @@ import ProductIdentity
             return .status(status(for: try paired(key)))
         case .pushTopic(let registration):
             let topic = registration.topic.flatMap { (1...128).contains($0.count) ? $0 : nil }
-            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: try paired(key))
+            let device = try paired(key)
+            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: device)
+            access.setShowsHostedApprovals(registration.showsHostedApprovals, for: device)
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
         case .addressReader:
@@ -1251,6 +1298,7 @@ import ProductIdentity
             guard alerts || (push.grant == nil && device.replyPush != nil) else { throw LinkError(LinkProtocol.unknownRequest) }
             let kept = try push.checked(device: device.key, hub: self.key, now: now(), alerts: true)
             access.setReplyPush(kept.map { HubCallPush(grant: $0.grant, callKey: $0.callKey) }, for: device)
+            access.setShowsHostedApprovals(push.showsHostedApprovals, for: device)
             Self.pushLog.notice("A device \(kept == nil ? "stopped alerts" : "takes alerts", privacy: .public) through Noodle Push while away")
             return .done
         case .toolCatalog:
@@ -1546,6 +1594,9 @@ import ProductIdentity
         case .questions(let open):
             try bots.setHostedQuestions(open, on: device)
             return .done
+        case .approvals(let open):
+            try bots.setHostedApprovals(open, on: device)
+            return .done
         case .claimDecision(let id):
             try bots.claimHostedDecision(id, on: device)
             return .done
@@ -1777,6 +1828,8 @@ import ProductIdentity
             result.replyPushExpiresAt = device.replyPush?.expiresAt
         }
         result.takesHostedQuestions = !access.isPersonal && bots != nil
+        result.takesHostedApprovals = result.takesHostedQuestions
+        if let user, access.lendsNoHarness(to: user) { result.noHarness = true }
         result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
@@ -1896,7 +1949,7 @@ import ProductIdentity
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                            addressLookup: addressLookup, alerts: alertsThroughPush ? true : nil, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                                                            addressLookup: addressLookup, alerts: alertsThroughPush ? true : nil, uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort, returned: returned)),
                               to: directory.appendingPathComponent("link.json"))
     }
 }

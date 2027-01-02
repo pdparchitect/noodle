@@ -62,10 +62,12 @@ import NoodleRuntime
         // Linux, under Seatbelt on a Mac, and with a restricted token on Windows.
         let placement = BotPlacement(groups: groups, configuration: configuration)
         self.placement = placement
+        // Not in preferences: the account a service runs as may have no home folder to keep them in.
+        let memory = RuntimeMemory(file: root.appendingPathComponent("runtime-memory.json"))
         #if os(Linux)
         // Each bot in its owner's group, when the file sets limits.
         let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
-        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection(),
+        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), memory: memory, harnesses: HarnessSelection(),
                                           makeProcess: { [logins, placement] launch in
             launch.makeProcess {
                 SandboxedHarnessConnection(workspace: launch.workspaceURL, logins: logins, profileOverride: launch.profileOverride,
@@ -77,12 +79,12 @@ import NoodleRuntime
         })
         #elseif os(macOS) || os(Windows)
         let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
-        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection(),
+        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), memory: memory, harnesses: HarnessSelection(),
                                           makeProcess: { [logins] launch in
             launch.makeProcess { SandboxedHarnessConnection(workspace: launch.workspaceURL, logins: logins, profileOverride: launch.profileOverride) }
         }, connectHarness: { [logins] _, workspace in SandboxedHarnessConnection(workspace: workspace, logins: logins, profileOverride: nil) })
         #else
-        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection())
+        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), memory: memory, harnesses: HarnessSelection())
         #endif
         // The file's heartbeat, whatever the runtime kept from before.
         runtime.configureHeartbeats(enabled: configuration.heartbeat != nil, intervalMinutes: configuration.heartbeat ?? 30)

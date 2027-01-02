@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'requires PlistBuddy')
 class AgentHostVerificationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

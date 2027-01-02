@@ -1629,6 +1629,13 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(groups.map(\.count) == [2, 1])
         #expect(ApprovalSeveralItems.title(approve: true, count: 2, scope: groups[0][0].scope) == "Approve All 2 from Scout · save_issue")
         #expect(ApprovalSeveralItems.title(approve: false, count: 3, scope: nil) == "Decline All 3")
+
+        // Several are approved at once only where each row shows its whole call.
+        #expect(ApprovalSeveralItems.offers(groups[0], approve: true))
+        var long = held("save_issue", at: 4)
+        long.input = #"{"title":"One","body":"Two"}"#
+        let more = groups[0] + [ApprovalEntry(chats: chats, bot: groups[0][0].bot, approval: long)]
+        #expect(!ApprovalSeveralItems.offers(more, approve: true) && ApprovalSeveralItems.offers(more, approve: false))
     }
 
     /// Approving for a while names the call that waits, and what runs shows in the bot's spaces until it is stopped or ends.

@@ -25,6 +25,9 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
     public var name: String
     public var harnesses: Set<HubHarness>
+    /// Whether bots can run on the Hub for its users at all. One that lends no harness is a choice: they talk with bots
+    /// shared with them and bring those their own devices run.
+    public var lendsHarness: Bool { !harnesses.isEmpty }
     /// The models a bot may use on each harness; a harness missing here may use any, the harness default included.
     public var models: [HubHarness: Set<String>]
     /// How many computers each user on it may keep; nil for any number.
@@ -60,6 +63,11 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         self.browserLimit = browserLimit
         self.tokenLimit = tokenLimit
         self.computerTypes = computerTypes
+    }
+
+    /// Whether it lends `harness` with `model`, nil being the harness's default.
+    public func lends(_ harness: HubHarness, model: String?) -> Bool {
+        harnesses.contains(harness) && model.map { models[harness]?.contains($0) ?? true } ?? true
     }
 
     private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, noodletByteLimit, tokenLimit, computerTypes, fallback, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets }
@@ -146,6 +154,8 @@ public struct HubDevice: Identifiable, Codable, Hashable, Sendable {
     public var pushTopic: String?
     /// Whether it can show a question from a bot another of its user's devices runs, as it said with its topic.
     public var showsHostedQuestions: Bool?
+    /// The same for a call such a bot holds, as it said with its topic or for alerts.
+    public var showsHostedApprovals: Bool?
     /// How to ring the device through Noodle Push while it is away, if it gave the Hub a grant. Missing in
     /// files from before, which reads as none: the device sends one when it next connects.
     public var callPush: HubCallPush?
@@ -185,6 +195,19 @@ public struct HubCallPush: Codable, Hashable, Sendable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(grant.signature)
         hasher.combine(callKey)
+    }
+}
+
+/// Each owner's bots with what they run on, as their plans lend it at one moment: see `HubBots.lentBots`.
+public struct HubLentBots: Sendable {
+    private var bots: [UUID: [(bot: AgentRecord, harness: HubHarness)]] = [:]
+
+    mutating func add(_ bot: AgentRecord, on harness: HubHarness, of owner: UUID) { bots[owner, default: []].append((bot, harness)) }
+
+    /// The owner's bots that would stop on `plan`, by name.
+    public func stopping(of owner: UUID, on plan: HubPlan) -> [AgentRecord] {
+        (bots[owner] ?? []).filter { !plan.lends($0.harness, model: $0.bot.modelIdentifier) }.map(\.bot)
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 }
 
@@ -408,8 +431,12 @@ public struct HubSharing: Codable, Equatable, Sendable {
     /// Whether the user may run a bot on `harness` with `model`, nil being the harness default.
     public func lends(_ harness: HubHarness, model: String?, to user: HubUser) -> Bool {
         guard lends(harness, to: user), let current = users.first(where: { $0.id == user.id }) else { return false }
-        guard let allowed = models(on: harness, for: current) else { return true }
-        return model.map(allowed.contains) ?? true
+        return isPersonal || plans.first { $0.id == current.plan }?.lends(harness, model: model) == true
+    }
+
+    /// Whether the user's plan lends no harness, as a choice rather than because those it lends are off for now.
+    public func lendsNoHarness(to user: HubUser) -> Bool {
+        !isPersonal && current(user).flatMap { user in plans.first { $0.id == user.plan } }?.lendsHarness == false
     }
 
     /// The owner of everything on a personal Mac.
@@ -636,6 +663,13 @@ public struct HubSharing: Codable, Equatable, Sendable {
               devices[index].pushTopic != topic || devices[index].showsHostedQuestions != showsHostedQuestions else { return }
         devices[index].pushTopic = topic
         devices[index].showsHostedQuestions = showsHostedQuestions
+        save()
+    }
+
+    /// What a device says of itself stays until it says otherwise.
+    func setShowsHostedApprovals(_ shows: Bool?, for device: HubDevice) {
+        guard let shows, let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].showsHostedApprovals != shows else { return }
+        devices[index].showsHostedApprovals = shows
         save()
     }
 

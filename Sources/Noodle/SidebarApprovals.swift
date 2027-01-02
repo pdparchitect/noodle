@@ -93,12 +93,14 @@ private struct ApprovalRow: View {
             store.taskAvatar(agent)
             VStack(alignment: .leading, spacing: 1) {
                 // The tool, then what it is given, dimmed, so a script never reads as the call's name.
-                Text("\(approval.tool)\(Text(ApprovalText.argument(approval).map { " \($0)" } ?? "").foregroundStyle(.secondary))")
-                    .lineLimit(1)
+                // A short call is there in full, on a second line if need be, as several can then be approved at once.
+                let whole = approval.wholeRow
+                Text("\(approval.tool)\(Text((whole ?? ApprovalText.argument(approval)).map { " \($0)" } ?? "").foregroundStyle(.secondary))")
+                    .lineLimit(whole == nil ? 1 : nil)
                 Text("\(agent.displayName) · \(approval.providerTitle)")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
-                    .lineLimit(1)
+                    .lineLimit(whole == nil ? 1 : nil)
             }
             Spacer(minLength: 4)
         }
@@ -108,7 +110,7 @@ private struct ApprovalRow: View {
         .help("\(MarkdownPlainText.convert(approval.reason, lines: true)) (\(SidebarTimestamp.text(for: approval.createdAt)))")
         .accessibilityAddTraits(.isButton)
         .contextMenu {
-            Button("Approve") { store.approvals.decide(approval, of: agent, approve: true) }
+            // The row shows the start of the call at most: a click shows all of it, with Approve.
             Button("Decline") { store.approvals.decide(approval, of: agent, approve: false) }
             Divider()
             Button("Open Conversation") { store.openConversation(for: approval, of: agent.id) }
@@ -149,7 +151,7 @@ private struct ApprovalMoreMenu: View {
 
     @ViewBuilder private func items(now: Date) -> some View {
         let ofGroup = group.approvals.map { (agent: group.agent, approval: $0) }
-        if group.approvals.count > 1 {
+        if group.approvals.count > 1, ApprovalText.canApproveTogether(group.approvals, of: all.count) {
             Section {
                 Button("Approve All \(group.approvals.count) from \(ApprovalText.scope(group))") { desk.decideAll(ofGroup, approve: true); done() }
             }
@@ -166,7 +168,7 @@ private struct ApprovalMoreMenu: View {
                 }
             }
         }
-        if all.count > 1 {
+        if all.count > 1, ApprovalText.canApproveTogether(all.map(\.approval), of: all.count) {
             Section {
                 Button("Approve All \(all.count)") { desk.decideAll(all, approve: true); done() }
             }
@@ -199,13 +201,12 @@ struct ApprovalPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(approval.tool)
+                Text(CallText.visible(approval.tool))
                     .font(.body.monospaced().weight(.semibold))
                 Spacer(minLength: 8)
-                Text(approval.providerTitle)
+                Text(CallText.visible(approval.providerTitle))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             // A server's tool can come with a whole manual and take a whole script, so the call scrolls and the
             // buttons stay on screen.
@@ -221,14 +222,21 @@ struct ApprovalPopover: View {
                         }
                         let lines = approval.inputLines
                         if !lines.isEmpty {
+                            if let count = CallText.count(of: lines.count) {
+                                Text(count)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
                             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 4) {
-                                ForEach(lines, id: \.name) { line in
+                                // By place, as two names may look the same once what is hidden in them shows.
+                                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                                     GridRow {
                                         // Written as a key in the call, so it reads as the value's name.
                                         Text("\(line.name):")
                                             .font(.callout.monospaced())
                                             .foregroundStyle(.secondary)
-                                        ApprovalValue(value: line.value)
+                                        ApprovalValue(value: line.value.isEmpty ? "(empty)" : line.value)
+                                            .alignmentGuide(.firstTextBaseline) { $0[.top] + ApprovalValue.font.ascender }
                                     }
                                 }
                             }
@@ -262,9 +270,8 @@ struct ApprovalPopover: View {
                     store.approvals.decide(approval, of: agent, approve: true)
                     isPresented = false
                 }
-                // Only while open: AppKit keeps a closed popover's window, whose default button would still take a Return
-                // meant for the message field and approve the call.
-                .keyboardShortcut(isPresented ? .defaultAction : nil)
+                // No key approves: a Return meant for something else must never run a call.
+                .buttonStyle(.borderedProminent)
             }
             .disabled(store.approvals.deciding.contains(approval.id))
         }
@@ -288,45 +295,41 @@ private struct CappedHeight: Layout {
     }
 }
 
-/// One value of a held call. One of several lines, such as a script, shows its first few until clicked, and its
-/// lines are never wrapped, as wrapping hyphenates them and they would no longer read as what will run.
-private struct ApprovalValue: View {
+/// One value of a held call, all of it, as Approve is below. Its lines are wrapped at the edge, at any character: nothing
+/// goes on out of sight, and no hyphen appears that is not there, as it would read as part of what will run.
+private struct ApprovalValue: NSViewRepresentable {
     let value: String
-    @State private var isExpanded = false
-    private static let collapsedLines = 3
-    private static var codeAscender: CGFloat {
-        NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular).ascender
+    static let font = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: "")
+        field.isSelectable = true
+        // Without it, selecting loses the font and how lines wrap.
+        field.allowsEditingTextAttributes = true
+        return field
     }
 
-    var body: some View {
-        let lines = value.components(separatedBy: "\n")
-        if lines.count > 1 {
-            VStack(alignment: .leading, spacing: 4) {
-                ScrollView(.horizontal) {
-                    Text(isExpanded ? value : lines.prefix(Self.collapsedLines).joined(separator: "\n"))
-                        .font(.callout.monospaced())
-                        .textSelection(.enabled)
-                        .fixedSize()
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                // A scroll view has no baseline, so the value's name would line up with the button below instead.
-                .alignmentGuide(.firstTextBaseline) { $0[.top] + Self.codeAscender }
-                if lines.count > Self.collapsedLines {
-                    Button(isExpanded ? "Show Less" : "Show All \(lines.count) Lines") { isExpanded.toggle() }
-                        .buttonStyle(.accentLink)
-                        .font(.callout)
-                }
-            }
-        } else {
-            Text(value)
-                .font(.callout.monospaced())
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    func updateNSView(_ field: NSTextField, context: Context) {
+        guard field.stringValue != value else { return }
+        let wrapping = NSMutableParagraphStyle()
+        wrapping.lineBreakMode = .byCharWrapping
+        field.attributedStringValue = NSAttributedString(string: value, attributes: [.font: Self.font, .foregroundColor: NSColor.labelColor,
+                                                                                     .paragraphStyle: wrapping])
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
+        let width = min(max(proposal.width ?? 10_000, 40), 10_000)
+        return field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1_000_000))
     }
 }
 
 extension ApprovalText {
+    /// Whether the sidebar, which lists `count` calls, shows each of these in full, none cut or folded under Show More. Only
+    /// then are they approved together.
+    static func canApproveTogether(_ calls: [AgentApproval], of count: Int) -> Bool {
+        count <= AgentApprovalDesk.collapsedCount && calls.allSatisfy { $0.wholeRow != nil }
+    }
+
     /// The first value the call is given, such as who, as plain text on one line: what the row shows after the tool.
     /// A bot may write Markdown; the popover shows each value as it will be sent.
     static func argument(_ approval: AgentApproval) -> String? {

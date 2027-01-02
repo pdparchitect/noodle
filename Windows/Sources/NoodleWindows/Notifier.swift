@@ -23,6 +23,10 @@ import WinSDK
     private var data = NOTIFYICONDATAW()
     private(set) var network: HubNetworkMonitor?
     fileprivate var foreground: (@MainActor (Bool) -> Void)?
+    /// The shortcut that works in any app was pressed.
+    var shortcutPressed: (() -> Void)?
+    /// The window Windows tells of it.
+    var window: HWND? { data.hWnd }
 
     /// Whether the icon is in the notification area: without it, nothing could bring the window back or quit.
     private(set) var isShown = false
@@ -298,6 +302,10 @@ private let notifierProcedure: WNDPROC = { window, message, wParam, lParam in
     // never resets a working connection.
     if message == UINT(WM_ACTIVATEAPP) {
         MainActor.assumeIsolated { Notifier.current?.foreground?(wParam != 0) }
+    }
+    if message == UINT(WM_HOTKEY) {
+        MainActor.assumeIsolated { Notifier.current?.shortcutPressed?() }
+        return 0
     }
     if message == HubNetworkMonitor.message {
         MainActor.assumeIsolated { Notifier.current?.network?.signal() }

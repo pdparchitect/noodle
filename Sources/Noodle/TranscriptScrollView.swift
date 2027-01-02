@@ -20,6 +20,7 @@ private struct TranscriptGeometry: Equatable {
     let contentHeight: CGFloat
     let containerHeight: CGFloat
     let farFromEnd: Bool
+    let scrolls: Bool
 }
 
 /// Records geometry without publishing a SwiftUI update for every scrolled pixel.
@@ -28,11 +29,26 @@ private final class TranscriptViewportRecorder {
     var lastUserViewport: TranscriptViewport?
     /// Whether the last scroll asked for anchored its row at the leading side rather than the middle.
     var anchorsLeading = false
+    /// Where the last row ends in the content, which is the content's height unless the stack counts too much.
+    var endOfRows: CGFloat?
+    var contentHeight: CGFloat = 0
+    /// While lost rows are brought back, the moves themselves lose and show them.
+    var isBringingRowsBack = false
+    /// Whether there is more than the window shows; a short transcript ends wherever its last row does.
+    var scrolls = false
+    /// Looks, once nothing moves any more, whether a transcript that follows its end is there.
+    var look: Task<Void, Never>?
+    /// The content's height when bringing it there last failed, so it is not tried again and again.
+    var failedAt: CGFloat?
+    /// Whether the look found it elsewhere; otherwise only lost rows start bringing it there.
+    var isElsewhere = false
     init(_ viewport: TranscriptViewport) { self.viewport = viewport }
 }
 
 /// Layout figures the transcript and its rows share.
 enum TranscriptMetrics {
+    /// The coordinate space of everything in the transcript's scroll view.
+    static let content = "transcript"
     /// The gap between transcript rows.
     static let rowSpacing: CGFloat = 10
     /// Below this width, as in a column, bubbles may take nearly all of it.
@@ -94,6 +110,11 @@ struct TranscriptScrollView<Content: View>: View {
     /// Changes only when that distance is crossed, not for every scrolled pixel.
     @State private var farFromEnd: Bool
     @State private var isNarrow = false
+    /// Whether nothing of any message is in view.
+    @State private var isBlank = false
+    @State private var measuresAnew = false
+    /// How often rows were lost, or the end of them was not where it belongs.
+    @State private var timesLost = 0
     @Environment(\.colorScheme) private var colorScheme
 
     init(initialViewport: TranscriptViewport, lastMessageID: UUID?, lastMessageIsFromUser: Bool,
@@ -124,11 +145,14 @@ struct TranscriptScrollView<Content: View>: View {
                 content
                 // Clearance above the overlaid composer, not an anchor message.
                 Color.clear.frame(height: bottomOverlayHeight + 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TranscriptMetrics.content)).maxY } action: { viewportRecorder.endOfRows = $0 }
                     .id(TranscriptScrollTarget.bottom)
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 15)
+            // Half a point, which nobody sees, has the stack measure its rows anew.
+            .padding(.horizontal, measuresAnew ? 15.5 : 15)
             .padding(.top, 30)
+            .coordinateSpace(.named(TranscriptMetrics.content))
             .environment(\.isNarrowTranscript, isNarrow)
             // Handed on explicitly: rows the lazy stack had already drawn kept the scheme they were drawn in, white
             // text on dark bubbles in a light window after the Mac changed from dark to light.
@@ -181,10 +205,14 @@ struct TranscriptScrollView<Content: View>: View {
                 viewport: TranscriptViewport(offset: metrics.offset, isAtBottom: metrics.isAtBottom),
                 contentHeight: geometry.contentSize.height,
                 containerHeight: geometry.containerSize.height,
-                farFromEnd: metrics.isFarFromEnd
+                farFromEnd: metrics.isFarFromEnd,
+                scrolls: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom > geometry.visibleRect.height + 2
             )
         } action: { _, updated in
             viewportRecorder.viewport = updated.viewport
+            viewportRecorder.scrolls = updated.scrolls
+            viewportRecorder.contentHeight = updated.contentHeight
+            lookSoon()
             if farFromEnd != updated.farFromEnd { farFromEnd = updated.farFromEnd }
             // A later layout change must not be mistaken for a user scroll.
             if userIsScrolling, followsLatest != updated.viewport.isAtBottom {
@@ -196,6 +224,16 @@ struct TranscriptScrollView<Content: View>: View {
             // Never write ScrollPosition here: native identity anchoring handles
             // reflow without a geometry -> corrective scroll -> geometry loop.
         }
+        // SwiftUI can lose a lazy stack's rows when several at its end grow after they showed, as loading pictures and cards
+        // do: the transcript is at its end, and nothing of it is drawn until it is scrolled (#951). So it is scrolled, and
+        // back. Only then: one that shows any part of a message, or was scrolled away from its end, never moves here.
+        .onScrollTargetVisibilityChange(idType: TranscriptScrollTarget.self, threshold: 0.0001) { shown in
+            let blank = !shown.contains { $0 != .bottom }
+            guard isBlank != blank else { return }
+            isBlank = blank
+            if blank, !viewportRecorder.isBringingRowsBack { timesLost += 1 }
+        }
+        .task(id: timesLost) { await bringRowsBack() }
         .onScrollPhaseChange { oldPhase, newPhase in
             let wasUserScrolling = oldPhase != .idle && oldPhase != .animating
             let isUserScrolling = newPhase != .idle && newPhase != .animating
@@ -291,6 +329,68 @@ struct TranscriptScrollView<Content: View>: View {
     private func scroll(to target: TranscriptScrollTarget, at edge: VerticalEdge) {
         viewportRecorder.anchorsLeading.toggle()
         position.scrollTo(id: target, anchor: UnitPoint(x: viewportRecorder.anchorsLeading ? 0 : 0.5, y: edge == .top ? 0 : 1))
+    }
+
+    private var mayReturnToEnd: Bool { followsLatest && !userIsScrolling && !Task.isCancelled }
+
+    /// Whether the last message ends where the transcript does, with something of it in view: what following it means.
+    private var isAtEndOfRows: Bool {
+        let space = abs((viewportRecorder.endOfRows ?? .infinity) - viewportRecorder.contentHeight)
+        return !isBlank && viewportRecorder.viewport.isAtBottom && space < 2
+    }
+
+    /// SwiftUI can also say that rows show which are not there, or stop short of the end when one grows late (#951). Once
+    /// nothing has moved for a moment, a transcript that follows its end has to be there.
+    private func lookSoon() {
+        viewportRecorder.look?.cancel()
+        guard followsLatest, !userIsScrolling, !viewportRecorder.isBringingRowsBack, viewportRecorder.scrolls else { return }
+        viewportRecorder.look = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard mayReturnToEnd, !viewportRecorder.isBringingRowsBack, !isAtEndOfRows, viewportRecorder.failedAt != viewportRecorder.contentHeight else { return }
+            viewportRecorder.isElsewhere = true
+            timesLost += 1
+        }
+    }
+
+    /// A move of some distance makes the stack build its rows again. Which distance does varies, so the next one is tried
+    /// while nothing shows or the stack still counts twice what grew, which leaves space below the last message. On a busy
+    /// Mac rows also come and go in between, and a try can end before they are built: all of it is one run, which starts
+    /// only once, and a chat that stays blank is tried again ever more seldom.
+    private func bringRowsBack() async {
+        guard timesLost > 0 else { return }
+        viewportRecorder.isBringingRowsBack = true
+        defer { viewportRecorder.isBringingRowsBack = false }
+        // Opening and switching conversations pass through a moment without rows.
+        try? await Task.sleep(for: .milliseconds(60))
+        guard isBlank || viewportRecorder.isElsewhere else { return }
+        viewportRecorder.isElsewhere = false
+        let distances: [CGFloat] = [300, 1_200, 500, 2_400, 900, 200], most = 15
+        var tries = 0
+        // One that only stopped short needs no more than to go on.
+        if !isBlank, !viewportRecorder.viewport.isAtBottom, mayReturnToEnd {
+            scroll(to: .bottom, at: .bottom)
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        while !isAtEndOfRows, tries < (isBlank ? most : distances.count) {
+            if tries >= distances.count { try? await Task.sleep(for: .milliseconds(min(4_000, 250 << (tries - distances.count)))) }
+            guard followsLatest, lastMessageID != nil, !Task.isCancelled else { return }
+            guard !userIsScrolling, didRestoreInitialViewport else {
+                try? await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            // On macOS 26 no move helps where the stack counted rows twice, only another width.
+            if tries % 3 == 2 { measuresAnew.toggle() }
+            position.scrollTo(y: max(0, viewportRecorder.viewport.offset - distances[tries % distances.count]))
+            tries += 1
+            try? await Task.sleep(for: .milliseconds(40))
+            guard mayReturnToEnd else { continue }
+            scroll(to: .bottom, at: .bottom)
+            try? await Task.sleep(for: .milliseconds(80))
+            // The rows built again can grow once more, or be lost once more.
+            for _ in 0..<5 where isAtEndOfRows { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        viewportRecorder.failedAt = isAtEndOfRows ? nil : viewportRecorder.contentHeight
+        if mayReturnToEnd, !viewportRecorder.viewport.isAtBottom { scroll(to: .bottom, at: .bottom) }
     }
 
     private func readingViewport() -> TranscriptViewport {

@@ -139,12 +139,12 @@ import Observation
     public let hosting: HubHosting
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let url: URL
-    private var entries: [Entry] = []
+    private var entries: [Entry] = [] { didSet { noteOwned() } }
     @ObservationIgnored private let reactionsURL: URL
     @ObservationIgnored private var pendingReactions: [LinkReactionChange] = []
     @ObservationIgnored private var sendingReactions = false
     @ObservationIgnored private let groupsURL: URL
-    private var groups: [GroupEntry] = []
+    private var groups: [GroupEntry] = [] { didSet { noteOwned() } }
     @ObservationIgnored private let elsewhereURL: URL
     /// Bots another of the person's devices runs in this Hub's groups, by that device's name. Each is a bot here with the
     /// same ID, for the group's members and messages, that this Mac never runs, offers, or keeps on the Hub as its own.
@@ -171,10 +171,21 @@ import Observation
         groups = (try? JSONDecoder().decode([GroupEntry].self, from: Data(contentsOf: groupsURL))) ?? []
         elsewhereURL = directory.appendingPathComponent("elsewhere.json")
         elsewhere = (try? JSONDecoder().decode([UUID: String].self, from: Data(contentsOf: elsewhereURL))) ?? [:]
+        noteOwned()
         noteGroupMembers()
     }
 
-    public var localAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
+    /// This Hub's stand-ins here. Kept apart from `entries`, which change with every message, as every row in the app's
+    /// list asks whose its bots are.
+    public private(set) var localAgentIDs: Set<UUID> = []
+    /// The conversations here that are this Hub's, kept apart for the same reason.
+    private var ownedConversations: Set<UUID> = []
+
+    private func noteOwned() {
+        let agents = Set(entries.map(\.agent)), conversations = Set(localConversationIDs)
+        if localAgentIDs != agents { localAgentIDs = agents }
+        if ownedConversations != conversations { ownedConversations = conversations }
+    }
 
     /// How many of a group's latest messages a Hub's copy of a group kept here starts with: as many as the Hub takes.
     /// One number for now; it may become a setting.
@@ -218,7 +229,7 @@ import Observation
     }
 
     /// Whether a conversation here is this Hub's: a bot's own, or a group kept on the Hub.
-    public func owns(conversation id: UUID) -> Bool { thread(local: id) != nil && !keeps(id) }
+    public func owns(conversation id: UUID) -> Bool { ownedConversations.contains(id) }
 
     /// Whether a conversation here goes to and from this Hub: one it keeps, or a group kept here that its bots are in.
     public func relays(conversation id: UUID) -> Bool { thread(local: id) != nil }
@@ -426,7 +437,8 @@ import Observation
 
     private func record(_ phase: LinkBotPhase?, ofBot remote: UUID) {
         guard let agent = entries.first(where: { $0.remote == remote })?.agent else { return }
-        phases[agent] = phase.flatMap { AgentRuntimePhase(rawValue: $0.rawValue) }
+        let phase = phase.flatMap { AgentRuntimePhase(rawValue: $0.rawValue) }
+        if phases[agent] != phase { phases[agent] = phase }
     }
 
     /// How the Hub knows a card in a conversation here, to open what it points at with `pairing`.
@@ -1235,6 +1247,8 @@ import Observation
                     case .hostedDecision(let decision):
                         // Other events keep flowing while the noodlet takes it.
                         Task { await hosting.decide(decision) }
+                    case .hostedApprovalDecision(let decision):
+                        Task { await hosting.decide(decision) }
                     case .messageChanged(let message):
                         if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyChanges(of: message) }
                     case .usersChanged:
@@ -1297,9 +1311,10 @@ import Observation
         shares = Dictionary(bots.compactMap { bot in
             entries.first { $0.remote == bot.id }.map { entry in (entry.agent, bot.shares.map { PrivateShare($0, conversationID: entry.conversation) }) }
         }, uniquingKeysWith: { first, _ in first })
-        pauses = Dictionary(bots.compactMap { bot in
+        let paused = Dictionary(bots.compactMap { bot in
             entries.first { $0.remote == bot.id }.flatMap { entry in bot.pause.map { (entry.agent, $0) } }
         }, uniquingKeysWith: { first, _ in first })
+        if pauses != paused { pauses = paused }
         await listPeople()
         if changed { onChange?() }
         for bot in bots { if let background = bot.background { try? await copyBackground(background, of: bot.conversationID) } }
@@ -1492,6 +1507,7 @@ import Observation
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
+        let stamp = repository.messagesStamp(conversationID: local)
         let existing = try await repository.readMessages(conversationID: local)
         if revisitCards { try await refreshToolRequests(in: thread, messages: existing) }
         var known = Set(existing.map(\.id))
@@ -1566,7 +1582,13 @@ import Observation
             latest = message.createdAt
             if copy.author == .user || (copy.author == .system && message.quietArchiveNotice != true) { arrived.append(copy) }
         }
-        if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
+        if !copies.isEmpty {
+            let order = page.messages.map(\.id), countsPositions = kept || !members.isEmpty
+            try await Task.detached { [copies] in
+                if countsPositions { try repository.append(contentsOf: copies) }
+                else { try repository.append(copies, ordered: order, to: local, known: (existing, stamp)) }
+            }.value
+        }
         if !delivered.isEmpty {
             try await Task.detached { [delivered] in try repository.markDelivered(conversationID: local, messageIDs: delivered) }.value
         }

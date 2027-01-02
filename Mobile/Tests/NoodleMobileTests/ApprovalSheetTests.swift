@@ -26,6 +26,14 @@ import Testing
         #expect(hosted.userInfo[HeldCallNotification.approvalKey] as? String == question.id.uuidString)
     }
 
+    @Test func onlyANotificationThatShowsTheWholeCallHasApprove() throws {
+        func category(_ input: [String: String]) throws -> String {
+            HeldCallNotification.content(try approval(input: input, reason: "Notes it."), botID: UUID(), botName: "Bo", topic: "home").categoryIdentifier
+        }
+        #expect(try category(["id": "NOO-412"]) == HeldCallNotification.category)
+        #expect(try category(["body": String(repeating: "word ", count: 60)]) == HeldCallNotification.longCategory)
+    }
+
     private func approval(description: String = "", input: [String: String], reason: String) throws -> LinkApproval {
         let data = try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])
         return LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Linear", tool: "save_comment", toolDescription: description,

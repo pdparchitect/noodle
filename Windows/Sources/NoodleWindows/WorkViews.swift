@@ -99,21 +99,25 @@ import WinUI
     private func showApproval(tool: String, providerTitle: String, toolDescription: String, inputLines: [(name: String, value: String)],
                               bot: String, reason: String, extras: ((@escaping @MainActor () -> Void) -> [UIElement])? = nil,
                               decide: @escaping @MainActor (Bool) async throws -> Void) async {
-        let dialog = dialog(tool, primary: "Approve", secondary: "Decline", close: "Cancel", content: "")
+        let dialog = dialog(CallText.visible(tool), primary: "Approve", secondary: "Decline", close: "Cancel", content: "")
+        // Return must not run a call unread.
+        dialog.defaultButton = .close
         let body: StackPanel = Xaml.find(dialog, "Body")
         var index: UInt32 = 0
         func add(_ element: UIElement) {
             body.children.insertAt(index, element)
             index += 1
         }
-        add(text(providerTitle, style: "BodyStrongTextBlockStyle"))
-        if !toolDescription.isEmpty { add(text(toolDescription, secondary: true)) }
+        add(text(CallText.visible(providerTitle), style: "BodyStrongTextBlockStyle"))
+        // So nobody takes the first value of a long call for all of it.
+        if inputLines.count > 1 { add(text("\(inputLines.count) values", secondary: true)) }
+        if !toolDescription.isEmpty { add(text(CallText.visible(toolDescription), secondary: true)) }
         for line in inputLines {
             add(text(line.name, style: "CaptionTextBlockStyle", secondary: true))
-            add(text(line.value, code: true))
+            add(line.value.isEmpty ? text("(empty)", secondary: true) : text(line.value, code: true))
         }
-        add(text("\(bot) says", style: "BodyStrongTextBlockStyle"))
-        add(text(reason))
+        add(text("\(CallText.visible(bot)) says", style: "BodyStrongTextBlockStyle"))
+        add(text(CallText.visible(reason)))
         var closedByExtra = false
         if let extras {
             let row = StackPanel()
@@ -159,15 +163,13 @@ import WinUI
         return button
     }
 
-    /// What the ⋯ menu offers, in its sections, as the Mac's.
+    /// What the ⋯ menu offers, in its sections. Nothing approves several waiting calls at once, as the sidebar shows only
+    /// part of each.
     static func severalChoices(desk: AgentApprovalDesk, group: AgentApprovalGroup, all: [(agent: AgentRecord, approval: AgentApproval)],
                                now: Date) -> [[(title: String, action: @MainActor () -> Void)]] {
         guard group.approvals.count > 1 || all.count > 1 || desk.canGrant(group.agent.id) else { return [] }
         let ofGroup = group.approvals.map { (agent: group.agent, approval: $0) }, scope = ApprovalText.scope(group)
         var sections: [[(title: String, action: @MainActor () -> Void)]] = []
-        if group.approvals.count > 1 {
-            sections.append([("Approve All \(group.approvals.count) from \(scope)", { desk.decideAll(ofGroup, approve: true) })])
-        }
         if desk.canGrant(group.agent.id) {
             if let grant = desk.grant(of: group.agent.id, provider: group.provider, tool: group.tool) {
                 let left = max(1, Int((grant.until.timeIntervalSince(now) / 60).rounded(.up)))
@@ -178,7 +180,6 @@ import WinUI
                 })
             }
         }
-        if all.count > 1 { sections.append([("Approve All \(all.count)", { desk.decideAll(all, approve: true) })]) }
         if group.approvals.count > 1 {
             sections.append([("Decline All \(group.approvals.count) from \(scope)", { desk.decideAll(ofGroup, approve: false) })])
         }
