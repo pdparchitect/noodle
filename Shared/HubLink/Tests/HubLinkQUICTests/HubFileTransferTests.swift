@@ -126,6 +126,31 @@ import XCTest
         XCTAssertEqual(offsets, [0])
     }
 
+    func testUploadSaysHowMuchArrivedAndStopsBetweenPieces() async throws {
+        let url = file(), size = 2 * LinkProtocol.chunkSize + 1
+        try Data(repeating: 1, count: size).write(to: url)
+        let heard = Progress()
+        try await HubPairing.upload(url, byteCount: size, progress: { heard.bytes.append($0) }) { _, _ in .done }
+        let all = await heard.bytes
+        XCTAssertEqual(all, [LinkProtocol.chunkSize, 2 * LinkProtocol.chunkSize, size])
+
+        let stopped = Progress()
+        let upload = Task {
+            try await HubPairing.upload(url, byteCount: size, progress: { stopped.bytes.append($0) }) { _, _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .done
+            }
+        }
+        do {
+            try await upload.value
+            XCTFail("A cancelled upload went on")
+        } catch is CancellationError {}
+        let first = await stopped.bytes
+        XCTAssertEqual(first, [LinkProtocol.chunkSize], "The piece on its way still counts")
+    }
+
+    @MainActor private final class Progress { nonisolated init() {}; var bytes: [Int] = [] }
+
     func testUploadRejectsBytesBeyondTheDeclaredLengthAndUnexpectedAcknowledgements() async throws {
         let url = file()
         try Data([1, 2]).write(to: url)

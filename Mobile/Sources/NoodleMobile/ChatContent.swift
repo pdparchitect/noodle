@@ -70,7 +70,7 @@ struct AttachmentView: View {
         if attachment.isLive {
             live
         } else if let voice = attachment.voice {
-            VoiceMessagePlayer(voice: voice, reactionMenu: reactionMenu) { [chats, attachment, thread] in try await chats.file(for: attachment, in: thread) }
+            VoiceMessagePlayer(voice: voice, reactionMenu: reactionMenu, upload: chats.voiceUpload(of: attachment)) { [chats, attachment, thread] in try await chats.file(for: attachment, in: thread) }
                 .id(attachment.id)
         } else if let webLink = attachment.webLink {
             LinkPreviewCard(url: webLink, previews: chats.linkPreviews, conversationID: thread.conversationID)

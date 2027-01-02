@@ -500,9 +500,11 @@ import Observation
         return url
     }
 
-    /// Sends a file to one of this user's conversations on the Hub, piece by piece.
-    public func upload(_ file: URL, as attachment: LinkAttachment, to conversationID: UUID) async throws {
-        try await Self.upload(file, byteCount: attachment.byteCount) { offset, data in
+    /// Sends a file to one of this user's conversations on the Hub, piece by piece. `progress` hears how many bytes have
+    /// arrived after each.
+    public func upload(_ file: URL, as attachment: LinkAttachment, to conversationID: UUID,
+                       progress: @MainActor (Int) -> Void = { _ in }) async throws {
+        try await Self.upload(file, byteCount: attachment.byteCount, progress: progress) { offset, data in
             try await request(.upload(conversationID: conversationID, attachment: attachment, offset: offset, data: data))
         }
     }
@@ -521,17 +523,21 @@ import Observation
         }
     }
 
-    static func upload(_ file: URL, byteCount: Int, send: (Int, Data) async throws -> LinkResponse) async throws {
+    /// Stopped between pieces when its task is cancelled, once the Hub has answered for the one on its way.
+    static func upload(_ file: URL, byteCount: Int, progress: @MainActor (Int) -> Void = { _ in },
+                       send: (Int, Data) async throws -> LinkResponse) async throws {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var offset = 0
         repeat {
+            try Task.checkCancellation()
             let data = try handle.read(upToCount: LinkProtocol.chunkSize) ?? Data()
             guard data.count <= byteCount - offset, !data.isEmpty || byteCount == 0 else {
                 throw LinkError("The file size changed during upload. Send the file again.")
             }
             guard case .done = try await send(offset, data) else { throw LinkError("The Hub sent an unexpected answer.") }
             offset += data.count
+            await progress(offset)
         } while offset < byteCount
     }
 
