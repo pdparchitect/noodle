@@ -547,7 +547,7 @@ import WinUI
         switch shortcut {
         case .newBot:
             Task { @MainActor in
-                _ = await BotEditor.run(nil, in: places, over: root,
+                _ = await BotEditor.run(nil, in: places.filter { $0.runsBots }, over: root,
                     pickPicture: { [window] in await Self.pickPicture(for: window) },
                     created: { [weak self] bot, place in await self?.open(.bot(bot), in: place) })
             }
@@ -629,7 +629,7 @@ import WinUI
             let names = bots.filter { item.bots.contains($0.id) }.map { $0.draft.name }
             items.append(.listing(item, bots: names) { [weak self] in self?.openListing($0) })
         }
-        if !places.isEmpty {
+        if places.contains(where: { $0.runsBots }) {
             items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
         }
         if GroupEditor.canStart(in: places) {
