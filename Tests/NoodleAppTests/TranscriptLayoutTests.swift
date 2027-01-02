@@ -638,8 +638,8 @@ import NoodleCore
     }
 
     /// Opens long chats whose newest messages grow once they showed, and looks at what is really drawn (#951). Without
-    /// `bringRowsBack` most of these are blank on a Mac with macOS 27.3 and a Retina display; GitHub's Macs have not shown
-    /// it, so a pass there does not say that it is gone.
+    /// `bringRowsBack` most of these are blank on a Mac with macOS 27.3 and a Retina display, and one was on GitHub's, with
+    /// macOS 26. A busy Mac shows more of it, so what a failed case was doing is printed.
     func testAChatIsNeverBlankWhenItsNewestMessagesGrow() async throws {
         let timeout = watchdog()
         defer { timeout.cancel() }
@@ -651,10 +651,8 @@ import NoodleCore
                      Case(grown: 460, rows: 3, delay: 150, count: 25), Case(grown: 460, rows: 3, delay: 150, count: 60),
                      Case(grown: 800, rows: 2, delay: 400, count: 40), Case(grown: 460, rows: 3, delay: 600, count: 160)]
         // All at once, as each needs a few seconds.
-        let windows = cases.map { one in
-            window(GrowingTranscriptFixture(model: GrowingTranscriptModel(count: one.count, grownHeight: one.grown,
-                                                                          growing: one.rows, delay: one.delay)))
-        }
+        let models = cases.map { GrowingTranscriptModel(count: $0.count, grownHeight: $0.grown, growing: $0.rows, delay: $0.delay) }
+        let windows = models.map { window(GrowingTranscriptFixture(model: $0)) }
         defer { for window in windows { window.close(); window.contentView = nil } }
         func isRight(_ window: NSWindow) throws -> Bool {
             guard let content = window.contentView, let scroll = findScroll(content) else { return false }
@@ -665,8 +663,11 @@ import NoodleCore
         try await waitUntil(within: .seconds(12)) { try windows.allSatisfy(isRight) }
         for (index, window) in windows.enumerated() {
             let content = try XCTUnwrap(window.contentView)
-            XCTAssertTrue(try drawsMessages(content), "Case \(index + 1): nothing is drawn")
-            XCTAssertTrue(atBottom(try XCTUnwrap(findScroll(content))), "Case \(index + 1): not at its end")
+            let scroll = try XCTUnwrap(findScroll(content)), model = models[index]
+            let state = "case \(index + 1), offset \(scroll.contentView.bounds.minY) of \(scroll.documentView!.frame.height), "
+                + "\(model.visible.count) rows said to show, \(model.grown.count) of \(model.growing) grown"
+            XCTAssertTrue(try drawsMessages(content), "Nothing is drawn: \(state)")
+            XCTAssertTrue(atBottom(scroll), "Not at its end: \(state)")
         }
     }
 
