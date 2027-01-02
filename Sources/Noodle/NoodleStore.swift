@@ -1382,7 +1382,8 @@ final class NoodleStore {
             let before = conversations.first { $0.id == conversationID }
             let updated = try repository.setConversationArchived(archived, conversationID: conversationID)
             if let index = conversations.firstIndex(where: { $0.id == conversationID }) { conversations[index] = updated }
-            groupArchiveChanged(from: before, to: updated)
+            restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
+            groupArchiveChanged(to: updated)
             relayKeptGroups()
             return true
         } catch {
@@ -1391,8 +1392,7 @@ final class NoodleStore {
         }
     }
 
-    private func groupArchiveChanged(from before: BotConversation?, to group: BotConversation) {
-        if agentsStarted { restartBots(BotConversation.botsWithChangedFolders(from: before, to: group)) }
+    private func groupArchiveChanged(to group: BotConversation) {
         if group.archivedAt != nil {
             markConversationRead(group.id)
             if selectedConversationID == group.id { selectedConversationID = nil }
@@ -1415,7 +1415,10 @@ final class NoodleStore {
                 refreshTranscripts()
                 for id in result.changedGroupIDs {
                     guard let group = conversationsByID[id] else { continue }
-                    if group.archivedAt != nil { groupArchiveChanged(from: before[id], to: group) }
+                    if group.archivedAt != nil {
+                        if agentsStarted { restartBots(BotConversation.botsWithChangedFolders(from: before[id], to: group)) }
+                        groupArchiveChanged(to: group)
+                    }
                     // When opening only for export the bots are still held. They
                     // read the persisted notices when allowed to start.
                     if agentsStarted, group.archivedAt == nil { runtime.notify(participants(for: group), repository: repository) }
