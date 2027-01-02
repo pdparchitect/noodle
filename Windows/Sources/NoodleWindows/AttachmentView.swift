@@ -175,7 +175,7 @@ import WinUI
             }
         }
         if let words = voice.transcript {
-            (Xaml.find(element, "CopyTranscript") as Button).click.addHandler { _, _ in Clipboard.copy(words) }
+            Xaml.onClick(element, "CopyTranscript") { _, _ in Clipboard.copy(words) }
         }
         return element
     }
