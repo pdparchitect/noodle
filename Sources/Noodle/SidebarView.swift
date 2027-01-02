@@ -269,20 +269,16 @@ private struct SidebarList: View {
     }
 
     private func conversationRow(_ conversation: BotConversation, underSuspended: Bool = false) -> some View {
-        ConversationRow(conversationID: conversation.id, isGroup: conversation.kind == .group,
-            isSelected: store.selectedConversationID == conversation.id,
-            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard,
-                                            underSuspended: underSuspended))
+        ConversationRow(conversation: conversation, isSelected: store.selectedConversationID == conversation.id,
+            rowDetail: ConversationRowDetail(rawValue: rowDetail) ?? .standard, underSuspended: underSuspended)
             .equatable()
             // Outside the equatable row, where the list can see them.
             .sidebarItemInsets()
     }
 
     private func conversationIcon(_ conversation: BotConversation, underSuspended: Bool) -> some View {
-        ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
-            isSelected: store.selectedConversationID == conversation.id,
-            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard,
-                                            underSuspended: underSuspended))
+        ConversationIcon(conversation: conversation, isSelected: store.selectedConversationID == conversation.id,
+            rowDetail: ConversationRowDetail(rawValue: rowDetail) ?? .standard, underSuspended: underSuspended)
             .equatable()
             // Like a row clicked: selected, and its input focused.
             .onTapGesture {
@@ -378,7 +374,9 @@ private struct OpenedMenu<Items: View>: View {
     var body: some View { items() }
 }
 
-/// What a sidebar row shows. The list works it out, so a message or a status change redraws only the rows it changes.
+/// What a sidebar row shows. The row works it out in its own body, from what the store tells each conversation and bot
+/// apart, so a message or a status change reaches only the rows it changes. Whatever is added here must be told too:
+/// SidebarRowTests holds every part to it.
 struct ConversationRowContent: Equatable {
     var participants: [AgentRecord]
     var title: String
@@ -393,6 +391,9 @@ struct ConversationRowContent: Equatable {
 
     /// `underSuspended` leaves out that its bot is suspended, as the heading above it says.
     @MainActor init(_ conversation: BotConversation, store: NoodleStore, detail: ConversationRowDetail, underSuspended: Bool = false) {
+        // Times and pauses read differently as time passes.
+        _ = store.minute
+        let conversation = store.conversation(withID: conversation.id) ?? conversation
         participants = store.shownParticipants(for: conversation)
         title = store.title(for: conversation)
         timestamp = SidebarTimestamp.text(for: store.lastMessageDate(of: conversation))
@@ -409,22 +410,24 @@ struct ConversationRowContent: Equatable {
 
 private struct ConversationRow: View, Equatable {
     @Environment(NoodleStore.self) private var store
-    let conversationID: UUID
-    let isGroup: Bool
+    let conversation: BotConversation
     /// Not drawn by the row, but the list's selection look reaches it only when the row is updated.
     let isSelected: Bool
-    let content: ConversationRowContent
+    let rowDetail: ConversationRowDetail
+    let underSuspended: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.conversationID == b.conversationID && a.isGroup == b.isGroup && a.isSelected == b.isSelected && a.content == b.content
+        a.conversation == b.conversation && a.isSelected == b.isSelected && a.rowDetail == b.rowDetail && a.underSuspended == b.underSuspended
     }
 
     var body: some View {
-        SidebarItemRow(title: content.title, detail: detail, timestamp: timestamp, pause: pause, pauseTone: content.pauseTone) { size in
+        let content = ConversationRowContent(conversation, store: store, detail: rowDetail, underSuspended: underSuspended)
+        SidebarItemRow(title: content.title, detail: content.detail, timestamp: content.timestamp, pause: content.pause,
+                       pauseTone: content.pauseTone) { size in
             ZStack(alignment: .bottomTrailing) {
                 ConversationAvatar(
                     participants: content.participants,
-                    isGroup: isGroup,
+                    isGroup: conversation.kind == .group,
                     size: size
                 )
                 .runtimeLook(content.runtimeStatus, size: size)
@@ -435,9 +438,9 @@ private struct ConversationRow: View, Equatable {
                         .padding(-2)
                 }
             }
-            .help(runtimeHelp)
+            .help(content.runtimeHelp)
         }
-        .conversationDropTarget { store.drop($0, onConversation: conversationID) }
+        .conversationDropTarget { store.drop($0, onConversation: conversation.id) }
         .overlay(alignment: .leading) {
             if content.isUnread {
                 // Kept in the leading inset, 5 points before the avatar.
@@ -446,20 +449,15 @@ private struct ConversationRow: View, Equatable {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(runtimeHelp)
+        .accessibilityLabel(accessibilityLabel(content))
+        .accessibilityValue(content.runtimeHelp)
     }
 
-    private var timestamp: String { content.timestamp }
-    private var runtimeHelp: String { content.runtimeHelp }
-    private var pause: String? { content.pause }
-    private var detail: String { content.detail }
-
-    private var accessibilityLabel: String {
+    private func accessibilityLabel(_ content: ConversationRowContent) -> String {
         let unread = content.isUnread ? "Unread, " : ""
         let muted = content.isMuted ? "Muted, " : ""
-        let paused = pause.map { "\($0), " } ?? ""
-        return "\(unread)\(muted)\(content.title), \(paused)\(detail)"
+        let paused = content.pause.map { "\($0), " } ?? ""
+        return "\(unread)\(muted)\(content.title), \(paused)\(content.detail)"
     }
 }
 
@@ -467,21 +465,22 @@ private struct ConversationRow: View, Equatable {
 private struct ConversationIcon: View, Equatable {
     @Environment(NoodleStore.self) private var store
     @State private var isDropTargeted = false
-    let conversationID: UUID
-    let isGroup: Bool
+    let conversation: BotConversation
     let isSelected: Bool
-    let content: ConversationRowContent
+    let rowDetail: ConversationRowDetail
+    let underSuspended: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.conversationID == b.conversationID && a.isGroup == b.isGroup && a.isSelected == b.isSelected && a.content == b.content
+        a.conversation == b.conversation && a.isSelected == b.isSelected && a.rowDetail == b.rowDetail && a.underSuspended == b.underSuspended
     }
 
     var body: some View {
+        let content = ConversationRowContent(conversation, store: store, detail: rowDetail, underSuspended: underSuspended)
         let label = SidebarIconLabel(pause: content.pause, tone: content.pauseTone, status: content.runtimeStatus, detail: content.detail)
         SidebarItemTile(title: content.title, detail: label.text, tone: label.tone.style,
                         emphasized: label.tone != .detail, selected: isSelected, targeted: isDropTargeted) { size in
             ZStack(alignment: .bottomTrailing) {
-                ConversationAvatar(participants: content.participants, isGroup: isGroup, size: size)
+                ConversationAvatar(participants: content.participants, isGroup: conversation.kind == .group, size: size)
                     .runtimeLook(content.runtimeStatus, size: size)
                 if content.runtimeStatus.hasMark {
                     RuntimeStatusMark(status: content.runtimeStatus, size: 12)
@@ -499,15 +498,15 @@ private struct ConversationIcon: View, Equatable {
         }
         // A file dropped here goes to this conversation, as on a row.
         .onDrop(of: AttachmentTransfer.dropContentTypes, isTargeted: $isDropTargeted) { providers in
-            store.drop(providers, onConversation: conversationID)
+            store.drop(providers, onConversation: conversation.id)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(label))
+        .accessibilityLabel(accessibilityLabel(content, label))
         .accessibilityValue(content.runtimeHelp)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func accessibilityLabel(_ label: SidebarIconLabel) -> String {
+    private func accessibilityLabel(_ content: ConversationRowContent, _ label: SidebarIconLabel) -> String {
         let unread = content.isUnread ? "Unread, " : ""
         let muted = content.isMuted ? "Muted, " : ""
         return "\(unread)\(muted)\(content.title), \(label.text)"

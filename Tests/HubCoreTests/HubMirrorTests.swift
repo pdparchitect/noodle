@@ -461,6 +461,40 @@ import XCTest
         XCTAssertEqual(messages.last?.author, .agent(agent.id))
     }
 
+    /// Every row in the app's list asks whose its bots and conversation are, so only a bot or group that came or went
+    /// says so, and not each message.
+    func testOnlyABotThatCameOrWentChangesWhatIsTheHubs() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let local = try conversation(of: agent.id, in: f.local)
+        await mirror.sync()
+        func toldOnce(_ what: String, inverted: Bool) -> XCTestExpectation {
+            let told = expectation(description: what)
+            told.isInverted = inverted
+            withObservationTracking {
+                XCTAssertTrue(mirror.owns(conversation: local.id))
+                XCTAssertTrue(mirror.localAgentIDs.contains(agent.id))
+            } onChange: { told.fulfill() }
+            return told
+        }
+        let message = toldOnce("A message changed whose bots they are", inverted: true)
+        _ = try f.local.sendUserMessage(conversationID: local.id, body: "Hello")
+        await mirror.pushPending()
+        let remote = try XCTUnwrap(f.hub.repository.loadAgents().first), there = try conversation(of: remote.id, in: f.hub.repository)
+        _ = try f.hub.repository.latestMessages(for: remote.id)
+        _ = try f.hub.repository.sendAgentMessage(agentID: remote.id, conversationID: there.id, body: "Good evening.")
+        await mirror.sync()
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local.id).count, 2)
+        await fulfillment(of: [message], timeout: 0.2)
+
+        let bot = toldOnce("A new bot is the Hub's", inverted: false)
+        _ = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        await mirror.sync()
+        await fulfillment(of: [bot], timeout: 1)
+        XCTAssertEqual(mirror.localAgentIDs.count, 2)
+    }
+
     func testBotsMadeOrRemovedElsewhereFollowTheHub() async throws {
         let f = try await fixture()
         let mirror = f.mirror()

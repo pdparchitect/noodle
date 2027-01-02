@@ -53,10 +53,20 @@ final class NoodleStore {
     }
 
     private(set) var agents: [AgentRecord] = [] {
-        didSet { agentsByID = Dictionary(agents.map { ($0.id, $0) }) { first, _ in first } }
+        didSet {
+            let old = agentsByID
+            agentsByID = Dictionary(agents.map { ($0.id, $0) }) { first, _ in first }
+            agentRevisions.changed(from: old, to: agentsByID)
+        }
     }
-    /// The same, to find a chat's bots without going through all of them, which every row of the sidebar does.
-    private(set) var agentsByID: [UUID: AgentRecord] = [:]
+    @ObservationIgnored private var agentsByID: [UUID: AgentRecord] = [:]
+    @ObservationIgnored private let agentRevisions = ObservedRevisions()
+
+    /// One bot, found without going through all of them and observed on its own, as every row of the sidebar needs it.
+    func agent(withID id: UUID) -> AgentRecord? {
+        agentRevisions.read(id)
+        return agentsByID[id]
+    }
     /// Each bot's tasks here, as it keeps them through Messenger.
     private(set) var tasksByAgent: [UUID: [AgentTask]] = [:]
     /// The bots' calls held for the person's approval.
@@ -68,7 +78,7 @@ final class NoodleStore {
             let old = conversationsByID
             conversationsByID = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for id in Set(old.keys).union(conversationsByID.keys) where old[id] != conversationsByID[id] {
-                conversationRevisions[id]?.value &+= 1
+                conversationRevisions.changed(id)
                 if old[id]?.archiveAt != conversationsByID[id]?.archiveAt ||
                     old[id]?.archiveWarningID != conversationsByID[id]?.archiveWarningID {
                     nextGroupArchiveCheck = .distantPast
@@ -77,16 +87,11 @@ final class NoodleStore {
         }
     }
     @ObservationIgnored private var conversationsByID: [UUID: BotConversation] = [:]
-    @ObservationIgnored private var conversationRevisions: [UUID: ObservedRevision] = [:]
+    @ObservationIgnored private let conversationRevisions = ObservedRevisions()
 
     /// One conversation, observed on its own: every message changes the list, but not most of its conversations.
     func conversation(withID id: UUID) -> BotConversation? {
-        let revision = conversationRevisions[id] ?? {
-            let revision = ObservedRevision()
-            conversationRevisions[id] = revision
-            return revision
-        }()
-        _ = revision.value
+        conversationRevisions.read(id)
         return conversationsByID[id]
     }
     /// Every conversation's messages. Reading the whole of it is observed as one value; `messages(for:)`
@@ -102,13 +107,13 @@ final class NoodleStore {
             transcriptGeneration &+= 1
             for id in Set(old.keys).union(newValue.keys) where !Self.same(old[id], newValue[id]) {
                 if let messages = newValue[id] { toolSignIns.checkAnswers(in: messages) }
-                messageRevisions[id]?.value &+= 1
+                messageRevisions.changed(id)
             }
             allMessagesRevision &+= 1
         }
     }
     @ObservationIgnored private var messageStorage: [UUID: [ChatMessage]] = [:]
-    @ObservationIgnored private var messageRevisions: [UUID: ObservedRevision] = [:]
+    @ObservationIgnored private let messageRevisions = ObservedRevisions()
     private var allMessagesRevision = 0
     private(set) var attachmentsByConversation: [UUID: [ConversationAttachment]] = [:] {
         didSet {
@@ -143,8 +148,16 @@ final class NoodleStore {
     }
     /// Which conversations are unread, and which of them have a reply that names the person, as in every app.
     private(set) var unread = ConversationUnread() {
-        didSet { if unread != oldValue { updateDockBadge() } }
+        didSet {
+            guard unread != oldValue else { return }
+            unreadIDs = unread.unread
+            oldValue.unread.symmetricDifference(unreadIDs).forEach(unreadRevisions.changed)
+            updateDockBadge()
+        }
     }
+    /// The same, for `hasUnreadMessages`, which observes only its own conversation.
+    @ObservationIgnored private var unreadIDs: Set<UUID> = []
+    @ObservationIgnored private let unreadRevisions = ObservedRevisions()
     var unreadConversationIDs: Set<UUID> { unread.unread }
     /// What the main window shows, remembered so Noodle opens on it again next time.
     var selectedConversationID: UUID? {
@@ -981,6 +994,15 @@ final class NoodleStore {
         return SuspendedChats.hides(suspended, enabled: true, unread: hasUnreadMessages(in: conversation))
     }
 
+    /// The minute it is. What a row says can depend on the time alone, such as a time that becomes a date at midnight or
+    /// "Suspended until 14:20", so reading this works it out again each minute.
+    private(set) var minute = 0
+
+    func noteTime(_ now: Date = Date()) {
+        let current = Int(now.timeIntervalSince1970 / 60)
+        if minute != current { minute = current }
+    }
+
     func lastMessageDate(of conversation: BotConversation) -> Date {
         conversation.lastMessageDate(in: messages(in: conversation.id))
     }
@@ -1043,7 +1065,7 @@ final class NoodleStore {
     /// How a conversation notifies: a group as set on its own, or else as set for all groups, on a joined Hub as the
     /// Hub keeps it for every device. Bots' own conversations notify every reply.
     func notifications(of conversationID: UUID) -> LinkNotifications {
-        guard conversations.first(where: { $0.id == conversationID })?.kind == .group else { return .all }
+        guard conversation(withID: conversationID)?.kind == .group else { return .all }
         if let mirror = hubMirror(forConversation: conversationID) {
             return LinkNotifications.effective(mirror.notifications(of: conversationID), inGroups: mirror.groupNotifications)
         }
@@ -1294,7 +1316,7 @@ final class NoodleStore {
     /// A group is archived itself; a bot's direct conversation follows its bot.
     /// Views may hold an older copy, so the current one decides.
     func isArchived(_ conversation: BotConversation) -> Bool {
-        current(conversation).isArchived { agentsByID[$0] }
+        current(conversation).isArchived(bot: agent(withID:))
     }
 
     func activeParticipants(for conversation: BotConversation) -> [AgentRecord] {
@@ -1302,7 +1324,7 @@ final class NoodleStore {
     }
 
     func shownParticipants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.shownParticipants { agentsByID[$0] }
+        conversation.shownParticipants(bot: agent(withID:))
     }
 
     /// Why nothing can be sent here, shown in place of the composer's prompt.
@@ -2724,12 +2746,7 @@ final class NoodleStore {
     func messages(for conversation: BotConversation) -> [ChatMessage] { messages(in: conversation.id) }
 
     private func messages(in conversationID: UUID) -> [ChatMessage] {
-        let revision = messageRevisions[conversationID] ?? {
-            let revision = ObservedRevision()
-            messageRevisions[conversationID] = revision
-            return revision
-        }()
-        _ = revision.value
+        messageRevisions.read(conversationID)
         return messageStorage[conversationID, default: []]
     }
 
@@ -2770,7 +2787,8 @@ final class NoodleStore {
     }
 
     func hasUnreadMessages(inConversation id: UUID) -> Bool {
-        unreadConversationIDs.contains(id)
+        unreadRevisions.read(id)
+        return unreadIDs.contains(id)
     }
 
     /// The unread conversations the Dock counts: muted groups are left out, and a group in Mentions only counts once
@@ -3339,7 +3357,7 @@ final class NoodleStore {
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.participants { agentsByID[$0] }
+        conversation.participants(bot: agent(withID:))
     }
 
     /// Queue only local edits, after saving. A replacement reaches the Hub before the removal.
@@ -3509,7 +3527,7 @@ final class NoodleStore {
     }
 
     func title(for conversation: BotConversation) -> String {
-        conversation.title(among: agents)
+        conversation.title(among: participants(for: conversation))
     }
 
     /// What a bot or group is about, as searches find it: a bot's description lives with the bot, where Edit Bot and
@@ -3575,6 +3593,7 @@ final class NoodleStore {
                 guard !Task.isCancelled else { break }
                 guard let self else { break }
                 await self.refreshTranscriptsInBackground()
+                self.noteTime()
                 if ContinuousClock.now >= nextDraftCheck, self.storageReady,
                    let all = try? self.repository.loadConversations() {
                     nextDraftCheck = .now + .seconds(86400)
@@ -3666,11 +3685,6 @@ struct ErrorLink: Equatable {
     let message: String
     let title: String
     let url: URL
-}
-
-/// A change count observed on its own, for state kept per conversation.
-@MainActor @Observable final class ObservedRevision {
-    var value = 0
 }
 
 extension NoodleStore {

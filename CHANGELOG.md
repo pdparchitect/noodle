@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- On Mac, the sidebar stays smooth while bots work, and keeps up better when messages arrive in many chats.
+
 ## [0.126.0] - 2027-01-02
 
 ### Added
