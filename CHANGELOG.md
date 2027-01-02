@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Mac, a chat no longer opens blank when its newest messages have pictures or cards that are still loading.
 - On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
 - On Mac, the sidebar shows that a bot is working on its selected row, too.
 - On Mac, what you write to a bot on a Hub while the Mac is offline comes after what was said meanwhile, as on your other devices.
