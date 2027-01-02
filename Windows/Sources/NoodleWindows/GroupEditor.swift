@@ -13,6 +13,39 @@ import WinUI
     private var place: Int
     private let group: LinkGroup?
     private let dialog: ContentDialog
+    private let archive: ComboBox
+    private let deadline: TextBox
+    private let dateFormat = GroupEditor.archiveFormat()
+
+    static func archiveFormat() -> DateFormatter {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = .current
+        format.dateFormat = "yyyy-MM-dd HH:mm"
+        format.isLenient = false
+        return format
+    }
+
+    /// An untouched deadline keeps its exact seconds when editing the group.
+    static func schedule(_ index: Int32, text: String, original: Date?, format: DateFormatter) throws -> LinkGroupArchiveSchedule? {
+        var choice = GroupArchiveChoice(original)
+        switch index {
+        case 0: choice.kind = .never
+        case 1: choice.kind = .day
+        case 2: choice.kind = .week
+        case 3:
+            if let original, format.string(from: original) == text { return nil }
+            guard let date = format.date(from: text), format.string(from: date) == text else {
+                throw LinkError("Enter a local date and time as YYYY-MM-DD HH:mm.")
+            }
+            choice.kind = .date
+            choice.date = date
+        default: throw LinkError("Choose when to archive this group.")
+        }
+        guard choice.valid else { throw LinkError("Choose a future date.") }
+        return choice.schedule
+    }
+
     private let name: TextBox, about: TextBox, lead: ComboBox, problem: TextBlock
     /// The bots that can be members, each with its box.
     private var boxes: [(bot: LinkBot, box: CheckBox)] = []
@@ -54,6 +87,8 @@ import WinUI
             form.width = min(472, max(260, host.actualWidth - 96))
             form.maxHeight = max(180, host.actualHeight - 200)
         }
+        archive = Xaml.find(dialog, "Archive")
+        deadline = Xaml.find(dialog, "Deadline")
         name = Xaml.find(dialog, "Name")
         about = Xaml.find(dialog, "About")
         lead = Xaml.find(dialog, "Lead")
@@ -63,6 +98,13 @@ import WinUI
             guard let self else { return }
             self.background.report(to: self.problem)
             self.membersChanged()
+        }
+        for label in ["Never", "After 1 Day", "After 1 Week", "On Date"] { archive.items.append(label) }
+        archive.selectionChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.deadline.visibility = self.archive.selectedIndex == 3 ? .visible : .collapsed
+            }
         }
         name.text = group?.draft.name ?? ""
         about.text = group?.draft.publicDescription ?? ""
@@ -93,6 +135,11 @@ import WinUI
 
     /// The place's bots, each with its box; archived bots stay members but are not offered.
     private func fillMembers() {
+        let available = places[place].chats.canSchedule(group)
+        archive.visibility = available ? .visible : .collapsed
+        archive.selectedIndex = available && group?.archiveAt != nil ? 3 : 0
+        deadline.text = dateFormat.string(from: GroupArchiveChoice(group?.archiveAt).date)
+        deadline.visibility = archive.selectedIndex == 3 ? .visible : .collapsed
         let members: StackPanel = Xaml.find(dialog, "Members")
         members.children.clear()
         boxes = []
@@ -143,6 +190,15 @@ import WinUI
             draft.botIDs = chosenBots.map(\.id)
             draft.leadID = leadID
             do {
+                draft.archiveSchedule = try Self.schedule(archive.selectedIndex, text: deadline.text,
+                                                          original: group?.archiveAt, format: dateFormat)
+                if archive.visibility == .collapsed { draft.archiveSchedule = nil }
+                if draft.archiveSchedule != nil {
+                    let current = group.flatMap { target in chats.groups.first { $0.id == target.id } }
+                    guard (group == nil || current != nil), chats.canSchedule(current) else {
+                        throw LinkError("This group is no longer available for automatic archiving.")
+                    }
+                }
                 if let group {
                     try await chats.updateGroup(group, to: draft)
                     await background.apply(to: .group(group), on: chats, over: root)
@@ -182,6 +238,10 @@ import WinUI
                 <ComboBox x:Name="Lead" Header="Lead" HorizontalAlignment="Stretch"/>
                 <TextBlock Text="The lead hears your messages first and can add or remove bots." TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <ComboBox x:Name="Archive" Header="Archive Automatically" HorizontalAlignment="Stretch"/>
+                <TextBox x:Name="Deadline" Header="Local date and time (YYYY-MM-DD HH:mm)" Visibility="Collapsed"/>
               </StackPanel>
               <Grid x:Name="BackgroundSlot"/>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"

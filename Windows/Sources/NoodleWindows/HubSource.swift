@@ -417,7 +417,19 @@ import ProductIdentity
                                 Self.chat(of: bot, on: chats) } else { nil } }(),
                             share: message.share.map { id in
                                 ShownShare(share: chats.bots.first { $0.conversationID == message.conversationID }?.shares.first { $0.id == id })
-                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) })
+                            }, toolRequest: message.toolRequest.map { ShownToolRequest($0, bots: chats.bots) },
+                            canKeepLonger: message.author == .system && chats.canSchedule(row.thread.group)
+                                && row.thread.group?.archiveAt != nil && row.thread.group?.archiveWarningID == message.id)
+    }
+
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        guard let target = row(id), let group = target.thread.group, target.chats.canSchedule(group),
+              case .groups(let latest) = try await target.chats.pairing.request(.groups),
+              let current = row(id), current.chats === target.chats, current.thread.group?.id == group.id,
+              let fresh = latest.first(where: { $0.id == group.id }), current.chats.canSchedule(fresh) else {
+            throw LinkError("This group is unavailable.")
+        }
+        try await current.chats.updateGroup(fresh, to: fresh.extending(warning: warning, schedule: schedule))
     }
 
     func toolHost(in id: String) -> (any ToolRequestHost)? { row(id)?.chats }

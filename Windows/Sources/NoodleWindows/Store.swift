@@ -291,7 +291,10 @@ import ProductIdentity
                          canTryAgain: false, canDiscard: false,
                          authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }(),
                          share: message.share.map { id in ShownShare(share: runtime?.shares(in: conversation.id).first { $0.id == id }) },
-                         toolRequest: message.toolRequest.map { ShownToolRequest(LinkToolRequest($0), bots: bots) })
+                         toolRequest: message.toolRequest.map { ShownToolRequest(LinkToolRequest($0), bots: bots) },
+                         canKeepLonger: message.author == .system && runtime != nil && conversation.kind == .group
+                            && conversation.keptOn == nil && conversation.archivedAt == nil && conversation.archiveAt != nil
+                            && conversation.archiveWarningID == message.id)
         }
         var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
@@ -396,6 +399,14 @@ import ProductIdentity
         guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
               unreadIDs.contains(conversation.id), let last = store.messages(in: conversation).last else { return }
         try? runtime.markRead(conversation.id, upTo: last.id)
+    }
+
+    func keepLonger(_ schedule: LinkGroupArchiveSchedule, warning: UUID, in id: String) async throws {
+        guard let runtime, let group = runtime.groups.first(where: { $0.id.uuidString == id }) else {
+            throw LinkError("This group is unavailable.")
+        }
+        try await runtime.updateGroup(group, to: group.extending(warning: warning, schedule: schedule))
+        refresh()
     }
 
     func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String, part: ReactionPart? = nil) async throws {

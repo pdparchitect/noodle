@@ -11,6 +11,7 @@ import NoodleCore
 @MainActor protocol ConversationEditing {
     var bots: [LinkBot] { get }
     var groups: [LinkGroup] { get }
+    var schedulesGroupArchive: Bool { get }
     func harnesses(keeping draft: LinkBotDraft?) -> [LinkHarness]
     func create(_ draft: LinkBotDraft) async throws -> LinkBot
     func update(_ bot: LinkBot, to draft: LinkBotDraft) async throws
@@ -24,7 +25,26 @@ import NoodleCore
     func backgroundPicture(of thread: HubThread) -> URL?
 }
 
+extension ConversationEditing {
+    func canSchedule(_ group: LinkGroup?) -> Bool {
+        schedulesGroupArchive && group?.archivedAt == nil && group?.draft.keptAs == nil
+    }
+}
+
+extension LinkGroup {
+    func extending(warning: UUID, schedule: LinkGroupArchiveSchedule) throws -> LinkGroupDraft {
+        guard draft.keptAs == nil, archivedAt == nil, archiveAt != nil, archiveWarningID == warning else {
+            throw LinkError("This group’s time limit has changed. Check Group Info.")
+        }
+        var updated = draft
+        updated.archiveSchedule = schedule
+        return updated
+    }
+}
+
 extension HubChats: ConversationEditing {
+    var schedulesGroupArchive: Bool { pairing.status?.schedulesGroupArchive == true }
+
     /// The small copy of the picture, once HubSource fetched it: a still picture's, or a dynamic one's first.
     func backgroundPicture(of thread: HubThread) -> URL? {
         guard let name = thread.background?.compactFilename, name.hasSuffix(".jpg") else { return nil }

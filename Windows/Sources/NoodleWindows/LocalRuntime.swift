@@ -134,6 +134,7 @@ import WinSDK
                                              ?? PrivateShares.temporaryKey()))
         // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
         hub.appliesSuspensions = true
+        hub.schedulesPersonalGroups = true
         hub.budgets = budgets
         // Bots nobody chose an icon for get one of Noodle's faces, once, as on the Mac.
         hub.chooseFaces = { BotFaces.faces(for: $0, avoiding: $1) }
@@ -541,6 +542,7 @@ extension LocalRuntime: ConversationActions {
 }
 
 extension LocalRuntime: ConversationEditing {
+    var schedulesGroupArchive: Bool { true }
     var bots: [LinkBot] { (try? hub.bots(for: owner)) ?? [] }
     var groups: [LinkGroup] { (try? hub.groups(for: owner)) ?? [] }
 
