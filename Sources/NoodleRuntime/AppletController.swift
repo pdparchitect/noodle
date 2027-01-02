@@ -32,35 +32,35 @@ import ProductIdentity
     @ObservationIgnored private var questionsChanged: (([AppletPermissionQuestion]) -> Void)?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var openings = 0
-    @ObservationIgnored private var snapshot = [AppletPermissionQuestion]()
+    /// The questions open now, as last read.
+    @ObservationIgnored public private(set) var permissionQuestions = [AppletPermissionQuestion]()
     @ObservationIgnored private var generation = 0
 
     public func observePermissionQuestions(_ changed: @escaping ([AppletPermissionQuestion]) -> Void) {
         questionsChanged = changed
-        changed(snapshot)
+        changed(permissionQuestions)
         watchQuestions()
     }
 
     /// Read the running companion only. A previous Applet has no such request.
     public func refreshPermissionQuestions() async {
-        guard questionsChanged != nil else { return }
         generation += 1
         let reading = generation
         let current = await answer(AppletRequest(.permissionQuestions))?.permissionQuestions ?? []
-        guard reading == generation, current != snapshot else { return }
-        snapshot = current
+        guard reading == generation, current != permissionQuestions else { return }
+        permissionQuestions = current
         questionsChanged?(current)
         if !current.isEmpty { watchQuestions() }
     }
 
     /// No polling over HubLink. Only check locally while a bot opens a noodlet or a sheet is up.
     private func watchQuestions() {
-        guard questionsChanged != nil, watching == nil else { return }
+        guard watching == nil else { return }
         watching = Task { [weak self] in
             repeat {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 await self?.refreshPermissionQuestions()
-            } while (self?.openings ?? 0) > 0 || self?.snapshot.isEmpty == false
+            } while (self?.openings ?? 0) > 0 || self?.permissionQuestions.isEmpty == false
             self?.watching = nil
         }
     }

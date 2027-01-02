@@ -1460,6 +1460,13 @@ final class NoodleStore {
                     self.runtime.notify(self.agents.filter { ids.contains($0.id) }, repository: self.repository)
                 }
                 mirror.hosting.phase = { [weak self] in self?.runtime.snapshot(for: $0).phase }
+                mirror.hosting.questions = { [weak self] in
+                    (self?.applets.permissionQuestions ?? []).map { LinkHostedQuestion(botID: $0.agentID, question: LinkNoodletPermission($0)) }
+                }
+                mirror.hosting.answerQuestion = { [weak self] in
+                    guard let self else { throw LinkError("Noodle is quitting.") }
+                    try await self.applets.answerPermission(bot: $0.botID, question: $0.question.id, allow: $0.allow)
+                }
                 // In a Hub's group, this Mac's own bots hear what the person wrote elsewhere as if written here.
                 mirror.onGroupArrivals = { [weak self] conversationID, members, messages in
                     guard let self, let group = try? self.repository.loadConversations().first(where: { $0.id == conversationID }) else { return }

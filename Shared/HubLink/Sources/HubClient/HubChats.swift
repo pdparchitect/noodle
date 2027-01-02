@@ -312,7 +312,7 @@ public enum HubThread: Equatable, Sendable {
         case .computerCreated, .surfaceOpened,
              .surfaceFailed, .surfaceControls, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
-             .hostedNote:
+             .hostedNote, .hostedDecision:
             return
         }
     }

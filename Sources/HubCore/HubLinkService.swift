@@ -799,9 +799,10 @@ import ProductIdentity
         pushedApprovals[user] = pending
         let devices = access.devices.filter { $0.user == user && $0.pushTopic != nil }
         let away = devices.filter { !isFollowing($0) }
+        let hosted = Set(bots.hostedQuestions(of: user).filter { !$0.question.macOnly }.map(\.question.id))
         Task {
             for id in pending.subtracting(known) {
-                for device in away {
+                for device in away where !hosted.contains(id) || device.showsHostedQuestions == true {
                     do { try await pushes.publish(topic: device.pushTopic!, conversation: id, unread: 1) }
                     catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription)") }
                 }
@@ -1027,8 +1028,8 @@ import ProductIdentity
             try hubBots().stop(botID, for: try user(key))
             return .done
         case .decideNoodletPermission(let bot, let question, let allow):
-            try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
-            return .done
+            return try await hubBots().decideNoodletPermission(bot: bot, question: question, allow: allow, for: try user(key))
+                ? .done : .alreadyAnswered
         case .decideApproval(let decision):
             try await hubBots().decideApproval(decision, for: try user(key))
             return .done
@@ -1131,7 +1132,7 @@ import ProductIdentity
             return .status(status(for: try paired(key)))
         case .pushTopic(let registration):
             let topic = registration.topic.flatMap { (1...128).contains($0.count) ? $0 : nil }
-            access.setPushTopic(topic, for: try paired(key))
+            access.setPushTopic(topic, showsHostedQuestions: registration.showsHostedQuestions, for: try paired(key))
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
         case .addressReader:
@@ -1466,6 +1467,15 @@ import ProductIdentity
         case .effect(let conversationID, let id, let kind, let botID):
             try bots.hostedEffect(kind, id: id, in: conversationID, botID: botID, on: device)
             return .done
+        case .questions(let open):
+            try bots.setHostedQuestions(open, on: device)
+            return .done
+        case .claimDecision(let id):
+            try bots.claimHostedDecision(id, on: device)
+            return .done
+        case .decided(let id, let outcome):
+            bots.hostedDecided(id, outcome, on: device)
+            return .done
         }
     }
 
@@ -1686,6 +1696,7 @@ import ProductIdentity
         #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
+        result.takesHostedQuestions = !access.isPersonal && bots != nil
         result.schedulesGroupArchive = bots?.schedulesGroupArchive == true
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
