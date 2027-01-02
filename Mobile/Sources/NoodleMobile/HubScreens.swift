@@ -1171,6 +1171,9 @@ struct SettingsView: View {
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
     @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
     private var buttons = NoodletButtonPreferences()
+    #if NOODLE_KEYBOARD_TRIAL
+    @AppStorage(PinnedChat.key) private var pinnedChat = false
+    #endif
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
     @State private var downloaded: Int64?
@@ -1187,6 +1190,7 @@ struct SettingsView: View {
                 NavigationLink("Dictation Trial") { DictationSetup() }
                 NavigationLink("Chat Trial") { ChatTrial() }
                 VideoTrialPicker()
+                Toggle("New Chat Scrolling", isOn: $pinnedChat)
                 #endif
                 Section {
                     Picker("Layout", selection: $listStyle) {

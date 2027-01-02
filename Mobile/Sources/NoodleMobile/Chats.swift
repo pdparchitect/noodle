@@ -4449,6 +4449,9 @@ struct ChatView: View {
     let chats: HubChats
     let threadID: UUID
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
+    #if NOODLE_KEYBOARD_TRIAL
+    @AppStorage(PinnedChat.key) private var pinnedChat = false
+    #endif
     @State private var previewing: PreviewedLink?
     @State private var draft = ""
     @State private var caret = 0
@@ -4531,7 +4534,44 @@ struct ChatView: View {
         let liveCard = call == nil ? nil : messages.last { $0.call != nil && $0.call?.endedAt == nil }?.id
         let blocks = CallLayout.blocks(in: messages, live: liveCard.map { ($0, call?.lines ?? []) })
         // In parts, which the compiler checks in reasonable time.
-        let conversation = ScrollView {
+        func row(_ message: LinkMessage, at index: Int) -> some View {
+            VStack(spacing: Bubble.rowSpacing) {
+                // Part of the message's row, so a row kept in place by ID keeps its time with it.
+                if let caption = TranscriptTimestamp.caption(for: message.createdAt,
+                                                             after: index > 0 ? messages[index - 1].createdAt : nil) {
+                    Text(caption)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
+                }
+                // Written from one of the bot's tasks.
+                if let task = message.task {
+                    Label(task.title, systemImage: "checklist")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: message.author == .you ? .trailing : .leading)
+                }
+                if let record = message.call {
+                    CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
+                } else {
+                    Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
+                           avatar: HubChats.authorAvatar(avatars[message.id]) { chats.agent($0) ?? chats.hostedBot($0) },
+                           besideAvatars: thread.group != nil,
+                           delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
+                           sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
+                }
+                // What was said on a call after this message and before the next.
+                if let block = blocks[message.id] { CallBlockRow(name: thread.name, block: block) }
+            }
+            .background {
+                if message.id == landedOn {
+                    RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.16))
+                }
+            }
+        }
+        let scrolling = ScrollView {
             LazyVStack(spacing: Bubble.rowSpacing) {
                 // Reaching the top loads the page before.
                 if chats.hasEarlier(thread) {
@@ -4540,41 +4580,7 @@ struct ChatView: View {
                 }
                 // Indices give each row the message before it, which decides whether its time shows.
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    VStack(spacing: Bubble.rowSpacing) {
-                        // Part of the message's row, so a row kept in place by ID keeps its time with it.
-                        if let caption = TranscriptTimestamp.caption(for: message.createdAt,
-                                                                     after: index > 0 ? messages[index - 1].createdAt : nil) {
-                            Text(caption)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 6)
-                        }
-                        // Written from one of the bot's tasks.
-                        if let task = message.task {
-                            Label(task.title, systemImage: "checklist")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: message.author == .you ? .trailing : .leading)
-                        }
-                        if let record = message.call {
-                            CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
-                        } else {
-                            Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
-                                   avatar: HubChats.authorAvatar(avatars[message.id]) { chats.agent($0) ?? chats.hostedBot($0) },
-                                   besideAvatars: thread.group != nil,
-                                   delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
-                                   sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
-                        }
-                        // What was said on a call after this message and before the next.
-                        if let block = blocks[message.id] { CallBlockRow(name: thread.name, block: block) }
-                    }
-                    .background {
-                        if message.id == landedOn {
-                            RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.16))
-                        }
-                    }
+                    row(message, at: index)
                     // Keep each scroll target as wide as the viewport. Padding the target layout itself
                     // lets a programmatic scroll adopt its 12-point horizontal origin until the next drag.
                     .padding(.horizontal, 12)
@@ -4593,6 +4599,33 @@ struct ChatView: View {
             .padding(.vertical, 8)
         }
         .modifier(ConversationScrolling(latest: messages.last, landing: landedOn))
+        #if NOODLE_KEYBOARD_TRIAL
+        let questions = thread.bot.flatMap { $0.owner == nil && chats.isConnected && chats.offersNoodlets ? $0.permissionQuestions : nil } ?? []
+        let indices = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let loading = chats.hasEarlier(thread) ? thread.id : nil
+        let list = Group {
+            if pinnedChat {
+                PinnedConversation(ids: (loading.map { [$0] } ?? []) + messages.map(\.id) + questions.map(\.id), loading: loading,
+                                   latest: messages.last, landing: landedOn, spacing: Bubble.rowSpacing) { id in
+                    if let index = indices[id] {
+                        row(messages[index], at: index).padding(.horizontal, 12)
+                    } else if let bot = thread.bot, let question = questions.first(where: { $0.id == id }) {
+                        NoodletPermissionCard(chats: chats, botID: bot.id, question: question)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .task(id: messages.first?.id) { try? await chats.loadEarlier(thread) }
+                    }
+                }
+            } else {
+                scrolling
+            }
+        }
+        #else
+        let list = scrolling
+        #endif
+        let conversation = list
         .scrollDismissesKeyboard(.interactively)
         // Opened at a message, as from a task: earlier pages load until it is here, then it shows, tinted for a moment.
         // One no longer in the conversation leaves it at the end.
