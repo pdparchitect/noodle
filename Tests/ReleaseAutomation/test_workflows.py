@@ -986,10 +986,16 @@ class ScopeGateTests(unittest.TestCase):
             self.assertNotIn('continue-on-error', job)
             self.assertNotIn('environment', job)
             self.assertNotIn('secrets.', json.dumps(job))
-            self.assertEqual(job['steps'], [
+            steps = [
                 {'uses': 'actions/checkout@v6', 'with': {'persist-credentials': False}},
                 {'run': f'bash scripts/compile-incubator-app.sh {app.title()}'},
-            ])
+            ]
+            if app == 'pion':
+                # Until the versions it chose are committed (#869).
+                steps.append({'uses': 'actions/upload-artifact@v6', 'with': {
+                    'name': 'pion-workspace-packages', 'if-no-files-found': 'warn',
+                    'path': 'Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved'}})
+            self.assertEqual(job['steps'], steps)
         compile_app = (ROOT / 'scripts/compile-incubator-app.sh').read_text()
         for flag in ['TUIST_COMPILE_ONLY=true', 'build_scheme "$app" build', '-configuration Debug', 'ARCHS=arm64',
                      'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',

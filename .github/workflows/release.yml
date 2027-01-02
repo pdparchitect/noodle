@@ -618,6 +618,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/compile-incubator-app.sh Pion
+      # The package versions this build chose, to commit as Rook's are. Goes once they are (#869).
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pion-workspace-packages
+          path: Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          if-no-files-found: warn
 
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
