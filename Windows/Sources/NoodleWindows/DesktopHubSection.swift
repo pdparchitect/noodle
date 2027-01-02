@@ -84,7 +84,8 @@ import WinUI
             case .failed(let reason):
                 status.text = "Couldn’t start hosting. \(reason) Turn this off and on to retry."
             case .listening(let port):
-                status.text = "\(service.hubName) is listening on UDP port \(port). Keep Noodle open and this PC awake."
+                let listening = service.shortPortNotice ?? "\(service.hubName) is listening on UDP port \(port)."
+                status.text = "\(listening) Keep Noodle open and this PC awake."
                 actions.visibility = .visible
             }
             for device in host.access.devices { devices.children.append(row(device, on: service)) }
