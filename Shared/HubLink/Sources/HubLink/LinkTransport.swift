@@ -283,30 +283,53 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
         guard listener == nil else { throw LinkError("Stop the listener before changing its binding.") }
         guard host == nil || LinkNetwork.canonicalIP(host!) != nil else { throw LinkError("The binding must be a numeric IP address.") }
         parameters.requiredLocalEndpoint = host.map { .hostPort(host: NWEndpoint.Host($0), port: requestedPort) }
+        // Without it, macOS refuses the same port on a second address, as on 127.0.0.1 and ::1, which a Mac Server opens by
+        // default. An address that is taken is still refused.
+        parameters.allowLocalEndpointReuse = host != nil
     }
 
     public func start() async throws {
         do {
             // An explicit endpoint already supplies its port. Network.framework rejects a second fixed port.
             let port = parameters.requiredLocalEndpoint == nil ? requestedPort : .any
+            if port != .any { try await Self.refuseIfHeld(port) }
             let listener = try NWListener(using: parameters, on: port)
             self.listener = listener
             listener.newConnectionHandler = { [weak self] stream in self?.accept(stream) }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let once = Once()
-                listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready: once.run { continuation.resume() }
-                    case .failed(let error): once.run { continuation.resume(throwing: error) }
-                    case .waiting(let error): once.run { continuation.resume(throwing: error) }
-                    case .cancelled: once.run { continuation.resume(throwing: LinkError("The Hub stopped listening.")) }
-                    default: break
-                    }
-                }
-                listener.start(queue: LinkQUIC.queue)
-            }
+            try await Self.ready(listener)
         } catch NWError.posix(.EADDRINUSE) {
             throw LinkListenError.addressInUse
+        }
+    }
+
+    /// Network.framework opens all addresses beside one whose listener shares the port, as a Mac Server's do, and that one
+    /// then keeps what is meant for this. A listener tried on each address is refused by one that is there, and not by the
+    /// connections of a Hub just quit, which are still closing.
+    private static func refuseIfHeld(_ port: NWEndpoint.Port) async throws {
+        for host in Set(LinkInterfaceAddress.system().map(\.address)).union(["127.0.0.1", "::1"]) {
+            let parameters = NWParameters.udp
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: port)
+            parameters.allowLocalEndpointReuse = true
+            guard let probe = try? NWListener(using: parameters, on: .any) else { continue }
+            probe.newConnectionHandler = { $0.cancel() }
+            defer { probe.cancel() }
+            do { try await ready(probe) } catch NWError.posix(.EADDRINUSE) { throw LinkListenError.addressInUse } catch {}
+        }
+    }
+
+    private static func ready(_ listener: NWListener) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let once = Once()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: once.run { continuation.resume() }
+                case .failed(let error): once.run { continuation.resume(throwing: error) }
+                case .waiting(let error): once.run { continuation.resume(throwing: error) }
+                case .cancelled: once.run { continuation.resume(throwing: LinkError("The Hub stopped listening.")) }
+                default: break
+                }
+            }
+            listener.start(queue: LinkQUIC.queue)
         }
     }
 

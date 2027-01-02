@@ -5,6 +5,7 @@
 ### Fixed
 
 - A noodlet someone shared shows the picture its author gave it.
+- On a Mac, the server starts without a `network` section in noodled.yaml. It stopped with “The local address and port are already in use.”
 
 ## [0.31.0] - 2027-01-02
 
