@@ -21,6 +21,10 @@ struct PaletteItem {
     var run: @MainActor () -> Void
     /// Sends a message typed after its name, for a bot or group.
     var send: (@MainActor (String) -> Void)?
+    /// Not listed, but its name still keeps a message from going to another whose name it starts with.
+    var isLeftOut = false
+    /// Choosing it sends the message typed and opens nothing.
+    var sendsOnly = false
 
     /// A command, acting on `target` when it names one, which it is then found by too.
     static func command(_ title: String, glyph: String, on target: String? = nil, shortcut: NoodleShortcut? = nil,
@@ -86,21 +90,24 @@ struct PaletteItem {
     }
 
     var entry: CommandPaletteEntry<String> {
-        CommandPaletteEntry(id: id, kind: kind, title: title, keywords: keywords, takesMessages: send != nil)
+        CommandPaletteEntry(id: id, kind: kind, title: title, keywords: keywords, takesMessages: send != nil && !isLeftOut)
     }
 
-    /// The items `text` finds, best first.
-    static func results(_ items: [Self], for text: String) -> [Self] {
+    /// The items `text` finds, best first. With a message, choosing one opens it as well, unless the caller only sends.
+    static func results(_ items: [Self], for text: String, opensAfterSending: Bool = true) -> [Self] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let entries = items.map(\.entry)
         guard let message = CommandPalette.message(in: text, to: entries) else {
-            return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+            return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }.filter { !$0.isLeftOut }
         }
-        // Choosing one opens it, as without a message, and sends it.
         return message.recipients.compactMap { byID[$0.id] }.map { item in
             var row = item
             row.detail = "Send “\(message.body)”"
-            row.run = { item.run(); item.send?(message.body) }
+            row.sendsOnly = !opensAfterSending
+            row.run = {
+                if opensAfterSending { item.run() }
+                item.send?(message.body)
+            }
             return row
         }
     }
@@ -131,88 +138,129 @@ struct PaletteSelection {
     }
 }
 
-/// The palette over a window: a search field over what it finds, in a dialog, as Windows apps search their commands.
-/// The arrow keys move through the list, Enter chooses and Escape closes. A command runs once the palette has gone,
-/// so one that opens a dialog can.
+/// The palette over a window, in a dialog, as Windows apps search their commands. A command runs once the palette has
+/// gone, so one that opens a dialog can.
 @MainActor enum CommandPaletteDialog {
     static func show(_ items: [PaletteItem], over root: UIElement) async {
-        let dialog = Dialog.load(markup, over: root)
-        let field: TextBox = Xaml.find(dialog, "Field")
-        let list: ListView = Xaml.find(dialog, "Results")
-        let empty: TextBlock = Xaml.find(dialog, "Empty")
-        let hint: TextBlock = Xaml.find(dialog, "Hint")
-        var shown: [PaletteItem] = [], chosen: PaletteItem?
-        var selection = PaletteSelection(), composing = false
-        func completion() -> CommandPalette.Completion? {
-            let index = Int(list.selectedIndex)
-            guard field.focusState != .unfocused, shown.indices.contains(index) else { return nil }
-            return PaletteSelection.completion(field.text, for: shown[index], caret: field.selectionStart,
-                                               length: field.selectionLength, composing: composing)
-        }
-        func suggest() {
-            let offer = completion()
-            hint.visibility = offer == nil ? .collapsed : .visible
-            try? AutomationProperties.setHelpText(field, offer.map { "Tab to complete as \($0.replacement)" } ?? "")
-        }
-        func choose(_ index: Int) {
-            guard shown.indices.contains(index) else { return }
-            chosen = shown[index]
-            try? dialog.hide()
-        }
-        func fill() {
-            shown = PaletteItem.results(items, for: field.text)
-            list.items.clear()
-            for (index, item) in shown.enumerated() {
-                let row = self.row(item)
-                row.tapped.addHandler { _, _ in MainActor.assumeIsolated { choose(index) } }
-                list.items.append(row)
-            }
-            list.selectedIndex = selection.index(in: shown, for: field.text)
-            if let item = list.selectedItem { try? list.scrollIntoView(item) }
-            suggest()
-            empty.visibility = shown.isEmpty ? .visible : .collapsed
-        }
-        field.textChanged.addHandler { _, _ in MainActor.assumeIsolated { fill() } }
-        field.selectionChanged.addHandler { _, _ in MainActor.assumeIsolated { suggest() } }
-        field.gotFocus.addHandler { _, _ in MainActor.assumeIsolated { suggest() } }
-        field.lostFocus.addHandler { _, _ in MainActor.assumeIsolated { suggest() } }
-        field.textCompositionStarted.addHandler { _, _ in MainActor.assumeIsolated { composing = true; suggest() } }
-        field.textCompositionEnded.addHandler { _, _ in MainActor.assumeIsolated { composing = false; suggest() } }
-        field.previewKeyDown.addHandler { _, args in
-            MainActor.assumeIsolated {
-                guard let args, !composing else { return }
-                switch args.key.rawValue {
-                case 0x09:
-                    let key = Shortcuts.pressed(args.key.rawValue)
-                    guard !key.shift, !key.control, !key.alt, let offer = completion() else { return }
-                    args.handled = true
-                    selection.accept(offer, for: shown[Int(list.selectedIndex)])
-                    try? field.selectAll()
-                    field.selectedText = offer.replacement
-                    field.selectionStart = Int32(offer.replacement.utf16.count)
-                    field.selectionLength = 0
-                case 0x26, 0x28:
-                    args.handled = true
-                    guard !shown.isEmpty else { return }
-                    let step: Int32 = args.key.rawValue == 0x26 ? -1 : 1
-                    list.selectedIndex = min(max(list.selectedIndex + step, 0), Int32(shown.count - 1))
-                    selection.move(to: shown[Int(list.selectedIndex)])
-                    suggest()
-                    if let item = list.selectedItem { try? list.scrollIntoView(item) }
-                case 0x0D:
-                    args.handled = true
-                    choose(Int(list.selectedIndex))
-                case 0x1B:
-                    args.handled = true
-                    try? dialog.hide()
-                default: break
-                }
-            }
-        }
-        dialog.opened.addHandler { _, _ in MainActor.assumeIsolated { _ = try? field.focus(.programmatic) } }
-        fill()
+        let dialog = Dialog.load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource DefaultContentDialogStyle}"/>
+        """, over: root)
+        let panel = PalettePanel()
+        panel.root.width = 500
+        dialog.content = panel.root
+        var chosen: PaletteItem?
+        panel.chose = { chosen = $0; try? dialog.hide() }
+        panel.cancelled = { try? dialog.hide() }
+        dialog.opened.addHandler { _, _ in MainActor.assumeIsolated { panel.focus() } }
+        panel.show(items)
         _ = await Dialog.show(dialog)
         chosen?.run()
+    }
+}
+
+/// A search field over what it finds, for the palette and the quick launcher. The arrow keys move through the list, Enter
+/// chooses, Tab finishes a name and Escape cancels.
+@MainActor final class PalettePanel {
+    let root: Grid
+    var chose: ((PaletteItem) -> Void)?
+    var cancelled: (() -> Void)?
+    private let field: TextBox, list: ListView, empty: TextBlock, hint: TextBlock
+    private let opensAfterSending: Bool
+    private var items: [PaletteItem] = [], shown: [PaletteItem] = []
+    private var selection = PaletteSelection(), composing = false
+
+    init(opensAfterSending: Bool = true) {
+        self.opensAfterSending = opensAfterSending
+        root = Xaml.load(Self.markup) as! Grid
+        field = Xaml.find(root, "Field")
+        list = Xaml.find(root, "Results")
+        empty = Xaml.find(root, "Empty")
+        hint = Xaml.find(root, "Hint")
+        field.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.fill() } }
+        field.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.suggest() } }
+        field.gotFocus.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.suggest() } }
+        field.lostFocus.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.suggest() } }
+        field.textCompositionStarted.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.compose(true) } }
+        field.textCompositionEnded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.compose(false) } }
+        field.previewKeyDown.addHandler { [weak self] _, args in MainActor.assumeIsolated { self?.pressed(args) } }
+    }
+
+    /// Starts over with these, and nothing typed.
+    func show(_ items: [PaletteItem]) {
+        self.items = items
+        selection = PaletteSelection()
+        composing = false
+        if !field.text.isEmpty { field.text = "" }
+        fill()
+    }
+
+    func focus() { _ = try? field.focus(.programmatic) }
+
+    private func compose(_ composing: Bool) {
+        self.composing = composing
+        suggest()
+    }
+
+    private func completion() -> CommandPalette.Completion? {
+        let index = Int(list.selectedIndex)
+        guard field.focusState != .unfocused, shown.indices.contains(index) else { return nil }
+        return PaletteSelection.completion(field.text, for: shown[index], caret: field.selectionStart,
+                                           length: field.selectionLength, composing: composing)
+    }
+
+    private func suggest() {
+        let offer = completion()
+        hint.visibility = offer == nil ? .collapsed : .visible
+        try? AutomationProperties.setHelpText(field, offer.map { "Tab to complete as \($0.replacement)" } ?? "")
+    }
+
+    private func choose(_ index: Int) {
+        guard shown.indices.contains(index) else { return }
+        chose?(shown[index])
+    }
+
+    private func fill() {
+        shown = PaletteItem.results(items, for: field.text, opensAfterSending: opensAfterSending)
+        list.items.clear()
+        for (index, item) in shown.enumerated() {
+            let row = Self.row(item)
+            row.tapped.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choose(index) } }
+            list.items.append(row)
+        }
+        list.selectedIndex = selection.index(in: shown, for: field.text)
+        if let item = list.selectedItem { try? list.scrollIntoView(item) }
+        suggest()
+        empty.visibility = shown.isEmpty ? .visible : .collapsed
+    }
+
+    private func pressed(_ args: KeyRoutedEventArgs?) {
+        guard let args, !composing else { return }
+        switch args.key.rawValue {
+        case 0x09:
+            let key = Shortcuts.pressed(args.key.rawValue)
+            guard !key.shift, !key.control, !key.alt, let offer = completion() else { return }
+            args.handled = true
+            selection.accept(offer, for: shown[Int(list.selectedIndex)])
+            try? field.selectAll()
+            field.selectedText = offer.replacement
+            field.selectionStart = Int32(offer.replacement.utf16.count)
+            field.selectionLength = 0
+        case 0x26, 0x28:
+            args.handled = true
+            guard !shown.isEmpty else { return }
+            let step: Int32 = args.key.rawValue == 0x26 ? -1 : 1
+            list.selectedIndex = min(max(list.selectedIndex + step, 0), Int32(shown.count - 1))
+            selection.move(to: shown[Int(list.selectedIndex)])
+            suggest()
+            if let item = list.selectedItem { try? list.scrollIntoView(item) }
+        case 0x0D:
+            args.handled = true
+            choose(Int(list.selectedIndex))
+        case 0x1B:
+            args.handled = true
+            cancelled?()
+        default: break
+        }
     }
 
     private static func row(_ item: PaletteItem) -> Grid {
@@ -249,20 +297,18 @@ struct PaletteSelection {
     }
 
     private static let markup = """
-    <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource DefaultContentDialogStyle}">
-      <Grid Width="500" RowSpacing="8">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="360"/></Grid.RowDefinitions>
-        <Grid ColumnSpacing="12">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBox x:Name="Field" PlaceholderText="Search" AutomationProperties.Name="Command Palette"/>
-          <TextBlock x:Name="Hint" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center" Text="Tab to complete"
-                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
-        </Grid>
-        <ListView x:Name="Results" Grid.Row="1" SelectionMode="Single" IsTabStop="False"/>
-        <TextBlock x:Name="Empty" Grid.Row="1" Text="No Results" HorizontalAlignment="Center" VerticalAlignment="Center"
-                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" RowSpacing="8">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="360"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="Field" PlaceholderText="Search" AutomationProperties.Name="Command Palette"/>
+        <TextBlock x:Name="Hint" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center" Text="Tab to complete"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
       </Grid>
-    </ContentDialog>
+      <ListView x:Name="Results" Grid.Row="1" SelectionMode="Single" IsTabStop="False"/>
+      <TextBlock x:Name="Empty" Grid.Row="1" Text="No Results" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </Grid>
     """
 }
