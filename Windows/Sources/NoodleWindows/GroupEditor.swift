@@ -26,7 +26,9 @@ import WinUI
         return format
     }
 
+    // Never inlined: within `run` it crashes the optimiser of Swift 6.4.1 in release builds.
     /// An untouched deadline keeps its exact seconds when editing the group.
+    @inline(never)
     static func schedule(_ index: Int32, text: String, original: Date?, format: DateFormatter) throws -> LinkGroupArchiveSchedule? {
         var choice = GroupArchiveChoice(original)
         switch index {
