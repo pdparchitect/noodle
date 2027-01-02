@@ -82,6 +82,8 @@ private struct SidebarList: View {
     @AppStorage(TaskListFilter.key) private var taskFilter = TaskListFilter.standard
     @AppStorage(SidebarTools.key) private var showsTools = false
     @AppStorage(SidebarLibrary.key) private var showsLibrary = false
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
+    @State private var showsSuspended = false
     @Binding var kickRequest: AgentKickRequest?
     @Binding var newSessionAgent: AgentRecord?
     /// The pinned noodlet, computer or browser the arrow keys reached, which Return opens; a click opens it at once.
@@ -93,7 +95,7 @@ private struct SidebarList: View {
         @Bindable var store = store
 
         let showsIcons = ConversationListStyle(rawValue: style) == .icons
-        let sections = store.sidebarSections(ConversationOrder(rawValue: conversationOrder) ?? .standard)
+        let sections = store.sidebarSections(ConversationOrder(rawValue: conversationOrder) ?? .standard, hidesSuspended: hidesSuspended)
         Group {
             if let search = store.sidebarSearch {
                 searchResults(search)
@@ -107,6 +109,7 @@ private struct SidebarList: View {
                         section("Unread", sections.unread, icons: true)
                         section("Bots", sections.bots, icons: true)
                         section("Groups", sections.groups, icons: true)
+                        suspended(sections.suspended, icons: true)
                         if showsLibrary { SidebarLibrary(inList: false) }
                         if showsTools { SidebarTools(controller: store.connectionsController, inList: false, open: showTool) }
                     }
@@ -121,6 +124,7 @@ private struct SidebarList: View {
                     section("Unread", sections.unread, icons: false)
                     section("Bots", sections.bots, icons: false)
                     section("Groups", sections.groups, icons: false)
+                    suspended(sections.suspended, icons: false)
                     if showsLibrary { SidebarLibrary(inList: true) }
                     if showsTools { SidebarTools(controller: store.connectionsController, inList: true, open: showTool) }
                 }
@@ -227,6 +231,23 @@ private struct SidebarList: View {
             SidebarSection(title: title, icons: icons) {
                 ForEach(conversations) { conversationItem($0, icons: icons) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func suspended(_ conversations: [BotConversation], icons: Bool) -> some View {
+        if !conversations.isEmpty {
+            // Open while it holds the conversation shown.
+            let holdsSelection = conversations.contains { $0.id == store.selectedConversationID }
+            DisclosureGroup("Suspended (\(conversations.count))", isExpanded: Binding(
+                get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 })) {
+                if icons {
+                    ConversationIconGrid { ForEach(conversations) { conversationItem($0, icons: true) } }.padding(.vertical, 4)
+                } else {
+                    ForEach(conversations) { conversationItem($0, icons: false) }
+                }
+            }
+            .foregroundStyle(.secondary)
         }
     }
 

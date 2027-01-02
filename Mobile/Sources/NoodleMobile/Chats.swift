@@ -1326,6 +1326,12 @@ enum WidgetLibraryState {
         conversationRevisions[conversationID]?.value &+= 1
     }
 
+    /// Whether it waits for someone to unsuspend it: a suspended bot's conversation, or a group whose bots all are.
+    func isSuspendedIndefinitely(_ thread: HubThread) -> Bool {
+        if let bot = thread.bot { return bot.isSuspendedIndefinitely }
+        return thread.group.map { SuspendedChats.allSuspended(in: $0, members: members(of: $0)) } ?? false
+    }
+
     /// The group's bots this phone knows, in the group's order, those one of the user's devices runs among them.
     func members(of group: LinkGroup) -> [LinkBot] { group.draft.botIDs.compactMap { agent($0) ?? hostedBot($0) } }
 
@@ -2389,6 +2395,8 @@ struct AgentsView: View {
     @AppStorage(ConversationOrder.key) private var conversationOrder = ConversationOrder.standard.rawValue
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
+    @AppStorage(SuspendedChats.key) private var hidesSuspended = false
+    @State private var showsSuspended = false
     /// The spaces the person made, kept on this phone.
     private let spaceList = SpaceList.phone
     /// Carries them to the person's other devices through iCloud.
@@ -2643,6 +2651,8 @@ struct AgentsView: View {
         var pinned: [HomePin<Row>] = []
         var unread: [Row] = []
         var rest: [Row] = []
+        /// Out of the way at the end, while the person hides them.
+        var suspended: [Row] = []
 
         var searching: Bool { search != nil }
         /// Top to bottom, as Next and Previous Conversation go through them.
@@ -2663,11 +2673,17 @@ struct AgentsView: View {
             return listing
         }
         // As in Messages: pins in circles above the rest.
+        let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
+        let isUnread = { (row: Row) in row.chats.countsAsUnread(row.thread) }
+        // A new message brings one back, also in a muted group.
+        let isHidden = { [hidesSuspended] (row: Row) in
+            SuspendedChats.hides(row.chats.isSuspendedIndefinitely(row.thread), enabled: hidesSuspended, unread: row.chats.isUnread(row.thread))
+        }
+        listing.suspended = order.arranged(rows.filter(isHidden), isUnread: isUnread)
+        let rows = rows.filter { !isHidden($0) }
         listing.pinned = pinned(rows)
         let isPinned = isPinned
         let others = rows.filter { !isPinned($0) }
-        let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
-        let isUnread = { (row: Row) in row.chats.countsAsUnread(row.thread) }
         let unread = order.unread(others, isUnread: isUnread)
         listing.unread = unread
         listing.rest = order.arranged(others.filter { row in !unread.contains { $0.id == row.id } }, isUnread: isUnread)
@@ -2782,6 +2798,14 @@ struct AgentsView: View {
                             iconSection("Unread", unread)
                             iconSection("Others", rest)
                         }
+                        if !listing.suspended.isEmpty {
+                            suspendedGroup(listing.suspended) {
+                                ConversationIconGrid { ForEach(listing.suspended) { icon($0) } }.padding(.vertical, 4)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.top, 12)
+                        }
                         if !libraryShelves.isEmpty || !waiting.isEmpty {
                             iconTitle("Library")
                             LibraryProgress(hubs: waiting)
@@ -2836,6 +2860,7 @@ struct AgentsView: View {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
                     }
+                    if !listing.suspended.isEmpty { suspendedGroup(listing.suspended) { agentRows(listing.suspended) } }
                     if !libraryShelves.isEmpty || !waiting.isEmpty {
                         Section("Library") {
                             LibraryProgress(hubs: waiting)
@@ -3269,6 +3294,14 @@ struct AgentsView: View {
         if tasks.count > collapsed {
             Button(showsAllTasks ? "Show Fewer" : "Show All \(tasks.count)") { showsAllTasks.toggle() }
         }
+    }
+
+    private func suspendedGroup(_ rows: [Row], @ViewBuilder content: @escaping () -> some View) -> some View {
+        // Open while it holds the conversation shown beside the list.
+        let holdsSelection = layout == .split && rows.contains { $0.id == navigation.selection }
+        return DisclosureGroup("Suspended (\(rows.count))", isExpanded: Binding(
+            get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 }), content: content)
+            .foregroundStyle(.secondary)
     }
 
     private func agentRows(_ rows: [Row]) -> some View {
