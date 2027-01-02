@@ -6,6 +6,7 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -37,6 +38,7 @@ class Manifest(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'requires swiftc')
 class UpdateNoticeTests(unittest.TestCase):
     def test_loopback_fetch_and_cross_process_cache(self):
         source = ROOT / "Terminal/Sources/TerminalCore/UpdateNotice.swift"

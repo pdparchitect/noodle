@@ -2,6 +2,7 @@
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 AUTOMATION = 'com.apple.security.automation.apple-events'
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'requires swiftc')
 class LocalMacHelperVerificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
