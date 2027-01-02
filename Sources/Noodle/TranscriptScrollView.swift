@@ -378,6 +378,7 @@ struct TranscriptScrollView<Content: View>: View {
                 try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
+            print("[951] cure \(UInt(bitPattern: ObjectIdentifier(viewportRecorder).hashValue) % 9973) try \(tries): blank=\(isBlank) atBottom=\(viewportRecorder.viewport.isAtBottom) rowsEnd=\(viewportRecorder.endOfRows ?? -1) of \(viewportRecorder.contentHeight) offset=\(viewportRecorder.viewport.offset)")
             // On macOS 26 no move helps where the stack counted rows twice, only another width.
             if tries % 3 == 2 { measuresAnew.toggle() }
             position.scrollTo(y: max(0, viewportRecorder.viewport.offset - distances[tries % distances.count]))
@@ -389,6 +390,7 @@ struct TranscriptScrollView<Content: View>: View {
             // The rows built again can grow once more, or be lost once more.
             for _ in 0..<5 where isAtEndOfRows { try? await Task.sleep(for: .milliseconds(200)) }
         }
+        print("[951] cure \(UInt(bitPattern: ObjectIdentifier(viewportRecorder).hashValue) % 9973) ended after \(tries): right=\(isAtEndOfRows) blank=\(isBlank) atBottom=\(viewportRecorder.viewport.isAtBottom) rowsEnd=\(viewportRecorder.endOfRows ?? -1) of \(viewportRecorder.contentHeight)")
         viewportRecorder.failedAt = isAtEndOfRows ? nil : viewportRecorder.contentHeight
         if mayReturnToEnd, !viewportRecorder.viewport.isAtBottom { scroll(to: .bottom, at: .bottom) }
     }
