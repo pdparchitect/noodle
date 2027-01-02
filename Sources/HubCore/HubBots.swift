@@ -1709,7 +1709,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             runtime.sendToVoiceCall(agentID: call.agentID, VoiceCallDocumentation.typedMessage(
                 body: body, attachmentNames: attachmentIDs.compactMap { files[$0]?.originalFilename }))
         }
-        checkForChanges()
+        expireOwnerAway()
+        // A send already knows its conversation and recipients. Leave unrelated chats to the regular poll.
+        let read = Self.read(conversation, from: repository, transcript: transcripts[conversationID],
+                             effectsChanged: effectsChanged[conversationID])
+        let changes = applyConversationReads([(conversation, user.id, read)])
+        changes.bots.forEach { onChange?($0, .botsChanged) }
+        changes.groups.forEach { onChange?($0, .groupsChanged) }
+        wake(changes.woken, among: bots)
         return linkMessage(message, files: files)
     }
 
@@ -2301,7 +2308,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
         }.value
         guard checks == self.checks else { return }
-        apply(agents: agents, conversations: conversations, reads: reads)
+        // A send can publish a newer transcript while this read is off the main actor.
+        // Discard only that stale result so sustained traffic never starves the other chats.
+        let current = reads.filter { conversation, _, _ in
+            let before = transcripts[conversation.id], after = self.transcripts[conversation.id]
+            return before?.size == after?.size && before?.modified == after?.modified
+        }
+        apply(agents: agents, conversations: conversations, reads: current)
     }
 
     private func owned(_ conversations: [BotConversation], among agents: [AgentRecord]) -> [(BotConversation, UUID)] {
@@ -2353,13 +2366,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return read
     }
 
-    private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
-        checks += 1
-        if Date() >= nextToolExpiryCheck {
-            nextToolExpiryCheck = Date().addingTimeInterval(5)
-            reconcileToolRequests(agents)
-        }
-        var regrouped: Set<UUID> = [], woken: Set<UUID> = [], availabilityChanged: Set<UUID> = []
+    private func applyConversationReads(_ reads: [(BotConversation, UUID, ConversationRead)])
+        -> (bots: Set<UUID>, groups: Set<UUID>, woken: Set<UUID>) {
+        var regrouped: Set<UUID> = [], woken: Set<UUID> = []
         for (conversation, owner, _) in reads where conversation.kind == .group && conversation.guest == nil {
             let listing = GroupListing(conversation)
             let known = groupListings[conversation.id]
@@ -2424,7 +2433,17 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 }
             }
         }
-        var restated = relistBots
+        return (relistBots, regrouped, woken)
+    }
+
+    private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
+        checks += 1
+        if Date() >= nextToolExpiryCheck {
+            nextToolExpiryCheck = Date().addingTimeInterval(5)
+            reconcileToolRequests(agents)
+        }
+        let changes = applyConversationReads(reads)
+        var restated = changes.bots, availabilityChanged: Set<UUID> = []
         for agent in agents {
             guard let owner = access.owner(ofBot: agent.id) else { continue }
             let phase = self.phase(of: agent)
@@ -2461,8 +2480,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             checkGroupArchives(agents: agents, conversations: conversations)
         }
         restated.forEach { onChange?($0, .botsChanged) }
-        regrouped.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
-        wake(woken, among: agents)
+        changes.groups.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
+        wake(changes.woken, among: agents)
         noteUnavailable(among: agents)
         noteLocations(among: agents)
     }
@@ -3080,7 +3099,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private func ownedConversation(_ id: UUID, by user: HubUser) throws -> (conversation: BotConversation, bots: [AgentRecord]) {
         let agents = try repository.loadAgents()
-        guard let conversation = try repository.loadConversations().first(where: { $0.id == id }),
+        guard let conversation = try? repository.loadConversation(id: id),
               isReadable(conversation, by: user, among: agents) else {
             throw LinkError("There is no such conversation.")
         }

@@ -1431,7 +1431,7 @@ public struct WorkspaceRepository: Sendable {
     }
 
     /// One conversation, without reading the others.
-    func loadConversation(id: UUID) throws -> BotConversation {
+    package func loadConversation(id: UUID) throws -> BotConversation {
         let file = conversationDirectory(id: id).appendingPathComponent("conversation.json")
         guard FileManager.default.fileExists(atPath: file.path) else { throw WorkspaceError.missingConversation(id) }
         let conversation = try read(BotConversation.self, from: file)
@@ -2376,9 +2376,7 @@ public struct WorkspaceRepository: Sendable {
         interrupt: Bool = false
     ) throws -> ChatMessage {
         let text = try validatedName(body)
-        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
-            throw WorkspaceError.missingConversation(conversationID)
-        }
+        let conversation = try loadConversation(id: conversationID)
         try requireActive(conversation)
         var message = ChatMessage(
             id: id,
