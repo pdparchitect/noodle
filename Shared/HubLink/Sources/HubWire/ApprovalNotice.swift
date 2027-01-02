@@ -8,24 +8,34 @@ import Foundation
 public struct ApprovalNotice: Equatable, Sendable {
     /// The tool and its service, each value of the input under its name on a line of its own, then the bot's reason, as the
     /// bot's words. It names the tool itself, as a notification cuts its title and subtitle short without a sign.
+    /// Without Approve, `openText`.
     public let text: String
+    /// What to show where Approve is left to the app, as also when a device finds that `text` does not fit there. It says so
+    /// before the input, in the first four lines, as a closed notification may show no more.
+    public let openText: String
     public let canApprove: Bool
 
     /// A notification that has Approve shows at most this much of a call, in UTF-8, as wide characters need more room.
     static let longest = 150, mostValues = 3
-    /// Of a longer one, and of the bot's reason, this many characters are shown.
-    static let shown = 300, shownReason = 200
+    /// Of a longer one, and of the bot's reason, this many characters are shown. Of the tool and its service only so many
+    /// that they take three lines of 28 characters at most, wherever the lines break, and the next says to open it.
+    static let shown = 300, shownReason = 200, shownTool = 28, shownService = 24
 
     public init(tool: String, providerTitle: String, input: String, reason: String, botName: String) {
         let (values, isWhole) = CallText.read(input)
         let parts = [tool, providerTitle] + values.flatMap { [$0.name, $0.value] }
-        let call = (["Asks to run \(CallText.line(tool)) on \(CallText.line(providerTitle))"]
-            + values.map { "\(CallText.line($0.name)): \($0.value.isEmpty ? "(empty)" : CallText.line($0.value))" }).joined(separator: "\n")
+        func start(_ text: String, _ length: Int) -> String { text.count > length ? text.prefix(length - 1) + "…" : text }
+        let name = CallText.line(tool), service = CallText.line(providerTitle), asks = "Asks to run \(name) on \(service)"
+        let input = values.map { "\(CallText.line($0.name)): \($0.value.isEmpty ? "(empty)" : CallText.line($0.value))" }.joined(separator: "\n")
+        let call = input.isEmpty ? asks : "\(asks)\n\(input)"
         canApprove = isWhole && values.count <= Self.mostValues && call.utf8.count <= Self.longest
             && parts.allSatisfy(CallText.isPlain) && ([tool] + values.map(\.name)).allSatisfy(CallText.isName)
         let why = CallText.line(MessageSegment.notificationText(reason))
-        text = (call.count > Self.shown ? call.prefix(Self.shown) + "…\nOpen it to see all of the call." : call)
-            + (why.isEmpty ? "" : "\n\(CallText.line(botName)) says: \(why.count > Self.shownReason ? why.prefix(Self.shownReason) + "…" : why)")
+        let says = why.isEmpty ? [] : ["\(CallText.line(botName)) says: \(start(why, Self.shownReason))"]
+        openText = (["Asks to run \(start(name, Self.shownTool)) on \(start(service, Self.shownService))", "Open to see the whole call."]
+            + (input.isEmpty ? [] : [start(input, Self.shown)]) + says)
+            .joined(separator: "\n")
+        text = canApprove ? ([call] + says).joined(separator: "\n") : openText
     }
 }
 

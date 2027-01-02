@@ -46,11 +46,20 @@ final class ApprovalNoticeTests: XCTestCase {
         XCTAssertFalse(try notice(["a": String(repeating: "漢", count: room / 2)], tool: "t", service: "s").canApprove, "Wide ones")
         XCTAssertFalse(try notice([:], tool: String(repeating: "t", count: 65)).canApprove)
         XCTAssertFalse(try notice([:], service: String(repeating: "s", count: 150)).canApprove)
-        // One cut short says so, and the reason still shows.
+    }
+
+    func testOneWithoutApproveSaysSoBeforeItsInput() throws {
         let long = try notice(["a": String(repeating: "x", count: 1_000)], reason: String(repeating: "y", count: 1_000))
         XCTAssertFalse(long.canApprove)
-        XCTAssertTrue(long.text.contains("x…\nOpen it to see all of the call.\nAlfred says: yyy"))
-        XCTAssertLessThan(long.text.count, 600)
+        XCTAssertEqual(long.text, "Asks to run create_issue on Linear\nOpen to see the whole call.\na: " + String(repeating: "x", count: 296) + "…\nAlfred says: "
+            + String(repeating: "y", count: 199) + "…")
+        // In the first four lines of 28 characters, however long the names are: "Asks to run", the tool, "on" and the service.
+        let names = try notice([:], tool: String(repeating: "t", count: 64), service: String(repeating: "s", count: 100))
+        XCTAssertEqual(names.text.split(separator: "\n").map(\.count), [12 + 28 + 4 + 24, 27, 25])
+        // A device that shows less than this call needs has the same words for it.
+        let short = try notice(["title": "Weekly notes"])
+        XCTAssertTrue(short.canApprove)
+        XCTAssertEqual(short.openText, "Asks to run create_issue on Linear\nOpen to see the whole call.\ntitle: Weekly notes\nAlfred says: As you asked")
     }
 
     func testCharactersOneCannotSeeShowAsTheirNumbers() throws {
