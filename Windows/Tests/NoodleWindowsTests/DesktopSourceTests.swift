@@ -81,6 +81,16 @@ struct DesktopSourceTests {
         #expect(tone(nil) == .attention)
     }
 
+    /// Whether it still works nobody can tell while its Hub is out of reach, nor could Stop reach it.
+    @Test func aBotOfALostHubIsNotShownWorking() {
+        func thread(_ phase: LinkBotPhase) -> HubThread {
+            .bot(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Ada", provider: "codex"), createdAt: Date(), phase: phase))
+        }
+        #expect(HubSource.isWorking(thread(.working), connected: true))
+        #expect(!HubSource.isWorking(thread(.working), connected: false))
+        #expect(!HubSource.isWorking(thread(.ready), connected: true))
+    }
+
     @Test func onlyIndefinitelySuspendedMembersHideAGroup() {
         let suspended = Date.distantFuture
         let timed = Date().addingTimeInterval(3600)

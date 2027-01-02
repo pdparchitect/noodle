@@ -268,7 +268,7 @@ import ProductIdentity
         let tip = [row.chats.hubName, row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
                        picture: picture(of: row.thread), isUnread: unread && !mutedUnread,
-                       isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
+                       isWorking: Self.isWorking(row.thread, connected: row.chats.isConnected), isPinned: row.thread.pinnedAt != nil,
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
                                                                 status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
@@ -277,6 +277,9 @@ import ProductIdentity
                            SuspendedChats.allSuspended(in: $0, members: row.chats.members(of: $0))
                        } ?? false, mutedUnread: mutedUnread)
     }
+
+    /// Whether its bot works on a turn, as far as this PC knows: not while its Hub is out of reach, as on the phone.
+    static func isWorking(_ thread: HubThread, connected: Bool) -> Bool { connected && thread.bot?.isWorking == true }
 
     /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
     /// for the person's own bot when Kick can start it again, as its profile offers it.
@@ -323,10 +326,10 @@ import ProductIdentity
         }
         let messages = chats.messages(of: thread).map { message(for: $0, in: row) }
         let bots = thread.bot.map { [$0] } ?? thread.group.map { chats.members(of: $0) } ?? []
-        let working = thread.bot?.isWorking == true
+        let working = Self.isWorking(thread, connected: chats.isConnected)
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
-                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
+                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: working && thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false, canSharePrivately: thread.bot.map { $0.owner == nil } ?? false,
                          pause: thread.bot.flatMap { Self.pause(of: $0) },
