@@ -13,6 +13,7 @@
 
 - Pictures, videos and files in chats open right away. The preview shows download progress, Done stops the download and Try Again restarts it if it fails.
 - A noodlet someone shared with you asks before it uses the internet for the first time. Change your choice in Settings.
+- Play shows the categories without the names of the shoulder buttons. The buttons still switch between them.
 
 ### Fixed
 
