@@ -1277,21 +1277,26 @@ import WinUI
         id.hasPrefix("approval/") || id.hasPrefix("task/") || id.hasPrefix("library/") || id.hasPrefix("shelf/")
     }
 
+    /// A held call or a task opens on its own, and the conversation on screen stays, selected in the sidebar again.
+    private func openOnItsOwn(_ id: String) async {
+        guard let hubs, let work else { return }
+        sections = []
+        refresh()
+        if let held = hubs.held(id) {
+            await work.showApproval(held)
+        } else if let mine = local.held(id), let desk = local.runtime?.approvals {
+            let conversation = local.conversation(of: mine.approval, agentID: mine.group.agent.id)
+            await work.showApproval(mine.approval, of: mine.group, all: local.allHeld, desk: desk,
+                                    openConversation: conversation.map { chat -> () -> Void in { [weak self] in self?.open(chat) } })
+        } else if id.hasPrefix("task/"), let task = Foundation.UUID(uuidString: String(id.dropFirst(5))) {
+            showTasks(focusing: task)
+        }
+    }
+
     private func select(_ id: String) {
-        // A held call or a task opens on its own, and the conversation on screen stays.
-        if let hubs, let work, Self.opensOnItsOwn(id) {
-            let held = hubs.held(id), task = id.hasPrefix("task/") ? Foundation.UUID(uuidString: String(id.dropFirst(5))) : nil
-            sections = []
-            refresh()
-            if let held { Task { @MainActor in await work.showApproval(held) } }
-            if let mine = local.held(id), let desk = local.runtime?.approvals {
-                let all = local.allHeld, conversation = local.conversation(of: mine.approval, agentID: mine.group.agent.id)
-                Task { @MainActor [weak self] in
-                    await work.showApproval(mine.approval, of: mine.group, all: all, desk: desk,
-                                            openConversation: conversation.map { chat -> () -> Void in { self?.open(chat) } })
-                }
-            }
-            if let task { showTasks(focusing: task) }
+        if Self.opensOnItsOwn(id), hubs != nil, work != nil {
+            // After the click is handled: redrawing the sidebar removes the item clicked, which WinUI is still using until then.
+            Task { @MainActor [weak self] in await self?.openOnItsOwn(id) }
             return
         }
         // Resolve the target before replacing Settings or Usage with a writable conversation.
@@ -1450,7 +1455,7 @@ import WinUI
             contextMenus[chat.id] = menu
             item.contextFlyout = menu
         } else if chat.id.hasPrefix("approval/") {
-            // Approve and Decline right in the row, as on a Mac.
+            // Decline right in the row, as on a Mac.
             let menu = MenuFlyout()
             menu.opening.addHandler { [weak self, weak menu] _, _ in
                 MainActor.assumeIsolated {
@@ -1510,7 +1515,7 @@ import WinUI
         opened.refresh(source.chat(id))
     }
 
-    /// A held call's menu: Approve, Decline, and for this PC's bots Open Conversation.
+    /// A held call's menu: Review…, as its row shows only part of the call, Decline, and for this PC's bots Open Conversation.
     private func fillApproval(_ menu: MenuFlyout, for id: String) {
         menu.items.clear()
         func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
@@ -1525,14 +1530,14 @@ import WinUI
             menu.items.append(item)
         }
         if let mine = local.held(id), let desk = local.runtime?.approvals {
-            add("Approve") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: true) }
+            add("Review…") { [weak self] in self?.select(id) }
             add("Decline") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: false) }
             if let chat = local.conversation(of: mine.approval, agentID: mine.group.agent.id) {
                 menu.items.append(MenuFlyoutSeparator())
                 add("Open Conversation") { [weak self] in self?.open(chat) }
             }
         } else if let held = hubs?.held(id) {
-            add("Approve") { try await held.chats.decide(held.approval, of: held.bot, approve: true) }
+            add("Review…") { [weak self] in self?.select(id) }
             add("Decline") { try await held.chats.decide(held.approval, of: held.bot, approve: false) }
         }
     }

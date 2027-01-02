@@ -14,6 +14,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, right-click a call a bot holds for your approval and choose Review… to see all of it before you decide. It also says how many values the call has, and shows empty values and characters you can’t see.
+- On Windows, opening an approval from the list no longer risks closing Noodle.
 - On Mac, a chat no longer opens blank when its newest messages have pictures or cards that are still loading.
 - On Mac, the sidebar stays smooth while bots work, and the whole window keeps up better when messages arrive in many chats.
 - On Mac, the sidebar shows that a bot is working on its selected row, too.
