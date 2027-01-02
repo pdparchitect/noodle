@@ -1906,7 +1906,8 @@ enum WidgetLibraryState {
         var waited = !earlier.isEmpty
         for pause in pauses {
             try? await Task.sleep(for: pause)
-            guard (try? refreshUnsent()) != nil, let message = unsent[id] else { return }
+            // Stopped in another window, it waits for the person here too; Try Again takes that back first.
+            guard (try? refreshUnsent()) != nil, let message = unsent[id], message.stopped != true else { return }
             let conversationID = message.outgoing.conversationID
             let isVoice = message.attachments.contains { $0.voice != nil }
             if isVoice, Task.isCancelled { return stopped(id, in: conversationID, asked: asked) }
@@ -1920,7 +1921,7 @@ enum WidgetLibraryState {
                         if isVoice { voiceProgress[id] = max(voiceProgress[id] ?? 0, Double(arrived) / Double(max(1, attachment.byteCount))) }
                     }
                     try refreshUnsent()
-                    guard unsent[id] != nil else { return }
+                    guard let kept = unsent[id], kept.stopped != true else { return }
                 }
                 if isVoice {
                     try Task.checkCancellation()

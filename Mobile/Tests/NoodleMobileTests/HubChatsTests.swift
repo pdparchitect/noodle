@@ -4094,6 +4094,28 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(await hub.bytesKept(of: attachment.id) == attachment.byteCount)
     }
 
+    /// On an iPad, another window still remembers the message as waiting when the upload is stopped.
+    @Test func aVoiceUploadStoppedInOneWindowIsNotSentByAnother() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = await hub.bot
+        let (id, attachment) = try recording(pieces: 3, to: scout, in: chats)
+        let other = HubChats(pairing: chats.pairing)
+        await hub.afterNextUpload { chats.voiceUpload(of: attachment)?.stop?() }
+        await chats.deliver(id)
+
+        await other.deliver(id)
+        try await other.reload()
+        #expect(await hub.bodies(saying: "Voice message") == 0)
+        let stopped = try #require(other.messages(of: scout).first { $0.id == id })
+        #expect(other.unsentReason(of: stopped) == "You stopped the upload.")
+
+        await other.tryAgain(stopped)
+        #expect(await hub.bodies(saying: "Voice message") == 1)
+    }
+
     /// Stopped while trying again a message the Hub already took, it is sent.
     @Test func stoppingAVoiceMessageTheHubAlreadyHasLeavesItSent() async throws {
         let hub = FakeHub()
