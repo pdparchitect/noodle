@@ -1185,6 +1185,8 @@ struct SettingsView: View {
             Form {
                 #if NOODLE_KEYBOARD_TRIAL
                 NavigationLink("Dictation Trial") { DictationSetup() }
+                NavigationLink("Chat Trial") { ChatTrial() }
+                VideoTrialPicker()
                 #endif
                 Section {
                     Picker("Layout", selection: $listStyle) {

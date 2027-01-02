@@ -80,6 +80,9 @@ private struct LoopingVideo: UIViewRepresentable {
         func show(_ url: URL) {
             guard url != self.url else { return }
             self.url = url
+            #if NOODLE_KEYBOARD_TRIAL
+            if VideoTrial.current != .asNow { return VideoTrial.current.show(url, in: self, player: player) { self.looper = $0 } }
+            #endif
             looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             player.play()
         }
