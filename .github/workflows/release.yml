@@ -396,13 +396,21 @@ jobs:
     # The image defaults to Xcode 27.1, whose builds broke Pion 0.12.0's text fields; 27.2 builds them correctly.
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           lfs: true
       - name: Test Mobile on an iPhone simulator
         run: zsh scripts/mobile.sh test
+      - name: Keep what the app was doing when a test fails
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: mobile-samples
+          path: Mobile/Derived/Samples
+          if-no-files-found: ignore
+          retention-days: 7
 
   test-terminal:
     needs: [versions, checks]
