@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.78.0] - 2027-01-02
+
 ### Added
 
 - Tap a bot’s picture in a chat, Group Info or Library to find your groups with that bot, most recent first.
@@ -10,6 +12,7 @@
 ### Changed
 
 - Pictures, videos and files in chats open right away. The preview shows download progress, Done stops the download and Try Again restarts it if it fails.
+- A noodlet someone shared with you asks before it uses the internet for the first time. Change your choice in Settings.
 
 ### Fixed
 
@@ -24,6 +27,7 @@
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
 - On iPhone and iPad, set a group to archive in a day. Rename it and check that the deadline stays the same. Pick a time a few minutes away, tap Keep Longer on the reminder and check that only the latest reminder offers it. Let the group archive, then bring it back and check that its messages remain and the setting reads Never.
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
+- Open a noodlet someone shared with you that uses the internet. Choose Don’t Allow and check that the rest still works. Allow it in Settings and open it again.
 
 ## [0.77.0] - 2027-01-02
 

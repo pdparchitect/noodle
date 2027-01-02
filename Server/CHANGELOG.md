@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2027-01-02
+
 ### Added
 
 - On Linux, Codex bots can call their owner on connected devices. Setup offers optional Noodle Push alerts to wake a sleeping iPhone.
+- Groups can archive by themselves after a day, a week or on a date. The group gets one reminder an hour before.
+- Noodlets shared with people on the Hub also open in Noodle for Windows. Share older ones again once to enable it.
 
 ## [0.29.0] - 2027-01-02
 

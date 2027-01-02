@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.86.0] - 2027-01-02
+
+### Added
+
+- Groups can archive by themselves after a day, a week or on a date, also while your other devices are asleep. The group gets one reminder an hour before.
+- Noodlets shared with people on the Hub also open in Noodle for Windows. Share older ones again once to enable it.
+
+### Fixed
+
+- A call ends when its owner is suspended or can no longer open the conversation.
+
 ## [0.85.0] - 2027-01-02
 
 ### Added

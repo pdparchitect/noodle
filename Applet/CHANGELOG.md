@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.44.2] - 2027-01-02
+
+### Changed
+
+- Updated the noodlet code shared with the other apps.
+
 ## [0.44.1] - 2027-01-02
 
 ### Fixed
