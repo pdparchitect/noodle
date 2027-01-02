@@ -54,10 +54,13 @@ jobs:
       # To recognize a push that merges a pull request which already passed CI.
       pull-requests: read
       checks: read
+      # To find an earlier pass of Pion on the same pull request.
+      actions: read
     outputs:
       # The suites this run tests: "checks" and NAME for each test-NAME job. PRs can also select the compile-only jobs.
       suites: ${{ steps.scope.outputs.suites }}
       windows_matrix: ${{ steps.scope.outputs.windows_matrix }}
+      pion_key: ${{ steps.scope.outputs.pion_key }}
       noodle: ${{ steps.versions.outputs.noodle }}
       computer: ${{ steps.versions.outputs.computer }}
       applet: ${{ steps.versions.outputs.applet }}
@@ -606,7 +609,8 @@ jobs:
       - run: bash scripts/compile-incubator-app.sh Rook
 
   compile-pion:
-    name: Compile Pion
+    # With the fingerprint of what it compiles, which scripts/ci-scope.py looks for on the next update.
+    name: Compile Pion${{ needs.versions.outputs.pion_key && format(' ({0})', needs.versions.outputs.pion_key) }}
     needs: [versions]
     if: github.event_name == 'pull_request' && contains(fromJSON(needs.versions.outputs.suites), 'pion')
     runs-on: xcode-27
@@ -617,7 +621,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: bash scripts/compile-incubator-app.sh Pion
+      - name: Compile
+        run: bash scripts/compile-incubator-app.sh Pion
+      # Only a build with the committed versions stands for a later one. Another still passes.
+      - id: pins
+        run: |
+          pins=Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          if git ls-files --error-unmatch "$pins" && git diff --exit-code -- "$pins"; then echo "kept=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Package versions were the committed ones
+        if: steps.pins.outputs.kept == 'true'
+        run: 'true'
       # The package versions this build chose, to commit as Rook's are. Goes once they are (#869).
       - uses: actions/upload-artifact@v6
         with:

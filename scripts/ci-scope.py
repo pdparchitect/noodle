@@ -10,13 +10,20 @@ already ran them. Other pushes run what they change. A release pull request, cha
 CHANGELOG.md files, runs none either: the release run on main tests everything before publishing. The
 result is the JSON list `suites`: "checks" for the checks job and NAME for each test-NAME job,
 and on pull requests the affected compile-NAME jobs.
+
+Compiling Pion takes half an hour, so an update to a pull request reuses a pass from the last day that compiled exactly
+the same files. Its job carries their fingerprint, `pion_key`, in its name, where GitHub keeps what passed. Whatever this
+cannot prove compiles again, and running a run again compiles too.
 """
+import datetime
 import fnmatch
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import urllib.parse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -62,6 +69,13 @@ SUITES = {
 EVERYTHING = ["checks", *SUITES]
 PR_APPS = {"rook": "Incubator/Rook", "pion": "Incubator/Pion"}
 COMPILE_SCRIPT = "scripts/compile-incubator-app.sh"
+# The package versions Pion's workspace builds with. Until they are committed each build may choose others, so none is reused.
+PION_PINS = "Incubator/Pion/Pion.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+PION_STEPS = ("Compile", "Package versions were the committed ones")
+# The runner's image and its Metal compiler change without a commit, so a pass soon counts no more.
+REUSE_FOR = datetime.timedelta(days=1)
+# Python, for the workflows and the coverage report; nothing compiles it.
+NEVER_COMPILED = ("Tests/ReleaseAutomation/", "Tests/CoverageReporting/")
 # The same files the workflow's trigger leaves out: they never start a run, so they never widen one.
 IGNORED = ["**.md", "docs/**", "website/**", "Scenarios/**", ".github/workflows/website.yml"]
 # The workflows, their own tests and the release scripts can break any suite or the release itself.
@@ -206,6 +220,61 @@ def affected(paths, nodes=None):
     return [suite for suite in EVERYTHING if suite in selected]
 
 
+def fingerprint(project, nodes, root=ROOT):
+    """What a build of `project` can depend on: every file, but for documents and packages it does not use."""
+    packages, built = closure([project], nodes), nodes.get(project, (set(), set()))[1]
+
+    def counts(path):
+        if any(inside(path, source) for source in built):
+            return True
+        if path.startswith(NEVER_COMPILED) or any(fnmatch.fnmatchcase(path, pattern) for pattern in IGNORED):
+            return False
+        return owner(path, nodes) in packages
+
+    # Each line is a file's mode, its content's hash and its path.
+    lines = [line for line in git("ls-tree", "-r", "-z", "HEAD", root=root).split("\0")
+             if line and counts(line.split("\t", 1)[1])]
+    return hashlib.sha256("\0".join(lines).encode()).hexdigest()[:16]
+
+
+def compiled_pion(key, environment, now=None):
+    """The earlier job on this branch that compiled exactly this, as its page, or None to compile."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    repository, branch = environment.get("GITHUB_REPOSITORY", ""), environment.get("GITHUB_HEAD_REF", "")
+    if environment.get("GITHUB_RUN_ATTEMPT") != "1" or not repository or not branch:
+        return None
+    try:
+        since = (now - REUSE_FOR).strftime("%Y-%m-%dT%H:%M:%SZ")
+        runs = gh(f"repos/{repository}/actions/workflows/release.yml/runs?" + urllib.parse.urlencode(
+            {"event": "pull_request", "branch": branch, "created": ">=" + since, "per_page": 20}))["workflow_runs"]
+        for run in runs:
+            # A fork's branch may have the same name.
+            if run["event"] != "pull_request" or run["head_branch"] != branch or str(run["id"]) == environment.get("GITHUB_RUN_ID") \
+                    or (run.get("head_repository") or {}).get("full_name") != repository:
+                continue
+            for job in gh(f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=all&per_page=100")["jobs"]:
+                if job["name"] != f"Compile Pion ({key})" or job["status"] != "completed" or job["conclusion"] != "success":
+                    continue
+                passed = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
+                ended = datetime.datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+                if passed.issuperset(PION_STEPS) and now - REUSE_FOR <= ended <= now:
+                    return job["html_url"]
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def reuse_pion(suites, environment, root=ROOT):
+    """The suites without Pion when an earlier pass stands for it, its fingerprint, and why it is left out."""
+    if "pion" not in suites or not resolves("HEAD^2", root) or not git("ls-files", "--", PION_PINS, root=root):
+        return suites, "", ""
+    key = fingerprint(PR_APPS["pion"], graph(root), root)
+    page = compiled_pion(key, environment)
+    if not page:
+        return suites, key, ""
+    return [suite for suite in suites if suite != "pion"], key, f"Pion compiled from the same files: {page}"
+
+
 def changed(base, head="HEAD", root=ROOT):
     # Without rename pairing, a moved file counts where it left as well as where it arrived.
     return git("diff", "--name-only", "--no-renames", base, head, root=root).splitlines()
@@ -292,7 +361,11 @@ def windows_matrix(environment, root=ROOT):
 
 def main():
     suites, reason = scope(os.environ)
+    suites, key, reused = reuse_pion(suites, os.environ)
+    if reused:
+        reason += f". {reused}"
     output = f"suites={json.dumps(suites)}\n"
+    output += f"pion_key={key}\n"
     output += f"windows_matrix={json.dumps(windows_matrix(os.environ))}\n"
     print(output + reason)
     if os.environ.get("GITHUB_OUTPUT"):
