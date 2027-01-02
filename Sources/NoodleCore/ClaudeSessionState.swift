@@ -69,7 +69,8 @@ public enum ClaudeProtocol {
     public static func isAuthenticationFailure(_ text: String) -> Bool {
         let lower = text.lowercased()
         return ["failed to authenticate", "oauth session expired", "401 oauth access token has expired",
-                "not logged in", "please run /login",
+                "not logged in", "please run /login", "login expired", "token revoked", "token has been revoked",
+                "invalid authentication credentials",
                 "invalid api key", "authentication_error", "could not load aws credentials"].contains(where: lower.contains)
     }
 

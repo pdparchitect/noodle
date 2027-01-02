@@ -11,6 +11,10 @@ All notable changes to Noodle are documented here, following
 - On Windows, choose when a group archives in New Group or Group Info. Click Keep Longer on the chat reminder to extend or cancel the deadline.
 - On Windows, choose Hide Suspended Bots in the list menu to move bots and groups you have suspended into a Suspended section. They come back when they have a new message, and search still finds them.
 
+### Fixed
+
+- A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+
 ## [0.125.0] - 2027-01-02
 
 ### Added

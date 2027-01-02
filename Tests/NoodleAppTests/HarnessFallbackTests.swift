@@ -82,7 +82,7 @@ import NoodleRuntimeSettings
         f.runtime.checkSignIn = { _ in false }
         try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3600)
         try await f.clock.waitUntil { !paused.isEmpty }
-        XCTAssertEqual(f.runtime.snapshot(for: agent.id).pauseSummary, "Paused: usage limit reached · Bedrock needs sign-in")
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).pauseSummary, "Paused: Bedrock needs sign-in · usage limit reached")
     }
 
     /// That pause offers the fallback's sign-in rather than Kick, and signing it in lets the bot go on there.

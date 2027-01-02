@@ -6,6 +6,10 @@
 
 - Messages reach other devices faster when several people are chatting at once.
 
+### Fixed
+
+- A bot paused because its usage ran out now says when its harness needs you to sign in, on all your devices. After you sign in, it continues, or shows again when its usage returns.
+
 ## [0.86.0] - 2027-01-02
 
 ### Added

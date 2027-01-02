@@ -291,6 +291,135 @@ import XCTest
         }
     }
 
+    /// A bot paused on `limit` whose login `signedIn` answers for, counting how often it is asked.
+    @MainActor private final class Login {
+        var signedIn: Bool? = true
+        var asked = 0
+    }
+    private func pausedOnUsage(reset: TimeInterval = 3 * 86_400) throws -> (Fixture, Login, Process) {
+        let f = try fixture(), login = Login()
+        f.runtime.harnesses.setFallback(on: false)
+        f.runtime.checkSignIn = { _ in login.asked += 1; return login.signedIn }
+        let process = try f.start()
+        process.fail(.usageLimit, reset: f.clock.date + reset)
+        return (f, login, process)
+    }
+    private func reconcile(_ f: Fixture, _ agents: [AgentRecord]? = nil, after seconds: TimeInterval = 0) async {
+        f.clock.date += seconds
+        f.runtime.reconcile(agents: agents ?? [f.agent], repository: f.repository)
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// Nobody gets usage back on a login that is signed out, so the pause says what the person can do about it.
+    func testSignedOutDuringAUsagePauseAsksForASignIn() async throws {
+        let (f, login, process) = try pausedOnUsage()
+        var announced: [UUID] = []
+        f.runtime.onSignInRequired = { announced.append($0) }
+        let limit = f.runtime.snapshot(for: f.agent.id)
+        await reconcile(f)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "Signed in: it waits for its usage")
+        login.signedIn = nil
+        await reconcile(f, after: 11 * 60)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "No answer changes nothing")
+        login.signedIn = false
+        await reconcile(f, after: 11 * 60)
+        let paused = f.runtime.snapshot(for: f.agent.id)
+        XCTAssertEqual(paused.failure, .authenticationRequired)
+        XCTAssertEqual(paused.pauseSummary, "Paused: sign-in needed")
+        XCTAssertEqual(announced, [f.agent.id])
+        XCTAssertNotNil(f.runtime.signInRequest(agent: f.agent))
+        f.runtime.refresh(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), paused, "Reading the bots again keeps the reason")
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertTrue(f.factory.processes.last === process, "No turn and no start is spent on asking")
+    }
+
+    func testSigningInDuringAUsagePauseReturnsToTheLimitUntilItsReset() async throws {
+        for inSettings in [true, false] {
+            let (f, login, _) = try pausedOnUsage()
+            var paused = 0, signIns = 0
+            f.runtime.onPaused = { _ in paused += 1 }
+            f.runtime.onSignInRequired = { _ in signIns += 1 }
+            let limit = f.runtime.snapshot(for: f.agent.id)
+            login.signedIn = false
+            await reconcile(f)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, .authenticationRequired)
+            login.signedIn = true
+            if inSettings {
+                f.runtime.retryAfterSignIn(provider: .codex, profile: nil, agents: [f.agent], repository: f.repository)
+            } else { await reconcile(f, after: 3 * 60) }
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id), limit, "Its usage is not back, and it says when it will be")
+            XCTAssertEqual(f.factory.processes.count, 1)
+            XCTAssertEqual(paused, 0, "The limit was announced when it paused")
+            login.signedIn = false
+            await reconcile(f, after: 11 * 60)
+            XCTAssertEqual(signIns, 2, "Signed out once more, the person is told once more")
+            login.signedIn = true
+            await reconcile(f, after: 3 * 60)
+            await reconcile(f, after: 3 * 86_400)
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    func testSigningInOnceTheUsageIsBackStartsTheBot() async throws {
+        for inSettings in [true, false] {
+            let (f, login, _) = try pausedOnUsage(reset: 3600)
+            login.signedIn = false
+            await reconcile(f)
+            await reconcile(f, after: 2 * 3600)
+            XCTAssertEqual(f.factory.processes.count, 1, "Its usage is back, but it is still signed out")
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, .authenticationRequired)
+            login.signedIn = true
+            if inSettings {
+                f.runtime.retryAfterSignIn(provider: .codex, profile: nil, agents: [f.agent], repository: f.repository)
+            } else { await reconcile(f, after: 3 * 60) }
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    /// Asking runs the harness's own command, so bots that share a login share the answer.
+    func testBotsPausedOnOneLoginAskAboutItOnceInAWhile() async throws {
+        let (f, login, _) = try pausedOnUsage()
+        let other = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        f.runtime.start(agent: other, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).fail(.usageLimit, reset: f.clock.date + 86_400)
+        for _ in 1...5 { await reconcile(f, [f.agent, other], after: 60) }
+        XCTAssertEqual(login.asked, 1)
+        login.signedIn = false
+        await reconcile(f, [f.agent, other], after: 10 * 60)
+        XCTAssertEqual(login.asked, 2)
+        for agent in [f.agent, other] {
+            XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+        }
+    }
+
+    /// With both logins signed out, either sign-in lets the bot go on.
+    func testSigningInToTheFallbackStillContinuesABotWhoseOwnLoginIsSignedOutToo() async throws {
+        let f = try fixture()
+        f.runtime.checkSignIn = { _ in false }
+        try f.start().fail(.usageLimit, reset: f.clock.date + 86_400)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).pauseSummary, "Paused: Claude Code needs sign-in · usage limit reached")
+        await reconcile(f)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).pauseSummary, "Paused: sign-in needed")
+        f.runtime.checkSignIn = { $0.provider == .claudeCode }
+        f.runtime.retryAfterSignIn(provider: .claudeCode, profile: nil, agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+    }
+
+    /// Claude Code 2.1's own words for a login that ended, none of which is the plan's limit.
+    func testClaudeWordsForAnEndedLoginAreASignInFailure() {
+        for text in ["OAuth token revoked", "OAuth token has been revoked", "OAuth access token has been revoked", "Login expired",
+                     "API Error: 401 Invalid authentication credentials"] {
+            XCTAssertTrue(ClaudeProtocol.isAuthenticationFailure(text), text)
+            XCTAssertFalse(ClaudeProtocol.isUsageLimit(text), text)
+        }
+        XCTAssertFalse(ClaudeProtocol.isAuthenticationFailure(
+            "You've hit your limit. For additional usage, run /login to switch to an API usage-billed account."))
+    }
+
     func testPrimaryReturnDoesNotOverrideAPausedSafetyStop() throws {
         let f = try fixture(), start = f.clock.date
         try f.start().fail(.usageLimit, reset: start.addingTimeInterval(60))
