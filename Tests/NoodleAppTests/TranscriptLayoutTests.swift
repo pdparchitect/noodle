@@ -626,8 +626,8 @@ import NoodleCore
                 return model.grown.contains(last) && model.visible.contains(last) && atBottom(scroll)
             }
             try await settle()
-            // Rows lost as they grew come back a moment later (`bringRowsBack`).
-            try await waitUntil(within: .seconds(3)) { model.visible.contains(last) }
+            // Rows lost as they grew come back a moment later (`bringRowsBack`), which ends at the end.
+            try await waitUntil(within: .seconds(3)) { model.visible.contains(last) && findScroll(window.contentView!).map(atBottom) == true }
             let scroll = try XCTUnwrap(findScroll(window.contentView!))
             print("[transcript] grown to \(grown): newest shown=\(model.visible.contains(last)) rows shown=\(model.visible.count)"
                 + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
