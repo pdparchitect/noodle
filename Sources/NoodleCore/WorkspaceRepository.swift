@@ -116,7 +116,7 @@ public struct GroupArchiveCheck: Sendable {
 extension BotConversation {
     public var archiveNotice: String {
         guard let archiveAt else { return "This group will no longer archive automatically." }
-        return "This group will archive automatically at \(ToolDates.string(archiveAt))."
+        return "This group will archive automatically on \(ToolDates.readable(archiveAt))."
     }
 }
 
