@@ -25,6 +25,7 @@ import WinSDK
 
     private var sparkle: WinSparkle?
     private(set) var refusal: Refusal?
+    private var download: HWINEVENTHOOK?
     /// Quits as Quit Noodle does, its bots stopped, so the installer can replace the app's files.
     var quit: (() -> Void)?
     var isRunning: Bool { sparkle != nil }
@@ -50,6 +51,7 @@ import WinSDK
             try Self.start(loaded, feed: feed, publicKey: publicKey, version: Self.installedVersion ?? "0",
                            settings: "Software\\Noodle\\\(program)\\WinSparkle")
             sparkle = loaded
+            watchForDownload()
         } catch {
             refusal = error as? Refusal
             NoodleApp.log.error("Updates are off: \(String(describing: error), privacy: .public)")
@@ -79,8 +81,40 @@ import WinSDK
         set { sparkle?.setAutomaticChecks(newValue) }
     }
 
+    /// WinSparkle asks to install once it has the update, in a window that Noodle hides when the person clicks Noodle
+    /// meanwhile. Windows tells of each window text that changes, as WinSparkle does not say that it is ready.
+    private func watchForDownload() {
+        download = SetWinEventHook(DWORD(EVENT_OBJECT_NAMECHANGE), DWORD(EVENT_OBJECT_NAMECHANGE), nil, { _, _, label, object, _, _, _ in
+            // OBJID_WINDOW, the window's own text.
+            guard let label, object == 0, Updater.saysReady(label), let window = GetAncestor(label, UINT(GA_ROOT)) else { return }
+            Updater.bringUp(window)
+        }, GetCurrentProcessId(), 0, DWORD(WINEVENT_OUTOFCONTEXT))
+    }
+
+    /// Whether a label has WinSparkle's words, in English as Noodle sets it. Read without asking its thread, which may be busy.
+    nonisolated static func saysReady(_ label: HWND) -> Bool {
+        var buffer = [UInt16](repeating: 0, count: 64)
+        let length = Int(InternalGetWindowText(label, &buffer, Int32(buffer.count)))
+        return String(decoding: buffer[..<length], as: UTF16.self) == "Ready to install."
+    }
+
+    /// Over Noodle's windows, but without the keyboard: a space typed in a message must not press Install update. Its
+    /// taskbar button flashes too, for someone in another app.
+    nonisolated static func bringUp(_ window: HWND) {
+        guard GetForegroundWindow() != window else { return }
+        // HWND_TOPMOST, then HWND_NOTOPMOST: Windows puts one without the keyboard above the one that has it no other way.
+        for place in [-1, -2] { SetWindowPos(window, HWND(bitPattern: place), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) }
+        var flash = FLASHWINFO()
+        flash.cbSize = UINT(MemoryLayout<FLASHWINFO>.size)
+        flash.hwnd = window
+        flash.dwFlags = DWORD(FLASHW_TRAY | FLASHW_TIMERNOFG)
+        FlashWindowEx(&flash)
+    }
+
     /// As the app ends, so WinSparkle's threads end first.
     func stop() {
+        if let download { UnhookWinEvent(download) }
+        download = nil
         sparkle?.cleanup()
         sparkle = nil
     }

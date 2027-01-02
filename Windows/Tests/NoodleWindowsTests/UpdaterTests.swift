@@ -35,6 +35,15 @@ import WinSDK
 
     private let key = "pVEUrqi8vy8tfSvKJYwW5uUjpz4UAULWVsfkwKbhbjI="
 
+    /// Its window comes forward for these words alone, not for the progress before them.
+    @Test func onlyAFinishedDownloadIsReady() throws {
+        let label = try #require(CreateWindowExW(0, "STATIC".wide, "Downloading…".wide, 0, 0, 0, 0, 0, nil, nil, nil, nil))
+        defer { DestroyWindow(label) }
+        #expect(!Updater.saysReady(label))
+        SetWindowTextW(label, "Ready to install.".wide)
+        #expect(Updater.saysReady(label))
+    }
+
     @Test func withoutAPublicKeyWinSparkleNeverStarts() {
         let recorder = Recorder()
         #expect(throws: Updater.Refusal.noPublicKey) {

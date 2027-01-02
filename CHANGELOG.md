@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, quitting Noodle no longer makes it forget when bots last had a heartbeat or which logins have run out of usage.
 - When another program has the port this Mac or PC serves your devices on, Settings now says so and which port is used meanwhile. At the next start, it returns to the usual port if it’s free. Devices that only know the other port still find it.
 - On Windows, a bot no longer seems to be working, with a Stop button, while its Hub can’t be reached.
+- On Windows, when an update is ready to install, its window comes back in front of Noodle, without interrupting what you type.
 
 ## [0.126.0] - 2027-01-02
 
