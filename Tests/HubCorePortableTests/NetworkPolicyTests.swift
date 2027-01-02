@@ -160,9 +160,10 @@ import XCTest
     /// A port another program has: a plain UDP socket on all addresses.
     private static func foreignSocket() throws -> (descriptor: Int32, port: UInt16) {
         #if canImport(Glibc)
-        let kind = Int32(SOCK_DGRAM.rawValue)
+        let kind = Int32(SOCK_DGRAM.rawValue), bindSocket = Glibc.bind
         #else
-        let kind = SOCK_DGRAM
+        // Named in full, as every NSObject has a `bind` of its own here.
+        let kind = SOCK_DGRAM, bindSocket = Darwin.bind
         #endif
         let descriptor = socket(AF_INET6, kind, 0)
         var address = sockaddr_in6(), length = socklen_t(MemoryLayout<sockaddr_in6>.size), all = Int32(0)
@@ -172,7 +173,7 @@ import XCTest
         #endif
         setsockopt(descriptor, Int32(IPPROTO_IPV6), IPV6_V6ONLY, &all, socklen_t(MemoryLayout<Int32>.size))
         let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, length) == 0 && getsockname(descriptor, $0, &length) == 0 }
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bindSocket(descriptor, $0, length) == 0 && getsockname(descriptor, $0, &length) == 0 }
         }
         guard descriptor >= 0, bound else { throw LinkError("No socket") }
         return (descriptor, UInt16(bigEndian: address.sin6_port))
