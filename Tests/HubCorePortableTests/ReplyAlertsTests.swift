@@ -150,6 +150,43 @@ import XCTest
         XCTAssertEqual(after.count, 1)
     }
 
+    /// A server that starts again tells of the first reply in every chat after that, and of nothing that waited.
+    func testTheFirstReplyAfterAStartAlerts() async throws {
+        let push = FakePush(), hub = try TestHub(self, alerts: push), ada = try hub.access.addUser(named: "Ada")
+        try hub.link.setAlertsThroughPush(true)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        hub.access.move(ada, to: plan)
+        let kai = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex"), for: ada)
+        // There before the server looked for the first time: nothing seen is remembered from before it started.
+        _ = try hub.repository.sendAgentMessage(agentID: kai.id, conversationID: kai.conversationID, body: "From before")
+        XCTAssertFalse(hub.bots.hasChecked)
+        try await hub.start()
+        let phone = try await hub.device("iPhone", of: ada)
+        _ = try await phone.request(.replyPush(allow(phone)))
+        let f = Fixture(hub: hub, push: push, ada: ada, phone: phone, kai: kai)
+        hub.bots.checkForChanges()
+        let quiet = try await settled(f)
+        XCTAssertEqual(quiet.count, 0)
+        let first = try reply("After", by: kai.id, in: kai.conversationID, f)
+        let sent = try await alerts(f, reaching: 1)
+        XCTAssertEqual(try sent.map { try opened($0).messageID }, [first])
+    }
+
+    /// In a chat made while the server runs, a bot that speaks first is heard too, but not what an imported one brings.
+    func testTheFirstReplyInANewChatAlerts() async throws {
+        let f = try await fixture(), jeeves = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "codex"), for: f.ada)
+        let hello = try reply("Good evening, I am new here.", by: jeeves.id, in: jeeves.conversationID, f)
+        let sent = try await alerts(f, reaching: 1)
+        XCTAssertEqual(try sent.map { try opened($0).messageID }, [hello])
+
+        let old = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: f.ada)
+        _ = try f.hub.repository.sendAgentMessage(agentID: old.id, conversationID: old.conversationID, body: "Long ago", now: Date().addingTimeInterval(-3_600))
+        f.hub.bots.checkForChanges()
+        let quiet = try await settled(f)
+        XCTAssertEqual(quiet.count, 1)
+    }
+
     /// Muted groups stay silent, and Mentions Only alerts about the reply that names the person, not the last one.
     func testGroupsNotifyAsTheirPersonChose() async throws {
         let f = try await fixture(), phone = f.phone
@@ -212,6 +249,36 @@ import XCTest
         try reply("Still there?", by: f.kai.id, in: hers.conversationID, f)
         let suspended = try await settled(f)
         XCTAssertEqual(suspended.count, 2)
+    }
+
+    /// A bot that stands still until someone signs in alerts its owner alone, once, however many stop with it.
+    func testAMissingSignInAlertsTheOwnerOnce() async throws {
+        let f = try await fixture(), grace = try f.hub.access.addUser(named: "Grace")
+        let gracesPhone = try await f.hub.device("Grace", of: grace)
+        _ = try await gracesPhone.request(.replyPush(allow(gracesPhone)))
+        _ = try f.hub.bots.share(f.kai.id, with: [grace.id], for: f.ada)
+        _ = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "codex"), for: f.ada)
+        try f.hub.bots.start()
+        defer { f.hub.bots.stop() }
+        let processes = f.hub.processes()
+        XCTAssertEqual(Set(processes.map(\.configuration.displayName)), ["Kai", "Jeeves"])
+        func signOut(_ name: String) throws {
+            let process = try XCTUnwrap(processes.last { $0.configuration.displayName == name })
+            process.snapshot.phase = .failed
+            process.snapshot.failure = .authenticationRequired
+            process.launch.onSnapshot(process.snapshot)
+        }
+        try signOut("Kai")
+        try signOut("Kai")
+        _ = try await alerts(f, reaching: 1)
+        try signOut("Jeeves")
+        let sent = try await settled(f)
+        XCTAssertEqual(sent.count, 1)
+        let about = try opened(try XCTUnwrap(sent.first))
+        XCTAssertEqual(about.kind, .signIn)
+        XCTAssertEqual(about.conversationID, f.kai.conversationID)
+        XCTAssertNil(about.messageID)
+        XCTAssertEqual(sent.first?.grant.deviceKey, f.hub.access.devices.first { $0.name == "iPhone" }?.key.x963)
     }
 
     /// A grant Push says ended, as when the phone left the Hub, is forgotten; a passing failure keeps it.

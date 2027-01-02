@@ -288,14 +288,15 @@ only the remaining time. Server does not send a late alert.
 
 ## Alerts for sleeping phones
 
-An iPhone that is asleep can hear of a new reply, an approval or a question through Noodle Push. This is off until you
+An iPhone that is asleep can hear of a new reply, an approval, a question or a bot that needs you to sign in, through
+Noodle Push. This is off until you
 turn it on:
 
 ```
 sudo -u noodled noodlectl alerts on
 ```
 
-It takes effect at once, and no bot is stopped. Each iPhone joins when Noodle next connects on it, with a version that
+It takes effect at once, and no bot is stopped. This is tested on Linux only. Each iPhone joins when Noodle next connects on it, with a version that
 supports this. `noodlectl alerts` says whether it's on, and `noodlectl alerts off` turns it off and forgets what the
 phones allowed.
 

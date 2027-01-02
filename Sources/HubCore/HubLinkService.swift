@@ -133,6 +133,8 @@ import ProductIdentity
     public private(set) var alertsThroughPush = false
     public var canAlertThroughPush: Bool { alertPusher != nil }
     private var alerts: Bool { alertPusher != nil && alertsThroughPush }
+    /// When each person was last alerted that a login needs them.
+    @ObservationIgnored private var signInAlerted: [UUID: Date] = [:]
     @ObservationIgnored private var widgetUpdates: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var widgetDue: [UUID: Date] = [:]
     @ObservationIgnored private var lastWidgetPush: [UUID: Date] = [:]
@@ -231,6 +233,8 @@ import ProductIdentity
             }
             self?.schedulePushes(for: event, of: user)
         }
+        // An app that runs the bots itself tells its person in its own way.
+        if alertPusher != nil { bots?.onSignInRequired = { [weak self] in self?.alertSignIn(for: $0) } }
         bots?.onNewRing = { [weak self] user, call in self?.ringThroughPush(call, of: user) }
         bots?.onClosed = { [weak self] conversation, user in self?.close(conversation, for: user) }
         bots?.onHostChange = { [weak self] device, event in self?.push(event, toDevice: device) }
@@ -791,10 +795,13 @@ import ProductIdentity
         }
         // A copy of a group a device keeps is that device's to tell of; the person's other devices do not see it.
         if bots?.isKept(conversation) == true { return }
-        // What waits unread when the Hub first sees a conversation is not news, however soon a reply follows.
+        // What waits unread as the Hub starts is not news, however soon a reply follows. In a conversation made since, the
+        // first reply is, though not what came with it, as with an imported one.
         if pushedUnread[conversation] == nil, !read {
-            pushedUnread[conversation] = (try? bots?.notifyingUnread(in: conversation, for: user)) ?? 0
-            return
+            let started = bots?.hasChecked == true
+            let before = started ? Date().addingTimeInterval(-60) : .distantFuture
+            pushedUnread[conversation] = (try? bots?.notifyingReplies(in: conversation, for: user, before: before).count) ?? 0
+            guard started else { return }
         }
         pendingPushes[conversation]?.cancel()
         pendingPushes[conversation] = Task { [weak self, pushDelay] in
@@ -873,6 +880,16 @@ import ProductIdentity
         }
     }
 
+    /// Tells a bot's owner, and nobody it is shared with, that it waits until someone signs in to its login. The runtime says
+    /// so once for each pause. Bots on one login stop together, so their owner hears of the first.
+    private func alertSignIn(for bot: UUID) {
+        guard alerts, let bots, let owner = access.owner(ofBot: bot), let conversation = bots.ownConversation(ofBot: bot),
+              (signInAlerted[owner] ?? .distantPast).addingTimeInterval(Self.signInAlertPause) <= now() else { return }
+        signInAlerted[owner] = now()
+        alertDevices(of: owner, .signIn, about: conversation)
+    }
+    private static let signInAlertPause: TimeInterval = 600
+
     /// Turns alerts through Noodle Push on or off, at once. What waits as they are turned on is not news.
     public func setAlertsThroughPush(_ on: Bool) throws {
         guard !on || alertPusher != nil else { throw LinkError("This Hub cannot alert sleeping phones through Noodle Push.") }
@@ -893,10 +910,10 @@ import ProductIdentity
     }
 
     /// Rings a bot's call through Noodle Push on every one of its owner's devices that gave a grant, whether
-    /// or not it follows the Hub now. A phone that locked or put Noodle away still looks connected here
-    /// until its connection times out, and its suspended app cannot ring the `callRinging` it is sent, so
-    /// following is no sign it will ring. The phone reports a push and an in-app ring under the same call
-    /// ID, so it rings once either way. A grant Push says can never ring again is forgotten.
+    /// or not it follows the Hub now. A phone stops following as Noodle is put away, but one that lost its network,
+    /// or that iOS stopped before it could say so, still looks connected here for up to `LinkLimits.idleTimeout`:
+    /// as long as most of a ring. The phone reports a push and an in-app ring under the same call ID, so it rings once
+    /// either way. A grant Push says can never ring again is forgotten.
     private func ringThroughPush(_ call: LinkIncomingCall, of user: UUID) {
         guard let callPusher else { return }
         let granted = access.devices.filter { $0.user == user && $0.callPush != nil }

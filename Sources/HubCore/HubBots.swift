@@ -2552,6 +2552,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return (relistBots, regrouped, woken)
     }
 
+    /// Whether every conversation was checked once, so one seen for the first time after is new, not there before.
+    private(set) var hasChecked = false
+
     private func apply(agents: [AgentRecord], conversations: [BotConversation], reads: [(BotConversation, UUID, ConversationRead)]) {
         checks += 1
         if Date() >= nextToolExpiryCheck {
@@ -2600,6 +2603,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         wake(changes.woken, among: agents)
         noteUnavailable(among: agents)
         noteLocations(among: agents)
+        hasChecked = true
     }
 
     private var runsGroupClock: Bool { !access.isPersonal || schedulesPersonalGroups }
@@ -2872,8 +2876,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         try notifyingReplies(in: conversationID, for: userID).count
     }
 
-    /// Those replies, oldest first.
-    func notifyingReplies(in conversationID: UUID, for userID: UUID) throws -> [UUID] {
+    /// Those replies, oldest first, and with `before` only those written by then.
+    func notifyingReplies(in conversationID: UUID, for userID: UUID, before: Date = .distantFuture) throws -> [UUID] {
         let mark = readMarks[conversationID] ?? .distantPast
         var level = LinkNotifications.all, name = ""
         if let user = access.users.first(where: { $0.id == userID }),
@@ -2882,8 +2886,19 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             name = mentionName(of: user)
         }
         return try repository.loadMessages(conversationID: conversationID).filter {
-            if case .agent = $0.author { $0.createdAt > mark && (level == .all || level.notifies($0.body, name: name)) } else { false }
+            if case .agent = $0.author { $0.createdAt > mark && $0.createdAt < before && (level == .all || level.notifies($0.body, name: name)) } else { false }
         }.map(\.id)
+    }
+
+    /// Runs once for each time a bot here stops until someone signs in to its login.
+    var onSignInRequired: ((UUID) -> Void)? {
+        get { runtime.onSignInRequired }
+        set { runtime.onSignInRequired = newValue }
+    }
+
+    /// The bot's conversation with its owner.
+    func ownConversation(ofBot id: UUID) -> UUID? {
+        try? repository.loadConversations().first { $0.kind == .direct && $0.guest == nil && $0.participantIDs == [id] }?.id
     }
 
     /// Every conversation devices see, with whom it is.
