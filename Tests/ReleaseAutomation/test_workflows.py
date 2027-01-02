@@ -1378,6 +1378,8 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         self.assertEqual(flow.get('on', flow.get('true'))['pull_request']['types'], ['opened', 'synchronize', 'reopened', 'ready_for_review'])
         choose = next(step for step in flow['jobs']['versions']['steps'] if step.get('id') == 'scope')
         self.assertEqual(choose['env']['DRAFT'], '${{ github.event.pull_request.draft }}')
+        # Main requires "CI passed", which a draft's run must not give to the commit.
+        self.assertEqual(flow['jobs']['ci-passed']['name'], "CI passed${{ github.event.pull_request.draft && ' (draft)' || '' }}")
         before = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.push(self.commit('Tabs', path), before), ['checks', 'browser'])
 

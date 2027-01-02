@@ -661,7 +661,9 @@ jobs:
 
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
-    name: CI passed
+    # Under another name on a draft, which leaves out Pion and Rook: marked as ready, the same commit has no
+    # "CI passed" and cannot merge until the run that compiles them has passed.
+    name: CI passed${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [workflow-lint, versions, packaging-smoke, checks, checks-mac, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, compile-rook, compile-pion]
     if: always()
     runs-on: ubuntu-latest
