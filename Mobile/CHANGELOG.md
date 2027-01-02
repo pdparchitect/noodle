@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot’s page has Activity, next to Tools, to see what the bot is doing on its Hub.
+
+### Fixed
+
+- On-screen controls in a noodlet stay above the home indicator.
+
 ## [0.78.0] - 2027-01-02
 
 ### Added
