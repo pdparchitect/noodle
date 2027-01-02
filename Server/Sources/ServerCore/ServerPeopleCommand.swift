@@ -19,7 +19,7 @@ public enum ServerPeopleCommand {
                       "Stops their devices and bots until resumed."),
         CommandSyntax("user resume <person>",
                       "Lets them back in."),
-        CommandSyntax("user plan <person> <plan>",
+        CommandSyntax("user plan <person> <plan> [--yes]",
                       "Moves them to another plan."),
         CommandSyntax("user admin <person> on|off",
                       "Gives or removes permission to manage other people."),
@@ -38,7 +38,15 @@ public enum ServerPeopleCommand {
         // Inviting prints a link, and perhaps its QR code, of its own.
         if arguments.first == "invite" { return ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl user") }
         return AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
-                             render: { $0.people.map(table) })
+                                    before: { command in
+            if case .movePerson(let person, let plan) = command, !arguments.contains("--yes") { try stopping(person, on: plan, socket: socket, confirm: confirm) }
+        }, render: { $0.people.map(table) })
+    }
+
+    /// Says which bots would stop on the plan and asks first; asks nothing when none would.
+    private static func stopping(_ person: String, on plan: String, socket: URL, confirm: (String) -> Bool) throws {
+        guard let message = try ServerControl.admin(.botsStopping(person, plan: plan), socket: socket).message else { return }
+        guard confirm("\(message) Move them?") else { throw AdminWords.Usage("Nothing was changed.", code: 1) }
     }
 
     static func parse(_ arguments: [String], confirm: (String) -> Bool) throws -> HubAdminCommand {
@@ -60,6 +68,7 @@ public enum ServerPeopleCommand {
         case "suspend", "resume":
             return .suspendPerson(try words.exactly()[0], words.verb == "suspend")
         case "plan":
+            _ = words.flag("--yes")
             let names = try words.exactly()
             return .movePerson(names[0], plan: names[1])
         case "admin", "pairing":

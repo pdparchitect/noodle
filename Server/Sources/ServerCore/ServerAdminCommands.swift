@@ -43,9 +43,24 @@ public enum ServerAdminCommands {
         #endif
         var text = "\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user."
         if !unsigned.isEmpty { text += "\n\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n") }
+        let notices = configuration.notices()
+        if !notices.isEmpty { text += "\n\n" + notices.joined(separator: "\n") }
+        // Only the running server knows whose bots run on what.
+        var stopping: [String] = [], unchecked: String?
+        do { stopping = try ServerControl.stopping(with: file, socket: configuration.socket) } catch {
+            // While the server is off nothing stops. Anything else must not pass for "none would".
+            if (error as? ServerControlError)?.notRunning != true {
+                unchecked = "Could not check whether bots would stop with this file: \(error.localizedDescription)"
+            }
+        }
+        if !stopping.isEmpty {
+            text += "\n\nThese bots stop once the server starts again with this file, as their owner's plan no longer lends what they run on:\n" + stopping.map { "  \($0)" }.joined(separator: "\n")
+        }
+        if let unchecked { text += "\n\n\(unchecked)" }
         if let problem { text += "\n\n\(problem)" }
         if let notice { text += "\n\n\(notice)" }
-        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem, notice: notice))
+        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem, notice: notice,
+                                                      planNotices: notices.isEmpty ? nil : notices, stopping: stopping.isEmpty ? nil : stopping, stoppingUnchecked: unchecked))
         return problem == nil ? 0 : 1
     }
 
@@ -56,6 +71,10 @@ public enum ServerAdminCommands {
         var unsignedLogins: [String]
         var problem: String?
         var notice: String?
+        var planNotices: [String]?
+        var stopping: [String]?
+        /// Why it is not known which bots would stop.
+        var stoppingUnchecked: String?
     }
 
     #if os(Linux)

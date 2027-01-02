@@ -347,6 +347,91 @@ import Darwin
         XCTAssertEqual(result.code, 64)
     }
 
+    /// Moving someone to a plan without their bots' harness names those bots and asks first, unless told not to ask. Checking
+    /// a changed file names them too, and changes nothing.
+    func testTheAdminHearsWhichBotsAPlanStops() async throws {
+        let other = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: other) }
+        func file(family: String) -> String {
+            "data: \(other.path)\nharnesses:\n  codex: { path: /bin/sh }\nplans:\n  Family: { harnesses: \(family) }\n  Guests: { harnesses: [] }\n"
+        }
+        let hub = try ServerHub(configuration: ServerConfiguration(yaml: file(family: "[codex]")), listen: { _, _, _, _ in throw LinkError("not listening") })
+        let family = try XCTUnwrap(hub.access.plans.first { $0.name == "Family" }), guests = try XCTUnwrap(hub.access.plans.first { $0.name == "Guests" })
+        let ada = try hub.access.addUser(named: "Ada")
+        hub.access.move(ada, to: family)
+        hub.access.setOwner(ada, ofBot: try hub.repository.createAgent(named: "Alfred", harnessIdentifier: "codex").agent.id)
+        let socket = other.appendingPathComponent("noodled.sock"), control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        addTeardownBlock { @MainActor in control.stop() }
+        func run(_ words: [String], answer: Bool) async -> (code: Int32, said: String, asked: [String]) {
+            await Task.detached {
+                var said: [String] = [], asked: [String] = []
+                let code = ServerPeopleCommand.run(words, socket: socket, confirm: { asked.append($0); return answer },
+                                                   say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"), asked)
+            }.value
+        }
+        func plan() -> UUID? { hub.access.users.first { $0.id == ada.id }?.plan }
+
+        var result = await run(["plan", "ada", "Guests"], answer: false)
+        XCTAssertEqual(result.code, 1)
+        XCTAssertEqual(result.asked.count, 1)
+        XCTAssertTrue(result.asked.first?.contains("Alfred would stop on the Guests plan") == true, "\(result.asked)")
+        XCTAssertEqual(result.said, "Nothing was changed.")
+        XCTAssertEqual(plan(), family.id)
+        result = await run(["plan", "ada", "Guests"], answer: true)
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(plan(), guests.id)
+        result = await run(["plan", "ada", "Family"], answer: false)
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.asked, [], "Nothing stops on the way back")
+        result = await run(["plan", "ada", "Guests", "--yes"], answer: false)
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.asked, [])
+        XCTAssertEqual(plan(), guests.id)
+        _ = await run(["plan", "ada", "Family"], answer: false)
+        result = await run(["plan", "nobody", "Guests"], answer: true)
+        XCTAssertEqual(result.code, 1, result.said)
+        XCTAssertEqual(result.asked, [])
+        let gone = await Task.detached { ServerPeopleCommand.run(["plan", "ada", "Guests"], socket: other.appendingPathComponent("gone.sock"),
+                                                                 confirm: { _ in true }, say: { _ in }, complain: { _ in }) }.value
+        XCTAssertEqual(gone, 69, "Not running is not a mistake in the command")
+
+        let changed = other.appendingPathComponent("changed.yaml")
+        func stopping(_ yaml: String) async throws -> [String] {
+            try Data(yaml.utf8).write(to: changed)
+            // As a draft in the admin's own folder may be: one the server would not start with, which says nothing about its plans.
+            try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: changed.path)
+            return try await Task.detached { try ServerControl.stopping(with: changed, socket: socket) }.value
+        }
+        let same = try await stopping(file(family: "[codex]")), without = try await stopping(file(family: "[]"))
+        XCTAssertEqual(same, [])
+        XCTAssertEqual(without, ["Ada: Alfred"])
+        XCTAssertEqual(plan(), family.id)
+        XCTAssertTrue(hub.access.plans.first { $0.id == family.id }?.lendsHarness == true, "Asking changes no plan")
+        do {
+            _ = try await stopping("plans: [")
+            XCTFail("A file that cannot be read stops nobody?")
+        } catch { XCTAssertFalse(error.localizedDescription.isEmpty) }
+    }
+
+    /// A plan that lends only a login nobody has signed in to yet is not one without a harness: it is not ready.
+    func testAPlanWhoseLoginIsNotSignedInStillLendsAHarness() throws {
+        let other = root.appendingPathComponent("NotReady")
+        let hub = try ServerHub(configuration: ServerConfiguration(yaml: """
+        data: \(other.path)
+        harnesses:
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family: { harnesses: [codex/Work] }
+          Guests: { harnesses: [] }
+        """), listen: { _, _, _, _ in throw LinkError("not listening") })
+        let ada = try hub.add("Ada", plan: "Family"), bea = try hub.add("Bea", plan: "Guests")
+        XCTAssertFalse(hub.access.lendsNoHarness(to: ada))
+        XCTAssertTrue(hub.access.lendsNoHarness(to: bea))
+        XCTAssertEqual(hub.access.plans.first { $0.name == "Family" }?.lendsHarness, true)
+    }
+
     /// noodlectl bot log shows what a bot has been doing, as Show Activity does on the Mac: each line with its time,
     /// and its output under it, a line repeated with nothing under it folded into one.
     func testTheAdminReadsABotsActivityThroughTheServer() async throws {
@@ -560,7 +645,7 @@ import Darwin
         var result = await run(["create", "Alfred", "--harness", "claude-code"])
         XCTAssertEqual(result.code, 64, result.said)
         result = await run(["create", "Alfred", "--person", "Bea", "--harness", "claude-code"])
-        XCTAssertEqual(result.said, "Bea's plan does not lend claude-code.")
+        XCTAssertEqual(result.said, "Bea's plan has no harness, so bots can't run here for them.")
         result = await run(["create", "Alfred", "--person", "Ada", "--harness", "codex"])
         XCTAssertEqual(result.said, "Ada's plan does not lend codex. It lends claude-code and codex/Work.")
         result = await run(["create", "Alfred", "--person", "Ada", "--harness", "codex/work", "--model", "gpt-4"])
@@ -610,7 +695,7 @@ import Darwin
         result = await run(["transfer", "Jeeves", "Ada", "--yes"])
         XCTAssertEqual(result.said, "Jeeves is Ada's already.")
         result = await run(["transfer", "Jeeves", "Bea", "--yes"])
-        XCTAssertEqual(result.said, "Bea's plan does not lend the harness Jeeves runs on; give it one with --harness.")
+        XCTAssertEqual(result.said, "Bea's plan has no harness, so bots can't run here for them.")
         XCTAssertEqual(hub.access.owner(ofBot: jeeves.id), ada.id)
 
         result = await run(["transfer", "Jeeves", "Cy", "--harness", "codex/Work", "--yes"])

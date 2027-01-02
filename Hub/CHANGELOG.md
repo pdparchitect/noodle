@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A plan can lend no harness. People on it use shared bots, groups and bots from their own Mac.
+
 ### Fixed
 
 - A noodlet someone shared shows the picture its author gave it.

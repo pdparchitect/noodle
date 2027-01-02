@@ -136,7 +136,9 @@ import XCTest
         let admin = try HubAdmin(f.admin, access: f.access, isConnected: { $0.id == phone.id })
 
         let listed = try admin.users()
-        XCTAssertEqual(listed.plans, [LinkPlanChoice(id: HubPlan.defaultID, name: "Default"), LinkPlanChoice(id: f.family.id, name: "Family")])
+        XCTAssertEqual(listed.plans.map(\.id), [HubPlan.defaultID, f.family.id])
+        XCTAssertEqual(listed.plans.map(\.name), ["Default", "Family"])
+        XCTAssertEqual(listed.plans.map(\.noHarness), [true, true], "Nobody has given these plans a harness")
         XCTAssertEqual(listed.users, [
             LinkUser(id: f.admin.id, name: "Grace", plan: HubPlan.defaultID, canPairDevices: true, isAdmin: true,
                      devices: [LinkUserDevice(id: mac.id, name: "Grace’s Mac", paired: paired, lastSeen: paired, isConnected: false)]),

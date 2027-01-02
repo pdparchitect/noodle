@@ -3051,6 +3051,25 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return access.lends(HubHarness(provider: target.provider, profile: target.profile), model: model, to: user)
     }
 
+    private static let noHarness = LinkError("Your plan has no harness, so bots can’t run on this Hub for you.")
+
+    /// The bots here that their owner's plan lends what they run on, read once, to tell which ones other plans would stop.
+    public func lentBots() -> HubLentBots {
+        guard !access.isPersonal else { return HubLentBots() }
+        let owners = Dictionary(access.users.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var lent = HubLentBots()
+        for agent in (try? repository.loadAgents()) ?? [] where agent.archivedAt == nil && access.host(ofBot: agent.id) == nil {
+            guard let owner = access.owner(ofBot: agent.id).flatMap({ owners[$0] }),
+                  let provider = agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:)) else { continue }
+            // Nil is the harness's own login; one that cannot be read is lent by nobody.
+            let profile: UUID?
+            do { profile = try repository.loadAgentHarnessProfile(agent) } catch { continue }
+            let harness = HubHarness(provider: provider, profile: profile)
+            if access.lends(harness, model: agent.modelIdentifier, to: owner) { lent.add(agent, on: harness, of: owner.id) }
+        }
+        return lent
+    }
+
     /// Whether the user's plan lends the harness and model the bot runs on.
     private func lendsBot(_ agent: AgentRecord, to user: HubUser) -> Bool {
         guard !access.isPersonal else { return true }
@@ -3136,6 +3155,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             throw LinkError("This Noodle Hub does not know the harness \(draft.provider).")
         }
         let harness = HubHarness(provider: provider, profile: draft.profile)
+        guard !access.lendsNoHarness(to: user) else { throw Self.noHarness }
         guard lends(harness, to: user) else {
             throw LinkError("Your plan \(verb) \(provider.displayName).")
         }

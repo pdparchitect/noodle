@@ -204,13 +204,27 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
 - on Linux, how much memory and how many processes all bots together may use, and each person on a
   plan with all their bots; none unless you say.
 
+A plan can also lend no harness. Write that as an empty list:
+
+```yaml
+plans:
+  Guests:
+    harnesses: []
+```
+
+People on it talk with bots others share with them, take part in groups, and bring bots from their own Mac, which run
+there. They keep computers, browsers and noodlets as their plan allows. They just can't have bots that run on your
+server. If someone moves to such a plan, their bots finish what they're doing and then wait. Chats stay, and the bots
+start again by themselves once the plan has their harness. `noodlectl user plan` names these bots and asks first.
+
 Check it after every change:
 
 ```
 noodlectl check
 ```
 
-It lists every mistake with where it is in the file, and the logins nobody has signed in to yet.
+It lists every mistake with where it is in the file, and the logins nobody has signed in to yet. While
+the server runs, it also names the bots that would stop with the changed file.
 
 ## Network access
 

@@ -60,6 +60,33 @@ import NoodleCore
         }
     }
 
+    /// Whose bots would stop once the server starts again with `configuration`, each with their names, as their plan would
+    /// then not lend what those run on. It changes nothing.
+    static func stopping(with configuration: ServerConfiguration, bots: HubBots, access: HubAccess,
+                         profiles: HarnessProfileStore) throws -> [(person: String, bots: [String])] {
+        let logins = try profiles.load(), lent = bots.lentBots()
+        func after(_ plan: HubPlan) -> HubPlan {
+            var changed = plan
+            guard let written = configuration.plans.first(where: { matches(plan, $0.name) }) else { return plan }
+            changed.harnesses = Set(written.harnesses.map { HubHarness(provider: $0, profile: nil) })
+            for (provider, names) in written.profiles {
+                // One the Hub has no profile for yet runs no bot either.
+                let known = logins.filter { $0.provider == provider && names.contains($0.displayName) }
+                changed.harnesses.formUnion(known.map { HubHarness(provider: provider, profile: $0.id) })
+            }
+            changed.models = [:]
+            for harness in changed.harnesses { changed.models[harness] = written.models[harness.provider].map(Set.init) }
+            return changed
+        }
+        return access.users.compactMap { user in
+            guard let current = access.plans.first(where: { $0.id == user.plan }), let fallback = access.plans.first(where: \.isDefault) else { return nil }
+            // A plan left out of the file goes, and its people are on Default.
+            let kept = current.isDefault || configuration.plans.contains { matches(current, $0.name) }
+            let stopping = lent.stopping(of: user.id, on: after(kept ? current : fallback)).map(\.displayName)
+            return stopping.isEmpty ? nil : (user.name, stopping)
+        }
+    }
+
     /// The Default plan answers to its own name whatever it was renamed to on a Hub.
     private static func matches(_ plan: HubPlan, _ name: String) -> Bool {
         plan.name == name || (plan.isDefault && name == ServerConfiguration.defaultPlan)

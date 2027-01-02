@@ -266,6 +266,12 @@ enum LinkWireSamples {
                                  menu: "escape")
 
     static var alertGrant: CallGrant { var grant = callGrant; grant.alerts = true; return grant }
+    static var noHarnessStatus: LinkStatus { var status = minimalStatus; status.noHarness = true; return status }
+    static var noHarnessPlan: LinkPlanChoice {
+        var plan = LinkPlanChoice(id: id(0xC9), name: "Guests")
+        (plan.noHarness, plan.stopsBots) = (true, [id(0xC0): 2])
+        return plan
+    }
     static var alertingStatus: LinkStatus {
         var status = minimalStatus
         (status.repliesThroughPush, status.replyPushExpiresAt) = (true, date(86_400))
@@ -500,6 +506,8 @@ enum LinkWireSamples {
             S.response("status", .status(fullStatus)),
             S.response("status.minimal", .status(minimalStatus)),
             S.response("status.alerting", .status(alertingStatus)),
+            S.response("status.noHarness", .status(noHarnessStatus)),
+            S.response("users.noHarness", .users(LinkUsers(users: [], plans: [noHarnessPlan]))),
             S.response("bots", .bots([fullBot, minimalBot, sharedBot])),
             S.response("bot", .bot(fullBot)),
             S.response("bot.minimal", .bot(minimalBot)),
