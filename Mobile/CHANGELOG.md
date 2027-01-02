@@ -17,6 +17,7 @@
 ### Fixed
 
 - Starting a voice message could briefly freeze the screen while the microphone got ready.
+- A category in Library now has Done too, so you can close Library without going back first.
 - Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
 
 ### What to Test

@@ -382,12 +382,11 @@ struct LibraryScreen: View {
             .searchField(text: $search)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
-            }
+            .toolbar { done }
             .navigationDestination(for: LibrarySection.self) { section in
                 LibraryGrid(items: shelves.first { $0.section == section }?.items ?? [], actions: actions) { opening = $0 }
                     .navigationTitle(section.title)
+                    .toolbar { done }
             }
         }
         .sheet(item: $sharing) { item in item.sharingSheet(hubs: originalActions.destinations) { sharing = nil } }
@@ -397,6 +396,11 @@ struct LibraryScreen: View {
             dismiss()
             player?.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: items) }
         }
+    }
+
+    /// Closes Library from a category too, which may be the page it opened on.
+    private var done: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
     }
 
     private var rows: some View {
