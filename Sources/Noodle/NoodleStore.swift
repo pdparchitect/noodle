@@ -52,7 +52,11 @@ final class NoodleStore {
         }
     }
 
-    private(set) var agents: [AgentRecord] = []
+    private(set) var agents: [AgentRecord] = [] {
+        didSet { agentsByID = Dictionary(agents.map { ($0.id, $0) }) { first, _ in first } }
+    }
+    /// The same, to find a chat's bots without going through all of them, which every row of the sidebar does.
+    private(set) var agentsByID: [UUID: AgentRecord] = [:]
     /// Each bot's tasks here, as it keeps them through Messenger.
     private(set) var tasksByAgent: [UUID: [AgentTask]] = [:]
     /// The bots' calls held for the person's approval.
@@ -972,7 +976,7 @@ final class NoodleStore {
 
     /// A new message brings one back, also in a muted group.
     private func hidesAsSuspended(_ conversation: BotConversation) -> Bool {
-        let suspended = SuspendedChats.allSuspended(conversation.participants(among: agents), expected: conversation.participantIDs.count,
+        let suspended = SuspendedChats.allSuspended(participants(for: conversation), expected: conversation.participantIDs.count,
                                                     archived: { $0.archivedAt != nil }, indefinitely: \.isSuspendedIndefinitely)
         return SuspendedChats.hides(suspended, enabled: true, unread: hasUnreadMessages(in: conversation))
     }
@@ -1290,7 +1294,7 @@ final class NoodleStore {
     /// A group is archived itself; a bot's direct conversation follows its bot.
     /// Views may hold an older copy, so the current one decides.
     func isArchived(_ conversation: BotConversation) -> Bool {
-        current(conversation).isArchived(among: agents)
+        current(conversation).isArchived { agentsByID[$0] }
     }
 
     func activeParticipants(for conversation: BotConversation) -> [AgentRecord] {
@@ -1298,7 +1302,7 @@ final class NoodleStore {
     }
 
     func shownParticipants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.shownParticipants(among: agents)
+        conversation.shownParticipants { agentsByID[$0] }
     }
 
     /// Why nothing can be sent here, shown in place of the composer's prompt.
@@ -3335,7 +3339,7 @@ final class NoodleStore {
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
-        conversation.participants(among: agents)
+        conversation.participants { agentsByID[$0] }
     }
 
     /// Queue only local edits, after saving. A replacement reaches the Hub before the removal.

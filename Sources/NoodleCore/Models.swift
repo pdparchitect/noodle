@@ -209,15 +209,23 @@ extension BotConversation {
     }
 
     /// A group is archived itself; a bot's direct conversation follows its bot.
-    public func isArchived(among agents: [AgentRecord]) -> Bool {
+    public func isArchived(among agents: [AgentRecord]) -> Bool { isArchived(bot: Self.finding(in: agents)) }
+
+    /// `bot` finds one by its ID, for an app that keeps them that way: with many chats, going through all bots for each
+    /// costs more than all else.
+    public func isArchived(bot: (UUID) -> AgentRecord?) -> Bool {
         if kind == .group { return archivedAt != nil }
-        return participantIDs.first.flatMap { id in agents.first { $0.id == id } }?.archivedAt != nil
+        return participantIDs.first.flatMap(bot)?.archivedAt != nil
     }
+
+    private static func finding(in agents: [AgentRecord]) -> (UUID) -> AgentRecord? { { id in agents.first { $0.id == id } } }
 
     /// Whether it waits for someone to unsuspend its bots: a bot's direct conversation follows its bot, and a group
     /// counts once each of its bots, archived ones aside, does. A suspension until a time does not count.
-    public func isSuspendedIndefinitely(among agents: [AgentRecord]) -> Bool {
-        let kept = participants(among: agents).filter { $0.archivedAt == nil }
+    public func isSuspendedIndefinitely(among agents: [AgentRecord]) -> Bool { isSuspendedIndefinitely(bot: Self.finding(in: agents)) }
+
+    public func isSuspendedIndefinitely(bot: (UUID) -> AgentRecord?) -> Bool {
+        let kept = participants(bot: bot).filter { $0.archivedAt == nil }
         return !kept.isEmpty && kept.allSatisfy(\.isSuspendedIndefinitely)
     }
 
@@ -225,14 +233,16 @@ extension BotConversation {
     public var isShownHere: Bool { guest == nil }
 
     /// The conversation's bots that are still there, in its own order.
-    public func participants(among agents: [AgentRecord]) -> [AgentRecord] {
-        participantIDs.compactMap { id in agents.first { $0.id == id } }
-    }
+    public func participants(among agents: [AgentRecord]) -> [AgentRecord] { participants(bot: Self.finding(in: agents)) }
+
+    public func participants(bot: (UUID) -> AgentRecord?) -> [AgentRecord] { participantIDs.compactMap(bot) }
 
     /// The bots a conversation's picture and member line show: archived bots leave a group's unless every one is
     /// archived; a direct conversation always shows its bot.
-    public func shownParticipants(among agents: [AgentRecord]) -> [AgentRecord] {
-        let all = participants(among: agents)
+    public func shownParticipants(among agents: [AgentRecord]) -> [AgentRecord] { shownParticipants(bot: Self.finding(in: agents)) }
+
+    public func shownParticipants(bot: (UUID) -> AgentRecord?) -> [AgentRecord] {
+        let all = participants(bot: bot)
         guard kind == .group else { return all }
         let active = all.filter { $0.archivedAt == nil }
         return active.isEmpty ? all : active
