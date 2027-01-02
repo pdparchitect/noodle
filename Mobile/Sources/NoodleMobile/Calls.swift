@@ -275,6 +275,35 @@ final class SpokenAudio: @unchecked Sendable {
     func hear(_ samples: [Int16]) { lock.withLock { send }?(samples) }
 }
 
+/// Configure the call before fulfilling the system action. CallKit activates it.
+/// The engine takes its own lease when it starts, including for calls without CallKit.
+@MainActor final class CallSessionSetup {
+    private let audio: AppAudio.Coordinator
+    private let configure: @Sendable () throws -> Void
+    private var leases: [UUID: AppAudio.Lease] = [:]
+
+    init(audio: AppAudio.Coordinator = AppAudio.shared,
+         configure: @escaping @Sendable () throws -> Void = { try CallEngine.category(speaker: false) }) {
+        self.audio = audio
+        self.configure = configure
+    }
+
+    func prepare(_ id: UUID) async throws {
+        let lease = audio.acquire(.call)
+        leases.updateValue(lease, forKey: id)?.release()
+        do {
+            try await lease.run(configure)
+            try Task.checkCancellation()
+            guard leases[id] === lease else { throw CancellationError() }
+        } catch {
+            if leases[id] === lease { end(id) }
+            throw error
+        }
+    }
+
+    func end(_ id: UUID) { leases.removeValue(forKey: id)?.release() }
+}
+
 /// Calls on the phone's own call screen through CallKit, so they keep going, and show, while the
 /// phone is locked, and its buttons and headsets' mute and end them.
 ///
@@ -286,6 +315,7 @@ final class SpokenAudio: @unchecked Sendable {
 
     private let provider: CXProvider?
     private let controller = CXCallController()
+    private let setup = CallSessionSetup()
     /// Whose each call on the screen is.
     private var owners: [UUID: PhoneCallLine] = [:]
     /// Calls a push reported for their line before that line asked to ring them.
@@ -405,6 +435,7 @@ final class SpokenAudio: @unchecked Sendable {
     func stopRinging(_ id: UUID, unanswered: Bool, for line: PhoneCallLine) {
         guard owners[id] === line else { return }
         owners[id] = nil
+        setup.end(id)
         pushed.remove(id)
         provider?.reportCall(with: id, endedAt: nil, reason: unanswered ? .unanswered : .remoteEnded)
     }
@@ -422,6 +453,7 @@ final class SpokenAudio: @unchecked Sendable {
     func end(_ id: UUID, for line: PhoneCallLine) {
         guard provider != nil, owners[id] === line else { return }
         owners[id] = nil
+        setup.end(id)
         pushed.remove(id)
         finishActivation(id, with: .failure(CancellationError()))
         ending.insert(id)
@@ -464,19 +496,25 @@ final class SpokenAudio: @unchecked Sendable {
 
     func providerDidReset(_ provider: CXProvider) {
         if let id = activation?.id { finishActivation(id, with: .failure(CancellationError())) }
+        for id in owners.keys { setup.end(id) }
         owners = [:]
         pushed = []
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        // Set up, not activated: iOS activates the session for the call.
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
-            provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: nil)
-            action.fulfill()
-        } catch {
-            action.fail()
-            finishActivation(action.callUUID, with: .failure(error))
+        Task {
+            let id = action.callUUID
+            guard owners[id] != nil else { return action.fail() }
+            do {
+                // A late action may arrive after the engine already took over.
+                if activation?.id == id { try await setup.prepare(id) }
+                guard owners[id] != nil else { return action.fail() }
+                provider.reportOutgoingCall(with: id, startedConnectingAt: nil)
+                action.fulfill()
+            } catch {
+                action.fail()
+                finishActivation(id, with: .failure(error))
+            }
         }
     }
 
@@ -488,22 +526,28 @@ final class SpokenAudio: @unchecked Sendable {
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) { audioActive = false }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        // Set up, not activated: iOS activates the session for the call.
-        do {
-            // Its audio is the answered call's from when iOS activates it next.
-            audioActive = false
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
-            pushed.remove(action.callUUID)
-            // A call answered or declined elsewhere, or missed, meanwhile is not joined.
-            guard owners[action.callUUID]?.onAnswer?(action.callUUID) == true else { return action.fail() }
-            action.fulfill()
-        } catch {
-            action.fail()
+        audioActive = false
+        Task {
+            let id = action.callUUID
+            guard owners[id] != nil else { return action.fail() }
+            do {
+                try await setup.prepare(id)
+                pushed.remove(id)
+                // A call answered or declined elsewhere meanwhile is not joined.
+                guard owners[id]?.onAnswer?(id) == true else {
+                    setup.end(id)
+                    return action.fail()
+                }
+                action.fulfill()
+            } catch {
+                action.fail()
+            }
         }
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         action.fulfill()
+        setup.end(action.callUUID)
         let line = owners.removeValue(forKey: action.callUUID)
         pushed.remove(action.callUUID)
         if ending.remove(action.callUUID) == nil { line?.onEnd?(action.callUUID) }
@@ -539,9 +583,10 @@ final class SpokenAudio: @unchecked Sendable {
 @MainActor final class EngineCallAudio: CallAudio {
     var onFailure: ((String) -> Void)?
     var onSpeaker: ((Bool) -> Void)?
-    let playout = LinkCallPlayout()
-    private let microphone = MicrophoneTap()
-    private var engine: AVAudioEngine?
+    private let engine = CallEngine()
+    var playout: LinkCallPlayout { engine.playout }
+    private var lease: AppAudio.Lease?
+    private var ready = false
     private var speaker = false
     private var requestedSpeaker = false
     private var routeTask: Task<Void, Never>?
@@ -556,9 +601,18 @@ final class SpokenAudio: @unchecked Sendable {
         }
         try Task.checkCancellation()
         guard !closed else { throw CancellationError() }
-        microphone.hear = hear
-        try Self.setUp(speaker: false, activate: !sessionActive)
-        try startEngine(speaker: false)
+        let lease = AppAudio.acquire(.call)
+        self.lease = lease
+        engine.microphone.hear = hear
+        do {
+            try await lease.run { [engine] in try engine.start(speaker: false, activate: !sessionActive) }
+            try Task.checkCancellation()
+            guard !closed else { throw CancellationError() }
+            ready = true
+        } catch {
+            close()
+            throw error
+        }
         // A phone call or Siri interrupts the call; it cannot pick up again by itself.
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -568,93 +622,27 @@ final class SpokenAudio: @unchecked Sendable {
         configuration = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             let changed = ObjectIdentifier(note.object as AnyObject)
-            Task { @MainActor in
-                guard let self, let engine = self.engine, ObjectIdentifier(engine) == changed, self.routeTask == nil,
-                      !self.followCallScreen() else { return }
-                do { try self.resume(engine) } catch { self.onFailure?("The call's audio stopped.") }
-            }
+            Task { @MainActor in self?.routeChanged(engine: changed) }
         }
         route = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in _ = self?.followCallScreen() }
+            Task { @MainActor in self?.routeChanged() }
         }
         if requestedSpeaker { setSpeaker(true) }
     }
 
-    /// Changing the session under a running microphone silences it, so the session changes only
-    /// with the engine stopped.
-    private static func setUp(speaker: Bool, activate: Bool) throws {
-        let session = AVAudioSession.sharedInstance()
-        if speaker {
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
-        } else {
-            // A2DP plays AirPods at full quality while the phone's microphone listens.
-            try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
+    private func routeChanged(engine changed: ObjectIdentifier? = nil) {
+        guard !closed, let lease, routeTask == nil else { return }
+        let current = speaker
+        Task {
+            do {
+                let next = try await lease.run { [engine] in try engine.routeChanged(changed, speaker: current) }
+                if let next, !closed, routeTask == nil, current == speaker { onSpeaker?(next) }
+            } catch is CancellationError {
+            } catch {
+                if !closed { onFailure?("The call's audio stopped.") }
+            }
         }
-        if activate { try session.setActive(true) }
-        try session.overrideOutputAudioPort(speaker ? .speaker : .none)
-    }
-
-    private func startEngine(speaker: Bool) throws {
-        engine?.stop()
-        let engine = AVAudioEngine()
-        try engine.inputNode.setVoiceProcessingEnabled(speaker)
-        let format = AVAudioFormat(standardFormatWithSampleRate: Double(LinkCallAudio.sampleRate), channels: 1)!
-        let voice = Self.voice(from: playout, format: format)
-        engine.attach(voice)
-        engine.connect(voice, to: engine.mainMixerNode, format: format)
-        let input = engine.inputNode.inputFormat(forBus: 0)
-        guard input.sampleRate > 0, input.channelCount > 0 else { throw LinkError("The microphone could not start.") }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 960, format: input, block: Self.tap(microphone))
-        engine.prepare()
-        try engine.start()
-        // Starting voice processing sends the voice back to the earpiece.
-        try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
-        self.engine = engine
-        self.speaker = speaker
-    }
-
-    /// The audio thread calls these, so they must not belong to the main actor as closures made
-    /// inside its methods would.
-    nonisolated private static func voice(from playout: LinkCallPlayout, format: AVAudioFormat) -> AVAudioSourceNode {
-        AVAudioSourceNode(format: format) { _, _, frameCount, buffers in
-            let out = UnsafeMutableAudioBufferListPointer(buffers)[0]
-            let samples = out.mData!.assumingMemoryBound(to: Float.self)
-            let count = Int(frameCount)
-            let read = UnsafeMutableBufferPointer<Int16>.allocate(capacity: count)
-            defer { read.deallocate() }
-            playout.read(into: read)
-            for index in 0..<count { samples[index] = Float(read[index]) / 32_768 }
-            return noErr
-        }
-    }
-
-    nonisolated private static func tap(_ microphone: MicrophoneTap) -> AVAudioNodeTapBlock {
-        { buffer, _ in microphone.deliver(buffer) }
-    }
-
-    /// After a configuration change, the same engine listens again in the new format. A new
-    /// engine would set voice processing up again, which reports another change.
-    private func resume(_ engine: AVAudioEngine) throws {
-        guard !engine.isRunning else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        let input = engine.inputNode.inputFormat(forBus: 0)
-        guard input.sampleRate > 0, input.channelCount > 0 else { throw LinkError("The microphone could not start.") }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 960, format: input, block: Self.tap(microphone))
-        engine.prepare()
-        try engine.start()
-        try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
-    }
-
-    /// The call screen's speaker button routes the call without the app, and resuming would
-    /// route it back. The person's choice is followed instead, with echo cancellation on the
-    /// loudspeaker. Routes the app sets itself arrive while it switches, or match it after.
-    private func followCallScreen() -> Bool {
-        guard !closed, routeTask == nil,
-              let on = Self.speaker(afterRouteTo: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType), speaker: speaker)
-        else { return false }
-        onSpeaker?(on)
-        return true
     }
 
     /// Where the call goes once the route changed: nil to stay as it is. A car, AirPods or other headphones
@@ -671,22 +659,20 @@ final class SpokenAudio: @unchecked Sendable {
         return outputs.isEmpty ? nil : false
     }
 
-    func setMuted(_ muted: Bool) { microphone.isMuted = muted }
+    func setMuted(_ muted: Bool) { engine.microphone.isMuted = muted }
 
     func setSpeaker(_ on: Bool) {
         requestedSpeaker = on
-        guard engine != nil, !closed, routeTask == nil, requestedSpeaker != speaker else { return }
+        guard ready, let lease, !closed, routeTask == nil, requestedSpeaker != speaker else { return }
         // One route change at a time; further taps replace the requested route.
         routeTask = Task { [weak self] in
             guard let self else { return }
             defer { routeTask = nil }
             while !closed, requestedSpeaker != speaker {
                 let on = requestedSpeaker
-                engine?.inputNode.removeTap(onBus: 0)
-                engine?.stop()
                 do {
-                    try Self.setUp(speaker: on, activate: false)
-                    try startEngine(speaker: on)
+                    try await lease.run { [engine] in try engine.start(speaker: on, activate: false) }
+                    speaker = on
                 } catch {
                     if !closed { onFailure?(error.localizedDescription) }
                     return
@@ -702,15 +688,13 @@ final class SpokenAudio: @unchecked Sendable {
         closed = true
         routeTask?.cancel()
         routeTask = nil
-        microphone.hear = nil
+        engine.microphone.hear = nil
         [interruption, configuration, route].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver)
         interruption = nil
         configuration = nil
         route = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
-        AppAudio.release()
+        lease?.release { [engine] in engine.stop() }
+        lease = nil
     }
 
     /// Two rising notes, played to the person only.
@@ -727,6 +711,94 @@ final class SpokenAudio: @unchecked Sendable {
             return Int16(max(-1, min(1, sum)) * 32_767)
         }
     }()
+}
+
+/// Only the AppAudio queue touches the engine and its nodes. The tap and playout
+/// each synchronize the samples they exchange with the real-time audio thread.
+private final class CallEngine: @unchecked Sendable {
+    let microphone = MicrophoneTap()
+    let playout = LinkCallPlayout()
+    private var engine: AVAudioEngine?
+
+    func stop() {
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
+    func routeChanged(_ changed: ObjectIdentifier?, speaker: Bool) throws -> Bool? {
+        guard let engine, changed == nil || changed == ObjectIdentifier(engine) else { return nil }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        if let next = EngineCallAudio.speaker(afterRouteTo: outputs, speaker: speaker) { return next }
+        if changed != nil { try resume(engine, speaker: speaker) }
+        return nil
+    }
+
+    /// Changing the session under a running microphone silences it, so the session changes only
+    /// with the engine stopped.
+    static func category(speaker: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if speaker {
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+        } else {
+            // A2DP plays AirPods at full quality while the phone's microphone listens.
+            try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
+        }
+    }
+
+    func start(speaker: Bool, activate: Bool) throws {
+        stop()
+        try Self.category(speaker: speaker)
+        let session = AVAudioSession.sharedInstance()
+        if activate { try session.setActive(true) }
+        try session.overrideOutputAudioPort(speaker ? .speaker : .none)
+        let engine = AVAudioEngine()
+        try engine.inputNode.setVoiceProcessingEnabled(speaker)
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(LinkCallAudio.sampleRate), channels: 1)!
+        let voice = Self.voice(from: playout, format: format)
+        engine.attach(voice)
+        engine.connect(voice, to: engine.mainMixerNode, format: format)
+        let input = engine.inputNode.inputFormat(forBus: 0)
+        guard input.sampleRate > 0, input.channelCount > 0 else { throw LinkError("The microphone could not start.") }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 960, format: input, block: Self.tap(microphone))
+        self.engine = engine
+        engine.prepare()
+        try engine.start()
+        // Starting voice processing sends the voice back to the earpiece.
+        try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
+    }
+
+    /// The audio thread calls these, so they must not belong to the main actor as closures made
+    /// inside its methods would.
+    private static func voice(from playout: LinkCallPlayout, format: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { _, _, frameCount, buffers in
+            let out = UnsafeMutableAudioBufferListPointer(buffers)[0]
+            let samples = out.mData!.assumingMemoryBound(to: Float.self)
+            let count = Int(frameCount)
+            let read = UnsafeMutableBufferPointer<Int16>.allocate(capacity: count)
+            defer { read.deallocate() }
+            playout.read(into: read)
+            for index in 0..<count { samples[index] = Float(read[index]) / 32_768 }
+            return noErr
+        }
+    }
+
+    private static func tap(_ microphone: MicrophoneTap) -> AVAudioNodeTapBlock {
+        { buffer, _ in microphone.deliver(buffer) }
+    }
+
+    /// After a configuration change, the same engine listens again in the new format. A new
+    /// engine would set voice processing up again, which reports another change.
+    private func resume(_ engine: AVAudioEngine, speaker: Bool) throws {
+        guard !engine.isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        let input = engine.inputNode.inputFormat(forBus: 0)
+        guard input.sampleRate > 0, input.channelCount > 0 else { throw LinkError("The microphone could not start.") }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 960, format: input, block: Self.tap(microphone))
+        engine.prepare()
+        try engine.start()
+        try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .speaker : .none)
+    }
 }
 
 /// Turns the microphone's buffers, in whatever format the phone gives, into the call's audio.
@@ -958,13 +1030,66 @@ enum VoiceSample {
     }
 }
 
+/// Each preview keeps its own player, accessed only on the audio queue.
+private final class VoiceSamplePlayer: @unchecked Sendable {
+    private var player: AVAudioPlayer?
+
+    func start(_ url: URL) throws -> TimeInterval {
+        let player = try AVAudioPlayer(contentsOf: url)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default)
+        try session.setActive(true)
+        guard player.play() else { throw LinkError("The sample could not play.") }
+        self.player = player
+        return player.duration
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+    }
+}
+
+@MainActor @Observable final class VoicePreview {
+    private(set) var playing: String?
+    private var task: Task<Void, Never>?
+    private var lease: AppAudio.Lease?
+    private var current: VoiceSamplePlayer?
+
+    func play(_ voice: String, provider: String) {
+        stop()
+        guard let url = VoiceSample.url(provider: provider, voice: voice) else { return }
+        let player = VoiceSamplePlayer()
+        let next = AppAudio.acquire(.playback)
+        lease = next
+        current = player
+        task = Task { [weak self] in
+            do {
+                let duration = try await next.run { try player.start(url) }
+                guard self?.lease === next else { return }
+                self?.playing = voice
+                try await Task.sleep(for: .seconds(duration))
+            } catch {}
+            if self?.lease === next { self?.stop() }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        playing = nil
+        lease?.release { [current] in current?.stop() }
+        current = nil
+        lease = nil
+    }
+}
+
 /// A bot's voice: tapping one chooses it and plays its sample, so voices can be compared.
 struct VoicePicker: View {
     let provider: String
     let voices: [LinkCallVoice]
     @Binding var selection: String?
-    @State private var player: AVAudioPlayer?
-    @State private var playing: String?
+    @State private var preview = VoicePreview()
 
     var body: some View {
         ScrollView {
@@ -976,12 +1101,7 @@ struct VoicePicker: View {
         }
         .navigationTitle("Voice")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            guard playing != nil else { return }
-            player?.stop()
-            playing = nil
-            AppAudio.release(ifStill: .playback, mode: .default)
-        }
+        .onDisappear { preview.stop() }
     }
 
     private func group(_ title: String, _ presentation: LinkCallVoice.Presentation) -> some View {
@@ -997,12 +1117,12 @@ struct VoicePicker: View {
         let isSelected = selection == voice.id
         return Button {
             selection = voice.id
-            play(voice.id)
+            preview.play(voice.id, provider: provider)
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: "waveform")
                     .font(.title3)
-                    .symbolEffect(.variableColor.iterative, isActive: playing == voice.id)
+                    .symbolEffect(.variableColor.iterative, isActive: preview.playing == voice.id)
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                 Text(voice.name).font(.subheadline.weight(isSelected ? .semibold : .regular))
             }
@@ -1019,28 +1139,5 @@ struct VoicePicker: View {
         .accessibilityLabel(voice.name)
         .accessibilityHint("Chooses this voice and plays a sample")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func play(_ voice: String) {
-        player?.stop()
-        playing = nil
-        guard let url = VoiceSample.url(provider: provider, voice: voice), let next = try? AVAudioPlayer(contentsOf: url) else { return }
-        // Heard with the ring switch on silent, as a voice someone asked to hear should be; a call
-        // in progress keeps its own audio set-up.
-        let session = AVAudioSession.sharedInstance()
-        if session.category != .playAndRecord {
-            try? session.setCategory(.playback, mode: .default)
-            try? session.setActive(true)
-        }
-        next.play()
-        player = next
-        playing = voice
-        Task {
-            try? await Task.sleep(for: .seconds(next.duration))
-            if player === next, playing != nil {
-                playing = nil
-                AppAudio.release(ifStill: .playback, mode: .default)
-            }
-        }
     }
 }

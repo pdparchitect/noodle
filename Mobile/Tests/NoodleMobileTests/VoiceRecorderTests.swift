@@ -5,15 +5,95 @@ import AVFoundation
 @testable import NoodleMobile
 import Speech
 import Testing
+import Synchronization
 import UIKit
 
 @MainActor @Suite struct VoiceRecorderTests {
     @Test func discardingAnIdleRecorderDoesNotDeactivateAnotherCallsAudio() async {
-        var deactivations = 0
+        let audio = AppAudio.Coordinator(isRecording: { false }, deactivate: { Issue.record("An idle recorder released audio") })
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let recorder = VoiceRecorder(directory: directory, deactivateAudioSession: { deactivations += 1 })
+        let recorder = VoiceRecorder(directory: directory, audio: audio)
         await recorder.discard()
-        #expect(deactivations == 0, "An idle recorder never owned the call's audio session")
+        await audio.drain()
+    }
+
+    private final class SlowInput: VoiceInput {
+        let entered = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        let events = Mutex<[String]>([])
+
+        let blockEngine: Bool
+
+        init(blockEngine: Bool) { self.blockEngine = blockEngine }
+
+        private func waitForCancellation() {
+            entered.continuation.yield(())
+            // Let an incorrect main-thread implementation fail without hanging the suite.
+            if Thread.isMainThread { Issue.record("Starting audio blocked the main thread"); return }
+            resume.wait()
+        }
+        func activate() {
+            events.withLock { $0.append("activate") }
+            if !blockEngine { waitForCancellation() }
+        }
+        func start() {
+            events.withLock { $0.append("start") }
+            if blockEngine { waitForCancellation() }
+        }
+        func stop() { events.withLock { $0.append("stop") } }
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationDuringActivationOrEngineStartGivesBackAudio(blockEngine: Bool) async {
+        let input = SlowInput(blockEngine: blockEngine)
+        let audio = AppAudio.Coordinator(isRecording: { false }, deactivate: { input.events.withLock { $0.append("release") } })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let recorder = VoiceRecorder(directory: directory, audio: audio)
+        recorder.start { _ in input }
+        #expect(recorder.phase == .preparing)
+        var progress = input.entered.stream.makeAsyncIterator()
+        _ = await progress.next()
+        #expect(recorder.phase == .preparing)
+        await recorder.discard()
+        input.resume.signal()
+        await audio.drain()
+        #expect(recorder.phase == .idle)
+        #expect(!recorder.hasAudio)
+        let expected = blockEngine ? ["activate", "start", "stop", "release"] : ["activate", "stop", "release"]
+        #expect(input.events.withLock { $0 } == expected)
+    }
+
+    @Test func playbackAndRecordingHandOffInOrderEvenWhenAReleaseIsLate() async throws {
+        let events = Mutex<[String]>([])
+        let audio = AppAudio.Coordinator(isRecording: { false }, deactivate: { events.withLock { $0.append("release") } })
+        let first = audio.acquire(.playback)
+        try await first.run { events.withLock { $0.append("play") } }
+        let recording = audio.acquire(.recording)
+        try await recording.run { events.withLock { $0.append("record") } }
+        first.release { events.withLock { $0.append("stop player") } }
+        recording.release()
+        let second = audio.acquire(.playback)
+        try await second.run { events.withLock { $0.append("play again") } }
+        #expect(events.withLock { $0 } == ["play", "record", "stop player", "release", "play again"])
+        let third = audio.acquire(.playback)
+        try await third.run { events.withLock { $0.append("new player") } }
+        second.release()
+        try await third.run { events.withLock { $0.append("still playing") } }
+        third.release()
+        await audio.drain()
+        #expect(events.withLock { Array($0.suffix(3)) } == ["new player", "still playing", "release"])
+    }
+
+    @Test func playbackCannotReleaseAMicrophoneSessionEstablishedByTheSystem() async {
+        let systemCall = Mutex(false)
+        let audio = AppAudio.Coordinator(isRecording: { systemCall.withLock { $0 } }, deactivate: {
+            Issue.record("Playback released the call’s microphone session")
+        })
+        let playback = audio.acquire(.voiceMessage)
+        await audio.drain()
+        systemCall.withLock { $0 = true }
+        playback.release()
+        await audio.drain()
     }
 
     // Dictating keeps the screen awake, and ending it leaves a noodlet's own hold in place.

@@ -13,10 +13,13 @@
 
 ### Fixed
 
+- Starting a voice message could briefly freeze the screen while the microphone got ready.
 - Opening a chat or scrolling the list could pause while Noodle prepared Home Screen widgets, even with no widget installed.
 
 ### What to Test
 
+- Answer a call from the Lock Screen. Make a call, switch to speaker and back, then record a voice message.
+- Start a voice message and cancel while the microphone gets ready. Check that the screen responds and the microphone turns off. Play a message, record another right away, then play it back. Try again after a call and after closing a noodlet with sound.
 - Open chats and scroll during a burst of messages, first without widgets and then with Bots and Noodlets on the Home Screen. Change a pin or space and return to the Home Screen. Check the order, pictures and unread counts.
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
 - On iPhone and iPad, set a group to archive in a day. Rename it and check that the deadline stays the same. Pick a time a few minutes away, tap Keep Longer on the reminder and check that only the latest reminder offers it. Let the group archive, then bring it back and check that its messages remain and the setting reads Never.

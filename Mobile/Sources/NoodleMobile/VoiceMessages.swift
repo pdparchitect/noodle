@@ -33,67 +33,76 @@ import SwiftUI
     }
 
     private var localeIdentifier: String?
-    private var engine: AVAudioEngine?
+    @ObservationIgnored private var lease: AppAudio.Lease?
+    @ObservationIgnored private var input: (any VoiceInput)?
     private var sink: VoiceAudioSink?
     private var analyzer: SpeechAnalyzer?
     private var results: Task<Void, Never>?
     private var meterTask: Task<Void, Never>?
     private var generation = UUID()
     private var recognitionError: String?
-    private var ownsAudioSession = false
-    @ObservationIgnored private let deactivateAudioSession: @MainActor () -> Void
+    @ObservationIgnored private let audio: AppAudio.Coordinator
 
-    init(directory: URL, deactivateAudioSession: @escaping @MainActor () -> Void = { AppAudio.release() }) {
+    init(directory: URL, audio: AppAudio.Coordinator = AppAudio.shared) {
         self.directory = directory
-        self.deactivateAudioSession = deactivateAudioSession
+        self.audio = audio
     }
 
-    func start() {
+    func start() { start(preparing: prepareInput) }
+
+    func start(preparing prepare: @escaping @MainActor (UUID) async throws -> any VoiceInput) {
         guard phase == .idle else { return }
+        preparation = "Preparing speech…"
         phase = .preparing
         error = nil
         let token = UUID()
         generation = token
         Task {
             do {
-                let transcriber = try await prepareTranscriber(token: token)
-                guard await AVAudioApplication.requestRecordPermission() else {
-                    throw VoiceFailure("Microphone access is off. Turn it on for Noodle in Settings > Privacy & Security > Microphone.")
-                }
+                let input = try await prepare(token)
                 try check(token)
-                guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-                    throw VoiceFailure("No supported microphone format is available.")
-                }
+                self.input = input
+                preparation = "Starting microphone…"
+                let lease = audio.acquire(.recording)
+                self.lease = lease
+                try await lease.run { try input.activate() }
                 try check(token)
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-                try session.setActive(true)
-                ownsAudioSession = true
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let stream = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(64))
-                let sink = try VoiceAudioSink(url: audioURL, targetFormat: format, continuation: stream.continuation)
-                self.sink = sink
-                let analyzer = SpeechAnalyzer(modules: [transcriber])
-                self.analyzer = analyzer
-                listen(to: transcriber, token: token)
-                try await analyzer.prepareToAnalyze(in: format)
-                try await analyzer.start(inputSequence: stream.stream)
+                try await lease.run { try input.start() }
                 try check(token)
-                let engine = AVAudioEngine()
-                let input = engine.inputNode
-                Self.tap(input, into: sink)
-                try engine.start()
-                self.engine = engine
                 recordingStarted = Date()
                 phase = .recording
                 meter(token: token)
             } catch {
                 guard generation == token else { return }
                 await stopEngineAndAnalysis()
+                guard generation == token else { return }
                 self.error = error.localizedDescription
                 phase = .failed
             }
         }
+    }
+
+    private func prepareInput(token: UUID) async throws -> any VoiceInput {
+        let transcriber = try await prepareTranscriber(token: token)
+        guard await AVAudioApplication.requestRecordPermission() else {
+            throw VoiceFailure("Microphone access is off. Turn it on for Noodle in Settings > Privacy & Security > Microphone.")
+        }
+        try check(token)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw VoiceFailure("No supported microphone format is available.")
+        }
+        try check(token)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stream = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(64))
+        let sink = try VoiceAudioSink(url: audioURL, targetFormat: format, continuation: stream.continuation)
+        self.sink = sink
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        self.analyzer = analyzer
+        listen(to: transcriber, token: token)
+        try await analyzer.prepareToAnalyze(in: format)
+        try check(token)
+        try await analyzer.start(inputSequence: stream.stream)
+        return Microphone(sink: sink)
     }
 
     /// Nonisolated so the block doesn't inherit the main actor: the engine calls it on its audio thread.
@@ -107,6 +116,7 @@ import SwiftUI
         meterTask = Task {
             while !Task.isCancelled, generation == token, phase == .recording, let sink {
                 try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, generation == token else { return }
                 let snapshot = sink.snapshot()
                 duration = snapshot.duration
                 levels = snapshot.waveform
@@ -160,7 +170,11 @@ import SwiftUI
         guard phase == .recording else { return }
         phase = .finishing
         meterTask?.cancel()
+        let token = generation
         stopCapture()
+        await audio.drain()
+        guard token == generation else { return }
+        if let snapshot = sink?.snapshot() { duration = snapshot.duration; levels = snapshot.waveform }
         await finalizeAnalysis()
     }
 
@@ -237,17 +251,16 @@ import SwiftUI
     }
 
     private func stopCapture() {
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
-        // Conversation dismissal also discards idle recorders. Only a recorder which activated
-        // the session may deactivate it; otherwise this silences an unrelated call.
-        if ownsAudioSession {
-            ownsAudioSession = false
-            deactivateAudioSession()
+        if let lease {
+            lease.release { [input, sink] in
+                input?.stop()
+                sink?.finish()
+            }
+        } else {
+            sink?.finish()
         }
-        sink?.finish()
-        if let snapshot = sink?.snapshot() { duration = snapshot.duration; levels = snapshot.waveform }
+        lease = nil
+        input = nil
     }
 
     private func stopEngineAndAnalysis() async {
@@ -263,6 +276,40 @@ import SwiftUI
     private func check(_ token: UUID) throws {
         try Task.checkCancellation()
         guard generation == token else { throw CancellationError() }
+    }
+}
+
+protocol VoiceInput: Sendable {
+    func activate() throws
+    func start() throws
+    func stop()
+}
+
+/// Only the audio queue creates or touches the engine. A failed start still needs
+/// to remove the tap, so store it before asking the system to start.
+private final class Microphone: VoiceInput, @unchecked Sendable {
+    private let sink: VoiceAudioSink
+    private var engine: AVAudioEngine?
+
+    init(sink: VoiceAudioSink) { self.sink = sink }
+
+    func activate() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+    }
+
+    func start() throws {
+        let engine = AVAudioEngine()
+        VoiceRecorder.tap(engine.inputNode, into: sink)
+        self.engine = engine
+        try engine.start()
+    }
+
+    func stop() {
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
     }
 }
 
@@ -569,100 +616,122 @@ struct VoiceWaveform: View {
     }
 }
 
+/// Accessed only on AppAudio's queue, including seeks and position reads.
+private final class VoicePlayer: @unchecked Sendable {
+    private let player: AVAudioPlayer
+
+    init(_ url: URL) throws {
+        do { player = try AVAudioPlayer(contentsOf: url) } catch { throw VoiceFailure("The recording couldn’t be opened.") }
+    }
+
+    func play() throws -> Double {
+        if player.currentTime >= player.duration { player.currentTime = 0 }
+        guard player.play() else { throw VoiceFailure("The recording couldn’t be played.") }
+        return player.currentTime
+    }
+
+    func seek(_ fraction: Double) -> Double {
+        player.currentTime = min(player.duration, max(0, fraction * player.duration))
+        return player.currentTime
+    }
+
+    var position: Double? { player.isPlaying ? player.currentTime : nil }
+
+    func stop(rewind: Bool) {
+        player.stop()
+        if rewind { player.currentTime = 0 }
+    }
+}
+
 /// Plays one recording at a time, as on the Mac.
 @MainActor @Observable final class VoicePlayback {
     private static weak var active: VoicePlayback?
-    private var player: AVAudioPlayer?
+    private var player: VoicePlayer?
     private var loadedURL: URL?
     private var timer: Task<Void, Never>?
-    private var ownsAudioSession = false
+    private var lease: AppAudio.Lease?
+    private var generation = UUID()
+    private(set) var preparing = false
     private(set) var playing = false
     private(set) var position: Double = 0
     private(set) var error: String?
 
-    func toggle(url: URL) {
+    func toggle(url: URL) async {
         if loadedURL != url { reset() }
-        if playing { stop(); return }
+        await toggle { url }
+    }
+
+    func toggle(_ recording: VoiceRecordingFile) async {
+        await toggle { try await recording.current() }
+    }
+
+    private func toggle(locate: () async throws -> URL) async {
+        if playing || preparing { stop(); return }
+        Self.active?.stop()
+        Self.active = self
+        let token = UUID()
+        generation = token
+        preparing = true
+        error = nil
         do {
-            if player == nil { player = try Self.open(url); loadedURL = url }
-            // Before the audio is set up for this one, as stopping gives it back.
-            Self.active?.stop()
-            Self.active = self
-            // Through the speaker even with the ring switch set to silent, as a voice message expects.
-            let session = AVAudioSession.sharedInstance()
-            // A call or voice recording already owns the session and its microphone.
-            if session.category != .playAndRecord {
-                try session.setCategory(.playback, mode: .spokenAudio)
-                ownsAudioSession = true
-                try session.setActive(true)
-            }
-            guard let player else { return }
-            if player.currentTime >= player.duration { player.currentTime = 0 }
-            guard player.play() else { throw VoiceFailure("The recording couldn’t be played.") }
-            position = player.currentTime
+            let player = try await open(locate: locate, token: token)
+            let lease = AppAudio.acquire(.voiceMessage)
+            self.lease = lease
+            let current = try await lease.startVoiceMessage { try player.play() }
+            guard generation == token else { return }
+            position = current
+            preparing = false
             playing = true
-            error = nil
             timer = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled, let self else { return }
-                    position = player.currentTime
-                    if !player.isPlaying { stop(rewind: true); break }
+                    let value = try? await lease.run { player.position }
+                    guard !Task.isCancelled, let self, generation == token else { return }
+                    guard let value else { stop(rewind: true); return }
+                    position = value
                 }
             }
         } catch {
+            guard generation == token else { return }
             stop()
-            self.error = error.localizedDescription
+            if !(error is CancellationError) { self.error = error.localizedDescription }
         }
     }
 
-    func seek(_ fraction: Double) {
-        guard let player else { return }
-        player.currentTime = min(player.duration, max(0, fraction * player.duration))
-        position = player.currentTime
+    /// Reuse an open player if the file moved from the send queue into downloads.
+    private func open(locate: () async throws -> URL, token: UUID) async throws -> VoicePlayer {
+        if let player { return player }
+        let url = try await locate()
+        guard generation == token else { throw CancellationError() }
+        let found = try await AppAudio.shared.perform { try VoicePlayer(url) }
+        guard generation == token else { throw CancellationError() }
+        loadedURL = url
+        player = found
+        return found
     }
 
-    /// Seeks a recording that may not have played yet, loading it without playing it.
-    func seek(_ fraction: Double, in url: URL) {
-        if loadedURL != url { reset() }
-        if player == nil {
-            do { player = try Self.open(url); loadedURL = url; error = nil } catch {
-                self.error = error.localizedDescription
-                return
-            }
-        }
-        seek(fraction)
-    }
-
-    /// Plays or pauses a voice message's recording. One already open plays on even if its file has
-    /// moved since; otherwise it is looked for where it is now.
-    func toggle(_ recording: VoiceRecordingFile) async {
-        if player != nil, let loadedURL { return toggle(url: loadedURL) }
-        do { toggle(url: try await recording.current()) } catch { self.error = error.localizedDescription }
-    }
-
-    /// Seeks a voice message's recording, looking for it where it is now if it isn't open yet.
     func seek(_ fraction: Double, in recording: VoiceRecordingFile) async {
-        if player != nil { return seek(fraction) }
-        do { seek(fraction, in: try await recording.current()) } catch { self.error = error.localizedDescription }
-    }
-
-    /// AVAudioPlayer's own error names only a code, as "OSStatus error 2003334207".
-    private static func open(_ url: URL) throws -> AVAudioPlayer {
-        do { return try AVAudioPlayer(contentsOf: url) } catch { throw VoiceFailure("The recording couldn’t be opened.") }
+        let token = generation
+        do {
+            let player = try await open(locate: { try await recording.current() }, token: token)
+            let value = try await AppAudio.shared.perform { player.seek(fraction) }
+            guard generation == token else { return }
+            position = value
+            error = nil
+        } catch {
+            if generation == token { self.error = error.localizedDescription }
+        }
     }
 
     func stop(rewind: Bool = false) {
+        generation = UUID()
         timer?.cancel()
         timer = nil
-        // Stopped, not paused, so the audio is free to give back; the position stays.
-        player?.stop()
+        lease?.release { [player] in player?.stop(rewind: rewind) }
+        lease = nil
         playing = false
-        if rewind { player?.currentTime = 0; position = 0 }
-        if ownsAudioSession {
-            ownsAudioSession = false
-            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
-        }
+        preparing = false
+        if rewind { position = 0 }
     }
 
     func reset() {
@@ -736,13 +805,16 @@ struct VoicePlayButton: View {
 
     var body: some View {
         Button { Task { await playback.toggle(recording) } } label: {
-            Image(systemName: playback.playing ? "pause.fill" : "play.fill")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            Group {
+                if playback.preparing { ProgressView() }
+                else { Image(systemName: playback.playing ? "pause.fill" : "play.fill") }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(recording.url == nil)
-        .accessibilityLabel(playback.playing ? "Pause voice message" : "Play voice message")
+        .accessibilityLabel(playback.preparing ? "Cancel playback" : playback.playing ? "Pause voice message" : "Play voice message")
     }
 }
 

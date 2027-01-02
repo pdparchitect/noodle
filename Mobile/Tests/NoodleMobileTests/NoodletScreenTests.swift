@@ -232,12 +232,15 @@ import XCTest
 
     /// While a noodlet is open its sound plays with the ring switch set to silent, alongside what
     /// else is playing; afterwards the app goes back to the switch, still alongside it.
-    func testANoodletIsHeardWithTheRingSwitchSilent() {
+    func testANoodletIsHeardWithTheRingSwitchSilent() async {
         let session = AVAudioSession.sharedInstance()
-        NoodletSound.start()
+        let sound = NoodletSound()
+        sound.start()
+        await AppAudio.drain()
         XCTAssertEqual(session.category, .playback)
         XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
-        NoodletSound.stop()
+        sound.stop()
+        await AppAudio.drain()
         XCTAssertEqual(session.category, .ambient)
     }
 }

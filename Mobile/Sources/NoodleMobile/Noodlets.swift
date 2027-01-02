@@ -314,6 +314,7 @@ struct NoodletDeviceScreen: View {
         LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
     @Environment(\.scenePhase) private var scenePhase
+    @State private var sound = NoodletSound()
     @State private var feedback = PlayerFeedback()
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
@@ -557,7 +558,7 @@ struct NoodletDeviceScreen: View {
         .onChange(of: Playback(small: small, call: player?.call == true, ready: revealed), initial: true) { previous, state in
             guard state.ready, let page else { return }
             player?.page = page.web
-            if previous.call && !state.call { NoodletSound.start() }
+            if previous.call && !state.call { sound.start() }
             state.apply(to: page.web, manifest: page.manifest)
         }
         .onAppear { gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close) }
@@ -581,6 +582,7 @@ struct NoodletDeviceScreen: View {
         .onDisappear {
             internet.cancel()
             feedback.leave()
+            sound.stop()
             answer(false)
             download?.cancel()
             hardware.detach()
@@ -590,7 +592,6 @@ struct NoodletDeviceScreen: View {
             lease = nil
             guard player?.owns(owner) != false else { return }
             if player?.page === page?.web { player?.page = nil; player?.onTV = false }
-            NoodletSound.stop()
             ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
@@ -717,7 +718,7 @@ struct NoodletDeviceScreen: View {
                 self.page = nil
             }
             self.page = page
-            NoodletSound.start()
+            sound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
             // Subscribe before loading so even changes during startup are buffered.
@@ -836,18 +837,38 @@ final class ControllerReader: NSObject, WKScriptMessageHandler {
 
 /// A noodlet's sound, heard while it is open even with the ring switch set to silent, as a game
 /// is, and alongside whatever else is playing.
-@MainActor enum NoodletSound {
-    static func start() {
-        // Calls and voice recordings own the shared session until they finish.
-        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
-        try? AVAudioSession.sharedInstance().setActive(true)
+@MainActor final class NoodletSound {
+    private let audio: AppAudio.Coordinator
+    private let activate: @Sendable () throws -> Void
+    private var lease: AppAudio.Lease?
+
+    init(audio: AppAudio.Coordinator = AppAudio.shared, activate: @escaping @Sendable () throws -> Void = {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, options: .mixWithOthers)
+        try session.setActive(true)
+    }) {
+        self.audio = audio
+        self.activate = activate
     }
 
-    static func stop() {
-        guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        AppAudio.rest()
+    @discardableResult
+    func start(ready: (@MainActor () -> Void)? = nil) -> Task<Void, Never>? {
+        let next = audio.acquire(.noodlet)
+        lease?.release()
+        lease = next
+        next.enqueue { [activate] in try? activate() }
+        // The system picture needs a configured session before asking to start.
+        guard let ready else { return nil }
+        return Task { [weak self] in
+            // A call may have taken over while the system set up playback.
+            guard (try? await next.run { true }) == true, self?.lease === next else { return }
+            ready()
+        }
+    }
+
+    func stop() {
+        lease?.release()
+        lease = nil
     }
 }
 
