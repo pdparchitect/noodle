@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.79.0] - 2027-01-02
+
 ### Added
 
 - A bot’s page has Activity, next to Tools, to see what the bot is doing on its Hub.

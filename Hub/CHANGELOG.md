@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.87.0] - 2027-01-02
+
 ### Added
 
 - Permission questions from noodlets on your Mac reach your other devices through the Hub the bot is shared on, once you turn that on in Noodle on the Mac. Only the bot’s owner sees them.
