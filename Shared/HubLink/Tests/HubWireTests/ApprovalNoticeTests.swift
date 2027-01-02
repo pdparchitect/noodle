@@ -69,11 +69,11 @@ final class ApprovalNoticeTests: XCTestCase {
                                  ("\u{0}", "0000"), ("\u{7}", "0007"), ("\u{1B}", "001B"), ("\r", "000D"), ("\u{85}", "0085"), ("\u{2028}", "2028"),
                                  ("\u{3164}", "3164"), ("\u{2800}", "2800"), ("\u{FE0F}", "FE0F"), ("\u{E0061}", "E0061"), ("\u{E000}", "E000")] {
             let notice = try notice(["a": "x\(hidden)y"])
-            XCTAssertTrue(notice.text.contains("a: x⟨U+\(number)⟩y\n"), number)
+            XCTAssertTrue(notice.text.contains("a: x<U+\(number)>y\n"), number)
             XCTAssertFalse(notice.canApprove, number)
             XCTAssertFalse(try self.notice(["a": "1"], service: "x\(hidden)y").canApprove, number)
             XCTAssertFalse(try self.notice(["x\(hidden)y": "1"]).canApprove, number)
-            XCTAssertTrue(try self.notice([:], reason: "x\(hidden)y").text.contains("says: x⟨U+\(number)⟩y"), number)
+            XCTAssertTrue(try self.notice([:], reason: "x\(hidden)y").text.contains("says: x<U+\(number)>y"), number)
         }
         // Letters that run from right to left are shown as they are, but leave Approve to the app.
         let hebrew = try notice(["a": "שלום"])
@@ -113,7 +113,7 @@ final class ApprovalNoticeTests: XCTestCase {
         let approval = LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Linear", tool: "t",
                                     input: #"{"b":"two\nlines\u202e","a":{"x":[1,"\/"]},"c":""}"#, reason: "", createdAt: Date())
         XCTAssertEqual(approval.inputLines.map(\.name), ["a", "b", "c"])
-        XCTAssertEqual(approval.inputLines.map(\.value), [#"{"x":[1,"/"]}"#, "two\nlines⟨U+202E⟩", ""])
+        XCTAssertEqual(approval.inputLines.map(\.value), [#"{"x":[1,"/"]}"#, "two\nlines<U+202E>", ""])
         XCTAssertEqual(CallText.lines(of: "no JSON").map(\.value), ["no JSON"])
     }
 }

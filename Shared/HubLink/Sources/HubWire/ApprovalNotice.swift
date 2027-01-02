@@ -77,14 +77,14 @@ public enum CallText {
     }
 
     /// The text with each character that cannot be seen, or that turns the direction of the text around, as its number, such
-    /// as ⟨U+202E⟩. Line breaks and tabs stay.
+    /// as <U+202E>. Line breaks and tabs stay.
     public static func visible(_ text: String) -> String {
         let scalars = Array(text.unicodeScalars)
         var shown = String.UnicodeScalarView()
         for (index, scalar) in scalars.enumerated() {
             if isHidden(scalar, after: index > 0 ? scalars[index - 1] : nil, before: index + 1 < scalars.count ? scalars[index + 1] : nil) {
                 let number = String(scalar.value, radix: 16, uppercase: true)
-                shown.append(contentsOf: "⟨U+\(String(repeating: "0", count: max(0, 4 - number.count)))\(number)⟩".unicodeScalars)
+                shown.append(contentsOf: "<U+\(String(repeating: "0", count: max(0, 4 - number.count)))\(number)>".unicodeScalars)
             } else if scalar != "\r" { shown.append(scalar) }
         }
         return String(shown)
