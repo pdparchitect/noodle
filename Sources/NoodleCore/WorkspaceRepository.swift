@@ -287,6 +287,16 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("agent-locations.json")
     }
 
+    /// When each bot last got a review of its tasks, and each task was last in one. Beside the bots rather than in the app's
+    /// preferences, which a server whose account has no home folder cannot keep.
+    public func loadTaskReviewDates() -> [UUID: Date] { (try? read([UUID: Date].self, from: taskReviewsURL)) ?? [:] }
+
+    public func saveTaskReviewDates(_ dates: [UUID: Date]) throws { try write(dates, to: taskReviewsURL) }
+
+    private var taskReviewsURL: URL {
+        rootURL.appendingPathComponent("task-reviews.json")
+    }
+
     /// The groups' own notification levels, without those of conversations deleted, which are dropped and saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
     /// yet. `notificationsChanged` says whether any were dropped, for whoever mirrors them.
     public func keptConversationSettings(of known: Set<UUID>? = nil) throws -> KeptConversationSettings {

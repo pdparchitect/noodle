@@ -177,7 +177,7 @@ public final class AgentRuntimeCoordinator {
     /// How many days apart a bot with old tasks is asked to look through them; 0 is never.
     public private(set) var taskReviewDays: Int
     /// When each bot last got a review, and each task was last in one.
-    @ObservationIgnored private var taskReviewDates: [UUID: Date]
+    @ObservationIgnored private var taskReviewDates: [UUID: Date] = [:]
     @ObservationIgnored private var nextTaskReview: Date?
     /// When each bot last finished or abandoned a turn, heartbeat turns included.
     public private(set) var lastActiveDates: [UUID: Date]
@@ -549,7 +549,6 @@ public final class AgentRuntimeCoordinator {
             lastActivity: Self.loadDates(from: defaults, key: Self.lastActivityDatesKey)
         )
         taskReviewDays = max(0, defaults.object(forKey: Self.taskReviewDaysKey) as? Int ?? 1)
-        taskReviewDates = Self.loadDates(from: defaults, key: Self.taskReviewDatesKey)
         lastActiveDates = Self.loadDates(from: defaults, key: Self.lastActiveDatesKey)
         sessionStartDates = Self.loadDates(from: defaults, key: Self.sessionStartDatesKey)
         lastInteractionDates = Self.loadDates(from: defaults, key: Self.lastInteractionDatesKey)
@@ -812,7 +811,6 @@ public final class AgentRuntimeCoordinator {
     }
 
     private static let taskReviewDaysKey = "Noodle.taskReview.days"
-    private static let taskReviewDatesKey = "Noodle.taskReview.dates"
     private static let sessionStartDatesKey = "Noodle.session.startDates"
     private static let lastInteractionDatesKey = "Noodle.session.lastInteractionDates"
     private static let lastActivityDatesKey = "Noodle.heartbeat.lastActivityDates"
@@ -845,7 +843,10 @@ public final class AgentRuntimeCoordinator {
     public func checkTaskReviews(repository: WorkspaceRepository) {
         let date = now()
         // Not at launch, when every bot is starting and the person has just opened the app.
-        guard let due = nextTaskReview else { return nextTaskReview = date.addingTimeInterval(2 * Self.taskReviewSpacing) }
+        guard let due = nextTaskReview else {
+            taskReviewDates = repository.loadTaskReviewDates()
+            return nextTaskReview = date.addingTimeInterval(2 * Self.taskReviewSpacing)
+        }
         guard taskReviewDays > 0, date >= due else { return }
         nextTaskReview = date.addingTimeInterval(Self.taskReviewSpacing)
         let interval = TimeInterval(taskReviewDays) * 86_400, reviewed = taskReviewDates
@@ -863,8 +864,7 @@ public final class AgentRuntimeCoordinator {
             // Anything older no longer holds a review back.
             let kept = max(interval, AgentTaskReview.oldAfter)
             self.taskReviewDates = self.taskReviewDates.filter { date.timeIntervalSince($0.value) < kept }
-            self.defaults.set(Dictionary(uniqueKeysWithValues: self.taskReviewDates.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
-                              forKey: Self.taskReviewDatesKey)
+            try? repository.saveTaskReviewDates(self.taskReviewDates)
             self.wake(review.agentID, note: review.note, repository: repository)
         }
     }

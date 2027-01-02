@@ -70,19 +70,22 @@ import XCTest
         }
     }
     @MainActor final class Fixture {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let clock = Clock(), factory = Factory()
+        let root: URL
+        let clock: Clock, factory = Factory()
         let defaults: UserDefaults
         let suite = "Noodle.HarnessTransitionTests.\(UUID())"
         let runtime: AgentRuntimeCoordinator
         let repository: WorkspaceRepository
         let agent: AgentRecord
-        init(allowExtended: Bool = false) throws {
+        /// `earlier` is one this continues after a restart, with its bots and time but none of its preferences.
+        init(allowExtended: Bool = false, after earlier: Fixture? = nil) throws {
+            root = earlier?.root ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            clock = earlier?.clock ?? Clock()
             defaults = UserDefaults(suiteName: suite)!
             defaults.set(allowExtended, forKey: AgentAccessConfiguration.unrestrictedAccessKey)
             repository = WorkspaceRepository(rootURL: root)
             try repository.prepare()
-            agent = try repository.createAgent(named: "James", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+            agent = try earlier?.agent ?? repository.createAgent(named: "James", harnessIdentifier: HarnessProvider.codex.rawValue).agent
             let selection = HarnessSelection()
             selection.setFallbacks([.claudeCode]); selection.setFallback(on: true)
             let factory = factory, clock = clock
@@ -421,14 +424,16 @@ import XCTest
             "You've hit your limit. For additional usage, run /login to switch to an API usage-billed account."))
     }
 
-    /// Passes the time, then lets whatever that started finish.
-    private func reviewTasks(_ f: Fixture, after seconds: TimeInterval) async throws {
+    /// Passes the time, then lets whatever that started finish: until `processes` have had `wakes` in all, or for a moment
+    /// where nothing more is expected.
+    private func reviewTasks(_ f: Fixture, after seconds: TimeInterval, until wakes: Int = 0, of processes: Process...) async throws {
         f.clock.date += seconds
         f.runtime.checkTaskReviews(repository: f.repository)
-        // Tasks and wakes are read and written off the main thread.
-        for _ in 0..<15 {
+        // Tasks and wakes are read and written off the main thread, which takes longer on a busy machine.
+        for step in 0..<500 {
             try await Task.sleep(for: .milliseconds(10))
             f.runtime.checkWakes(repository: f.repository)
+            if step >= 15, processes.reduce(0, { $0 + $1.wakes }) >= wakes { break }
         }
     }
     private func idleBot(_ f: Fixture) async throws -> Process {
@@ -446,7 +451,7 @@ import XCTest
         try await reviewTasks(f, after: 86_400)
         XCTAssertEqual(process.wakes, 0, "Nothing is old yet, so no turn is spent")
         let fresh = try f.repository.addTask(agentID: id, title: "Book the train", now: f.clock.date)
-        try await reviewTasks(f, after: 86_400)
+        try await reviewTasks(f, after: 86_400, until: 1, of: process)
         XCTAssertEqual(process.wakes, 1)
         let notes = try f.repository.listWakes(agentID: id).due.map(\.note)
         XCTAssertEqual(notes.count, 1)
@@ -456,13 +461,31 @@ import XCTest
         _ = try f.repository.updateTask(agentID: id, id: old.id, state: .dropped, now: f.clock.date)
         for _ in 1...4 { try await reviewTasks(f, after: 5 * 3600) }
         XCTAssertEqual(process.wakes, 1, "One review a day")
-        try await reviewTasks(f, after: 5 * 3600)
+        try await reviewTasks(f, after: 5 * 3600, until: 2, of: process)
         XCTAssertEqual(process.wakes, 2)
         let second = try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note)
         XCTAssertTrue(second.contains(fresh.id.uuidString))
         XCTAssertFalse(second.contains(kept.id.uuidString), "Looked at and kept, it waits as long as an old one again")
-        try await reviewTasks(f, after: 86_400)
+        try await reviewTasks(f, after: 86_400, until: 3, of: process)
         XCTAssertTrue(try XCTUnwrap(f.repository.listWakes(agentID: id).due.first?.note).contains(kept.id.uuidString))
+    }
+
+    /// A server that restarts often must not spend a turn on the same tasks each time.
+    func testARestartBringsNoSecondReviewTheSameDay() async throws {
+        let f = try fixture(), process = try await idleBot(f)
+        _ = try f.repository.addTask(agentID: f.agent.id, title: "Find a venue", now: f.clock.date)
+        try await reviewTasks(f, after: 2 * 86_400, until: 1, of: process)
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: f.agent.id).due.count, 1, "Read, or the note would come again")
+        f.runtime.stopAll(); process.finishStop(true)
+
+        let again = try Fixture(after: f)
+        addTeardownBlock { @MainActor in again.cleanUp() }
+        let next = try await idleBot(again)
+        for _ in 1...3 { try await reviewTasks(again, after: 3600) }
+        XCTAssertEqual(next.wakes, 0)
+        try await reviewTasks(again, after: 2 * 86_400, until: 1, of: next)
+        XCTAssertEqual(next.wakes, 1, "Due again once as old as before")
     }
 
     func testABusyBotAndOneTurnedOffGetNoReview() async throws {
@@ -480,7 +503,7 @@ import XCTest
         process.canReceiveHeartbeat = true
         try await reviewTasks(f, after: 600)
         XCTAssertEqual(process.wakes, 0, "It answered someone ten minutes ago")
-        try await reviewTasks(f, after: 1800)
+        try await reviewTasks(f, after: 1800, until: 1, of: process)
         XCTAssertEqual(process.wakes, 1)
     }
 
@@ -491,11 +514,11 @@ import XCTest
         let second = try XCTUnwrap(f.factory.processes.last)
         second.canReceiveHeartbeat = true
         for id in [f.agent.id, other.id] { _ = try f.repository.addTask(agentID: id, title: "Find a venue", now: f.clock.date) }
-        try await reviewTasks(f, after: 2 * 86_400)
+        try await reviewTasks(f, after: 2 * 86_400, until: 1, of: first, second)
         XCTAssertEqual(first.wakes + second.wakes, 1)
-        try await reviewTasks(f, after: 60)
+        try await reviewTasks(f, after: 60, until: 1, of: first, second)
         XCTAssertEqual(first.wakes + second.wakes, 1)
-        try await reviewTasks(f, after: 5 * 60)
+        try await reviewTasks(f, after: 5 * 60, until: 2, of: first, second)
         XCTAssertEqual([first.wakes, second.wakes], [1, 1])
     }
 
