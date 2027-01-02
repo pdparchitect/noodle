@@ -840,8 +840,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func createGroup(_ draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil) throws -> LinkGroup {
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
-        try Self.checkArchive(draft, keptAs: draft.keptAs)
-        try checkClock(draft)
+        try checkArchive(draft, keptAs: draft.keptAs)
         var kept: KeptGroup?
         if let keptAs = draft.keptAs {
             guard !access.isPersonal, let device, device.user == user.id else { throw LinkError("Only a device can keep a group here.") }
@@ -877,17 +876,21 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return group(try repository.loadConversations().first { $0.id == conversation.id } ?? conversation)
     }
 
-    /// Noodle for Windows has no clock for its own groups yet. A device that still offers the limit must hear so.
-    private func checkClock(_ draft: LinkGroupDraft) throws {
+    /// A personal Windows Hub has no archive timer yet. A paired device
+    /// can still have an earlier capability response when it sends an edit.
+    var schedulesGroupArchive: Bool {
         #if os(Windows)
-        if access.isPersonal, let schedule = draft.archiveSchedule, schedule != .never {
-            throw LinkError("Noodle for Windows can’t archive groups automatically yet.")
-        }
+        !access.isPersonal
+        #else
+        true
         #endif
     }
 
     /// A command is for the keeper. A resolved date is only for the keeper's copy.
-    private static func checkArchive(_ draft: LinkGroupDraft, keptAs: UUID?) throws {
+    private func checkArchive(_ draft: LinkGroupDraft, keptAs: UUID?) throws {
+        guard draft.archiveSchedule == nil || schedulesGroupArchive else {
+            throw LinkError("This Hub doesn’t support automatic archiving.")
+        }
         if let keptAs {
             guard draft.archiveSchedule == nil, draft.keptAs == nil || draft.keptAs == keptAs,
                   draft.keptArchiveAt == nil || draft.keptArchiveCleared != true else {
@@ -904,8 +907,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                             byAdmin: Bool = false) throws -> LinkGroup {
         let before = try ownedGroup(id, by: user)
         if !byAdmin { try checkKeeper(of: before, device) }
-        try Self.checkArchive(draft, keptAs: before.keptOn?.conversation)
-        try checkClock(draft)
+        try checkArchive(draft, keptAs: before.keptOn?.conversation)
         if byAdmin && (draft.archiveSchedule != nil || draft.keptArchiveCleared == true ||
                        (draft.keptArchiveAt != nil && draft.keptArchiveAt != before.archiveAt)) {
             throw LinkError("Only the owner can change the archive schedule.")
