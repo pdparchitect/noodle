@@ -631,6 +631,32 @@ import Darwin
 
     /// noodlectl notify tells people in their conversations, as the Hub's own line, and wakes their bots with it as
     /// the admin's notice; it says who it is for, and is in the activity log.
+    /// Alerts turn on and off in the running server, which says how they are; anything else is refused before it is asked.
+    func testAlertsTurnOnWithoutARestart() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerAlertsCommand.run(words, socket: socket, say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        XCTAssertFalse(hub.link.alertsThroughPush)
+        var result = await run([])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Alerts for sleeping phones are off. Turn them on with: noodlectl alerts on")
+        result = await run(["on"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(hub.link.alertsThroughPush)
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Turned alerts for sleeping phones on")
+        result = await run(["maybe"])
+        XCTAssertEqual(result.code, 64)
+        XCTAssertTrue(hub.link.alertsThroughPush)
+        result = await run(["off"])
+        XCTAssertEqual(result.said, "Alerts for sleeping phones are off.")
+        XCTAssertFalse(hub.link.alertsThroughPush)
+    }
+
     func testTheAdminsNoticeReachesPeopleInTheirConversationsAndWakesTheirBots() async throws {
         let socket = root.appendingPathComponent("noodled.sock")
         func run(_ words: [String]) async -> (code: Int32, said: String) {

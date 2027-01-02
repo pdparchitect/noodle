@@ -149,6 +149,8 @@ public struct HubDevice: Identifiable, Codable, Hashable, Sendable {
     /// How to ring the device through Noodle Push while it is away, if it gave the Hub a grant. Missing in
     /// files from before, which reads as none: the device sends one when it next connects.
     public var callPush: HubCallPush?
+    /// How to alert the device through Noodle Push while it is away, the same way.
+    public var replyPush: HubCallPush?
     /// Not a paired device. Removing the phone removes both the reader and push grant.
     public var widgetKey: LinkPublicKey?
     public var widgetGrant: CallGrant?
@@ -658,6 +660,17 @@ public struct HubSharing: Codable, Equatable, Sendable {
         guard let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].callPush != push else { return }
         devices[index].callPush = push
         save()
+    }
+
+    public func setReplyPush(_ push: HubCallPush?, for device: HubDevice) {
+        guard let index = devices.firstIndex(where: { $0.id == device.id }), devices[index].replyPush != push else { return }
+        devices[index].replyPush = push
+        save()
+    }
+
+    public func dropReplyPush(_ push: HubCallPush, for device: HubDevice) {
+        guard let current = devices.first(where: { $0.id == device.id }), current.replyPush == push else { return }
+        setReplyPush(nil, for: current)
     }
 
     /// Forgets a grant Push refused, unless the device has sent another meanwhile.

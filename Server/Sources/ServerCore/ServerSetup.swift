@@ -150,7 +150,7 @@ public struct ServerSetup {
 
     public func run() throws {
         try checkMachine()
-        let (configuration, admin) = try configure()
+        let (configuration, admin, alerts) = try configure()
         try install(configuration)
         #if os(Linux)
         if system.shouldProbeInstalledSandbox(paths.installed) {
@@ -164,7 +164,7 @@ public struct ServerSetup {
         }
         #endif
         signIn(configuration)
-        try start(configuration, admin: admin)
+        try start(configuration, admin: admin, alerts: alerts)
     }
 
     // MARK: The machine
@@ -193,7 +193,7 @@ public struct ServerSetup {
     // MARK: The file
 
     /// The file, and the admin's name when this run wrote it.
-    private func configure() throws -> (ServerConfiguration, admin: String?) {
+    private func configure() throws -> (ServerConfiguration, admin: String?, alerts: Bool) {
         let file = paths.configuration
         if FileManager.default.fileExists(atPath: file.path) {
             conversation.say("\(file.path) is already there.")
@@ -204,7 +204,7 @@ public struct ServerSetup {
                 guard problems.isEmpty else {
                     throw SetupError("\(file.path) has problems to fix first:\n" + problems.map { "  \($0)" }.joined(separator: "\n"))
                 }
-                return (configuration, nil)
+                return (configuration, nil, false)
             }
             let aside = file.deletingLastPathComponent().appendingPathComponent("noodled.yaml.\(Self.stamp(now))")
             try FileManager.default.moveItem(at: file, to: aside)
@@ -255,12 +255,14 @@ public struct ServerSetup {
         #else
         let callPush = false
         #endif
+        let alerts = conversation.confirm(
+            "Alert sleeping phones about new replies through Noodle Push, which sees the server address, device identifiers and timing but not who wrote or what?", default: false)
         let text = Self.yaml(name: name, address: address, harnesses: harnesses, interface: interface, callPush: callPush)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
         conversation.say("Wrote \(file.path). Edit it to change plans; people are added with noodlectl user add.")
-        return (configuration, admin)
+        return (configuration, admin, alerts)
     }
 
     /// When a file was moved aside, to the minute, in the server's time zone.
@@ -431,12 +433,13 @@ public struct ServerSetup {
     }
 
     /// Starts the server, then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
-    private func start(_ configuration: ServerConfiguration, admin: String?) throws {
+    private func start(_ configuration: ServerConfiguration, admin: String?, alerts: Bool) throws {
         try runOrFail(["systemctl", "daemon-reload"])
         try runOrFail(["systemctl", "enable", "--now", "noodled"])
         guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
+        if alerts { try runOrFail(noodlectl(["alerts", "on"])) }
         guard let admin else {
             conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl user invite <name>.")
             return

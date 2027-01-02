@@ -218,6 +218,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Lets the Hub ring this device through Noodle Push while it is away or Noodle is closed, or with no
     /// grant stops it. Answered with `done`. Only a Hub whose status says `ringsThroughPush` knows it.
     case callPush(LinkCallPush)
+    /// Lets the Hub alert this device through Noodle Push while it is away, or stops it. Only for a Hub whose status says
+    /// `repliesThroughPush`.
+    case replyPush(LinkCallPush)
     case addressReader
     /// The phone grants a separate key read-only access to its bot summaries. Nil revokes it.
     case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
@@ -1656,6 +1659,11 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// When the grant the Hub keeps for this device runs out. Nil while it keeps none, as before the first or
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
+    /// Whether the Hub tells this device of replies, held calls and questions through Noodle Push while it is away, once
+    /// it has a grant from `replyPush`. Nil where it does not, as from a Hub that uses iCloud.
+    public var repliesThroughPush: Bool?
+    /// When the grant the Hub keeps for that runs out. Nil while it keeps none.
+    public var replyPushExpiresAt: Date?
     public var supportsWidgets: Bool { widgetAccess == true }
     /// Older Hubs offered widget refresh whenever they could wake a phone for a call.
     public var supportsWidgetPush: Bool { supportsWidgets && (widgetPush ?? ringsThroughPush) }
@@ -1754,7 +1762,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, repliesThroughPush, replyPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, takesHostedQuestions, schedulesGroupArchive, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
@@ -1776,6 +1784,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         keepsAnnotations = try c.decode(.keepsAnnotations, or: false)
         signsInToBrowsers = try c.decode(.signsInToBrowsers, or: false)
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
+        repliesThroughPush = try c.decodeIfPresent(Bool.self, forKey: .repliesThroughPush)
+        replyPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .replyPushExpiresAt)
         addressLookup = try c.decodeIfPresent(Bool.self, forKey: .addressLookup)
         widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
         widgetPush = try c.decodeIfPresent(Bool.self, forKey: .widgetPush)
