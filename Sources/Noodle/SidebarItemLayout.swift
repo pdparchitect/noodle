@@ -27,9 +27,13 @@ extension EnvironmentValues {
 
 struct SidebarGridHeading: View {
     let title: String
+    /// For a section that folds.
+    var isOpen: Binding<Bool>? = nil
 
     var body: some View {
-        Text(title)
+        Group {
+            if let isOpen { FoldingHeading(title, isOpen: isOpen) } else { Text(title) }
+        }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
             .padding(.leading, 4)

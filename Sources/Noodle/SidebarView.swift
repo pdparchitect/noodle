@@ -239,42 +239,50 @@ private struct SidebarList: View {
         if !conversations.isEmpty {
             // Open while it holds the conversation shown.
             let holdsSelection = conversations.contains { $0.id == store.selectedConversationID }
-            DisclosureGroup("Suspended (\(conversations.count))", isExpanded: Binding(
-                get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 })) {
-                if icons {
-                    ConversationIconGrid { ForEach(conversations) { conversationItem($0, icons: true) } }.padding(.vertical, 4)
-                } else {
-                    ForEach(conversations) { conversationItem($0, icons: false) }
+            let title = "Suspended (\(conversations.count))"
+            let isOpen = Binding(get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 })
+            if icons {
+                SidebarGridHeading(title: title, isOpen: isOpen)
+                if isOpen.wrappedValue {
+                    ConversationIconGrid { ForEach(conversations) { conversationItem($0, icons: true, underSuspended: true) } }
+                        .padding(.vertical, 4)
+                }
+            } else {
+                Section {
+                    if isOpen.wrappedValue { ForEach(conversations) { conversationItem($0, icons: false, underSuspended: true) } }
+                } header: {
+                    FoldingHeading(title, isOpen: isOpen)
                 }
             }
-            .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
-    private func conversationItem(_ conversation: BotConversation, icons: Bool) -> some View {
+    private func conversationItem(_ conversation: BotConversation, icons: Bool, underSuspended: Bool = false) -> some View {
         if icons {
-            conversationIcon(conversation)
+            conversationIcon(conversation, underSuspended: underSuspended)
         } else {
-            conversationRow(conversation)
+            conversationRow(conversation, underSuspended: underSuspended)
                 .tag(SidebarSelection.conversation(conversation.id))
                 .contextMenu { menu(for: conversation) }
         }
     }
 
-    private func conversationRow(_ conversation: BotConversation) -> some View {
+    private func conversationRow(_ conversation: BotConversation, underSuspended: Bool = false) -> some View {
         ConversationRow(conversationID: conversation.id, isGroup: conversation.kind == .group,
             isSelected: store.selectedConversationID == conversation.id,
-            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
+            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard,
+                                            underSuspended: underSuspended))
             .equatable()
             // Outside the equatable row, where the list can see them.
             .sidebarItemInsets()
     }
 
-    private func conversationIcon(_ conversation: BotConversation) -> some View {
+    private func conversationIcon(_ conversation: BotConversation, underSuspended: Bool) -> some View {
         ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
             isSelected: store.selectedConversationID == conversation.id,
-            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
+            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard,
+                                            underSuspended: underSuspended))
             .equatable()
             // Like a row clicked: selected, and its input focused.
             .onTapGesture {
@@ -376,11 +384,12 @@ struct ConversationRowContent: Equatable {
     var isUnread: Bool
     var isMuted: Bool
 
-    @MainActor init(_ conversation: BotConversation, store: NoodleStore, detail: ConversationRowDetail) {
+    /// `underSuspended` leaves out that its bot is suspended, as the heading above it says.
+    @MainActor init(_ conversation: BotConversation, store: NoodleStore, detail: ConversationRowDetail, underSuspended: Bool = false) {
         participants = store.shownParticipants(for: conversation)
         title = store.title(for: conversation)
         timestamp = SidebarTimestamp.text(for: store.lastMessageDate(of: conversation))
-        let shownPause = store.sidebarPause(for: conversation)
+        let shownPause = store.sidebarPause(for: conversation).flatMap { underSuspended && $0.tone == .suspended ? nil : $0 }
         pause = shownPause?.summary
         pauseTone = shownPause?.tone ?? .attention
         self.detail = store.sidebarDetail(for: conversation, showing: detail)

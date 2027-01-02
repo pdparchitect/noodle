@@ -2900,12 +2900,11 @@ struct AgentsView: View {
                             iconSection("Others", rest)
                         }
                         if !listing.suspended.isEmpty {
-                            suspendedGroup(listing.suspended) {
-                                ConversationIconGrid { ForEach(listing.suspended) { icon($0) } }.padding(.vertical, 4)
+                            let isOpen = showsSuspended(holding: listing.suspended)
+                            iconHeading { suspendedHeading(listing.suspended) }
+                            if isOpen.wrappedValue {
+                                ConversationIconGrid { ForEach(listing.suspended) { icon($0, underSuspended: true) } }.padding(.vertical, 4)
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.top, 12)
                         }
                         if !libraryShelves.isEmpty || !waiting.isEmpty {
                             iconTitle("Library")
@@ -2961,7 +2960,13 @@ struct AgentsView: View {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
                     }
-                    if !listing.suspended.isEmpty { suspendedGroup(listing.suspended) { agentRows(listing.suspended) } }
+                    if !listing.suspended.isEmpty {
+                        Section {
+                            if showsSuspended(holding: listing.suspended).wrappedValue { agentRows(listing.suspended, underSuspended: true) }
+                        } header: {
+                            suspendedHeading(listing.suspended)
+                        }
+                    }
                     if !libraryShelves.isEmpty || !waiting.isEmpty {
                         Section("Library") {
                             LibraryProgress(hubs: waiting)
@@ -3329,24 +3334,26 @@ struct AgentsView: View {
         }
     }
 
-    @ViewBuilder
-    private func iconTitle(_ title: String?) -> some View {
-        if let title {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 8)
-                .padding(.top, 12)
-                .accessibilityAddTraits(.isHeader)
-        }
+    private func iconHeading(@ViewBuilder _ heading: () -> some View) -> some View {
+        heading()
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 8)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func icon(_ row: Row) -> some View {
+    @ViewBuilder
+    private func iconTitle(_ title: String?) -> some View {
+        if let title { iconHeading { Text(title) } }
+    }
+
+    private func icon(_ row: Row, underSuspended: Bool = false) -> some View {
         Button { navigation.open(row.id, in: layout) } label: {
             AgentIcon(chats: row.chats, thread: row.thread,
                       line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
                       unread: row.chats.isUnread(row.thread), muted: row.chats.isMuted(row.thread),
-                      selected: layout == .split && navigation.current == row.id)
+                      selected: layout == .split && navigation.current == row.id, underSuspended: underSuspended)
         }
         .buttonStyle(.plain)
         .hoverEffect(.lift)
@@ -3399,22 +3406,25 @@ struct AgentsView: View {
         }
     }
 
-    private func suspendedGroup(_ rows: [Row], @ViewBuilder content: @escaping () -> some View) -> some View {
-        // Open while it holds the conversation shown beside the list.
+    /// Open while it holds the conversation shown beside the list.
+    private func showsSuspended(holding rows: [Row]) -> Binding<Bool> {
         let holdsSelection = layout == .split && rows.contains { $0.id == navigation.selection }
-        return DisclosureGroup("Suspended (\(rows.count))", isExpanded: Binding(
-            get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 }), content: content)
-            .foregroundStyle(.secondary)
+        return Binding(get: { showsSuspended || holdsSelection }, set: { showsSuspended = $0 })
     }
 
-    private func agentRows(_ rows: [Row]) -> some View {
+    private func suspendedHeading(_ rows: [Row]) -> some View {
+        FoldingHeading("Suspended (\(rows.count))", isOpen: showsSuspended(holding: rows))
+    }
+
+    private func agentRows(_ rows: [Row], underSuspended: Bool = false) -> some View {
         ForEach(rows) { row in
             rowLink(row,
                     AgentRow(chats: row.chats, thread: row.thread, latest: row.chats.latestMessage(of: row.thread),
                              line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
                              unread: row.chats.isUnread(row.thread),
                              muted: row.chats.isMuted(row.thread),
-                             hub: chats.count > 1 && spaceChats == nil ? row.chats.pairing.hubName : nil))
+                             hub: chats.count > 1 && spaceChats == nil ? row.chats.pairing.hubName : nil,
+                             underSuspended: underSuspended))
             // As in Messages: dividers between rows, none above the first.
             .listRowSeparator(row.id == rows.first?.id ? .hidden : .visible, edges: .top)
             // Room for the unread dot, as far from the edge as from the picture.
@@ -3953,11 +3963,13 @@ private struct AgentRow: View, Equatable {
     var muted = false
     /// The conversation's Hub, when several are shown together.
     var hub: String?
+    /// In the section of suspended bots, whose heading says so for all of them.
+    var underSuspended = false
     static let dotSize: CGFloat = 10, dotGap: CGFloat = 8
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.chats === b.chats && a.thread == b.thread && a.latest == b.latest && a.line == b.line && a.unread == b.unread && a.muted == b.muted
-            && a.hub == b.hub
+            && a.hub == b.hub && a.underSuspended == b.underSuspended
     }
 
     var body: some View {
@@ -3987,7 +3999,7 @@ private struct AgentRow: View, Equatable {
                     }
                 }
                 // Why its bots do not answer takes the preview's first line, as on the Mac, so the row keeps its height.
-                let pause = chats.rowPauseSummary(for: thread)
+                let pause = underSuspended ? nil : chats.rowPauseSummary(for: thread)
                 if let pause {
                     Text(pause).font(.subheadline).foregroundStyle(chats.pauseColor(for: thread)).lineLimit(1)
                 }
@@ -4053,9 +4065,10 @@ private struct AgentIcon: View {
     let unread: Bool
     let muted: Bool
     let selected: Bool
+    var underSuspended = false
 
     var body: some View {
-        let pause = chats.rowPauseSummary(for: thread)
+        let pause = underSuspended ? nil : chats.rowPauseSummary(for: thread)
         VStack(spacing: 4) {
             ThreadAvatar(chats: chats, thread: thread, size: 60)
                 .overlay(alignment: .topLeading) {
