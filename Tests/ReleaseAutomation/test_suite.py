@@ -131,6 +131,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(updated['manifest']['components'][:3], initial['manifest']['components'])
         self.assertEqual(suite.COMMANDS, {'terminal'})
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires ditto')
     def test_fetch_puts_the_terminal_command_beside_the_apps(self):
         def publish(member):
             content = io.BytesIO()
@@ -253,6 +254,7 @@ class SuiteTests(unittest.TestCase):
             (Path(temporary) / 'scripts/dmg-background.swift').write_text('A changed installer design')
             self.assertNotEqual(suite.recipe_digest(), before)
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires ditto')
     def test_fetch_uses_cached_original_bundles_and_downloads_only_the_patched_app(self):
         def archive(product, version):
             self.github.app(product, version)
