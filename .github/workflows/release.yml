@@ -710,6 +710,9 @@ jobs:
   prepare-server:
     needs: [versions, checks]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.versions.outputs.server == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 

@@ -5,19 +5,23 @@ Usage:
   prebuilt.py key NAME              what NAME is built from, as a short checksum
   prebuilt.py image NAME ARCH       where NAME for ARCH is published, as ghcr.io/...:KEY-ARCH
   prebuilt.py exists NAME ARCH      exits 0 when it is published, 1 when not
-  prebuilt.py fetch NAME ARCH DEST  unpacks it into DEST, or fails saying which workflow publishes it
+  prebuilt.py fetch NAME ARCH DEST [--wait MINUTES]
+                                    unpacks it into DEST, or fails saying which workflow publishes it. With --wait, one
+                                    that workflow is still building for the same commit is waited for, at most MINUTES
 
 A build is published as an image of one layer from scratch, which holds its files. Anyone can fetch it: the
 package is public, and the token asked for is anonymous and pull-only.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
-from urllib.error import HTTPError
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -116,21 +120,62 @@ def tag(name, arch):
     return f"{key(name)}-{arch}"
 
 
+def run_building(name):
+    """Where this commit's run of the workflow that publishes NAME is at work, or None when none is. One for a pull request
+    publishes nothing."""
+    file = next(path for path in BUILDS[name]["paths"] if path.startswith(".github/workflows/"))
+    query = urlencode({"head_sha": os.environ["GITHUB_SHA"], "per_page": 100})
+    request = Request(f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/{Path(file).name}/runs?{query}",
+                      headers={"Accept": "application/vnd.github+json", "Authorization": "Bearer " + os.environ["GH_TOKEN"]})
+    with urlopen(request, timeout=60) as response:
+        runs = json.load(response)["workflow_runs"]
+    return next((run["html_url"] for run in runs if run["status"] != "completed" and run["event"] != "pull_request"), None)
+
+
+def published(name, reference, minutes, pause=60):
+    """The registry and manifest of NAME, the latter None when it is not published. One still being built is waited for."""
+    end = time.monotonic() + minutes * 60
+    said = False
+    while True:
+        try:
+            # Before the registry: a run that publishes and ends between the two is then not missed.
+            building = run_building(name) if minutes else None
+            # A new token each time, as they last a few minutes.
+            registry = Registry(name)
+            manifest = registry.manifest(reference)
+            if manifest or not building:
+                return registry, manifest
+            if not said:
+                print(f"{reference} is not published yet. Waiting for {building}, at most {minutes} minutes.", flush=True)
+                said = True
+        except URLError as error:
+            # A refusal stays one. Anything else may pass.
+            if not minutes or isinstance(error, HTTPError) and error.code < 500 or time.monotonic() >= end:
+                raise
+            print(f"Asking again: {error}", flush=True)
+        if time.monotonic() >= end:
+            print(f"Waited {minutes} minutes.", file=sys.stderr)
+            return registry, None
+        time.sleep(pause)
+
+
 def main(args):
     if len(args) < 2 or args[1] not in BUILDS or args[0] not in {"key", "image", "exists", "fetch"}:
         raise SystemExit(__doc__)
     command, name = args[0], args[1]
+    minutes = 0
+    if command == "fetch" and len(args) == 6 and args[4] == "--wait" and args[5].isdigit():
+        minutes, args = int(args[5]), args[:4]
     if command == "key":
         print(key(name))
         return 0
     if len(args) < 3:
         raise SystemExit(__doc__)
     reference = tag(name, args[2])
-    registry = Registry(name)
     if command == "image":
-        print(f"ghcr.io/{registry.repo}:{reference}")
+        print(f"ghcr.io/{Registry(name).repo}:{reference}")
         return 0
-    manifest = registry.manifest(reference)
+    registry, manifest = published(name, reference, minutes)
     if command == "exists":
         return 0 if manifest else 1
     if len(args) != 4:
