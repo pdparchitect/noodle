@@ -222,7 +222,9 @@ import XCTest
         XCTAssertEqual(runner.starts.last?.resumeViewers, [runner.artifact])
         allowed = false
         stores.accessChanged()
-        for _ in 0..<20 where runner.closed.isEmpty { await Task.yield() }
+        // By the clock, as a busy Mac can go through any number of yields before the other side runs.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while runner.closed.isEmpty, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertEqual(runner.closed, [runner.artifact])
         let second = try await ask(laptop, guest, "personalRead")
         XCTAssertEqual(first, second)
@@ -284,7 +286,9 @@ import XCTest
             notices.append(event)
         }
         _ = try await stores.open(id, of: bot, for: owner) { true }
-        for _ in 0..<100 where notices.isEmpty { await Task.yield() }
+        // By the clock, as a busy Mac can go through any number of yields before the other side runs.
+        let deadline2 = ContinuousClock.now + .seconds(20)
+        while notices.isEmpty, ContinuousClock.now < deadline2 { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertEqual(notices, [.noodletDataChanged(noodletID: id, path: "book", personal: false)])
     }
 

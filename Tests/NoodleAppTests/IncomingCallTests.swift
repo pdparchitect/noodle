@@ -14,7 +14,9 @@ import XCTest
     private let date = Date()
 
     private func wait(_ what: String, _ predicate: () -> Bool) async throws {
-        for _ in 0..<500 where !predicate() { await Task.yield() }
+        // By the clock, as a busy Mac can go through any number of yields before the other side runs.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !predicate(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertTrue(predicate(), what)
     }
 

@@ -16,7 +16,9 @@ import XCTest
     }
 
     private func settle(_ controller: HarnessProfilesController, _ profile: HarnessProfile) async {
-        for _ in 0..<200 where controller.activity[profile.id] != nil { await Task.yield() }
+        // By the clock, as a busy Mac can go through any number of yields before the other side runs.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while controller.activity[profile.id] != nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
     }
 
     func testProfilesFollowTheStoreThroughCreateRenameAndDelete() throws {
