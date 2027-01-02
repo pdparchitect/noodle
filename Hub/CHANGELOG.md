@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Messages reach other devices faster when several people are chatting at once.
+
 ## [0.86.0] - 2027-01-02
 
 ### Added
