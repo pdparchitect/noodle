@@ -90,6 +90,7 @@ import WinSDK
         // turned on, with the choice kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
         let runtime = AgentRuntimeCoordinator(discovery: discovery, defaults: defaults,
+                                              memory: RuntimeMemory(file: root.appendingPathComponent("runtime-memory.json")),
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
