@@ -671,6 +671,11 @@ enum WidgetLibraryState {
         return [paused, "Offline: " + offline.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Orange for a bot that waits, as in the Mac's sidebar; gray for one somebody suspended, which was deliberate.
+    func pauseColor(for thread: HubThread, now: Date = Date()) -> Color {
+        thread.bot.map { isSuspended($0, now: now) } == true ? .secondary : .orange
+    }
+
     /// What a conversation's row says. Suspending a bot was deliberate, so only its own row mentions it, not a group's.
     func rowPauseSummary(for thread: HubThread, now: Date = Date()) -> String? {
         let members = thread.group.map(members(of:))?.filter { !isSuspended($0, now: now) } ?? []
@@ -3842,7 +3847,7 @@ private struct AgentRow: View, Equatable {
                 // Why its bots do not answer takes the preview's first line, as on the Mac, so the row keeps its height.
                 let pause = chats.rowPauseSummary(for: thread)
                 if let pause {
-                    Text(pause).font(.subheadline).foregroundStyle(.red).lineLimit(1)
+                    Text(pause).font(.subheadline).foregroundStyle(chats.pauseColor(for: thread)).lineLimit(1)
                 }
                 Text(line)
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -3922,7 +3927,7 @@ private struct AgentIcon: View {
             Text(thread.name).font(.footnote.weight(.semibold)).lineLimit(1)
             Text(pause ?? line)
                 .font(.caption2.weight(pause == nil ? .regular : .medium))
-                .foregroundStyle(pause == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                .foregroundStyle(pause == nil ? Color.secondary : chats.pauseColor(for: thread))
                 .multilineTextAlignment(.center)
                 .lineLimit(2, reservesSpace: true)
         }
@@ -4393,7 +4398,7 @@ private struct PauseBar: View {
         HStack(spacing: 12) {
             Text(summary)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.red)
+                .foregroundStyle(chats.pauseColor(for: thread))
                 .lineLimit(2)
             Spacer(minLength: 0)
             if let bot = kickable {

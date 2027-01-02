@@ -7,9 +7,9 @@ import Foundation
 import HubLink
 import NoodleWallpaperCore
 import Observation
+import SwiftUI
 import UIKit
 @testable import NoodleMobile
-import SwiftUI
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
@@ -1990,6 +1990,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         await hub.suspend(until: Date().addingTimeInterval(3600))
         try await chats.reload()
         #expect(item.controllerSupportBot == nil)
+        #expect(chats.pauseColor(for: .bot(scout)) == .secondary)
         await hub.suspend(until: nil)
         await hub.setArchived(true)
         try await chats.reload()
@@ -1998,6 +1999,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         await hub.setPause(LinkBotPause(summary: "Paused"))
         try await chats.reload()
         #expect(item.controllerSupportBot == nil)
+        #expect(chats.pauseColor(for: .bot(scout)) == .orange)
         await hub.setPause(nil)
         try await chats.reload()
         for phase in [LinkBotPhase.starting, .failed, .offline] {
