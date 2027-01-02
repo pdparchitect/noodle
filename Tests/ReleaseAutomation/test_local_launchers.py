@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from xml.etree import ElementTree
@@ -92,6 +93,7 @@ print(os.environ['FIXTURE_INSTALLED_APP'])
                 self.assertEqual(open_log.read_text().strip(), opened)
             return result
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires PlistBuddy')
     def test_launcher_forces_local_and_refuses_production_output_or_arguments(self):
         for app_name, local in [('Noodle', 'com.pdparchitect.noodle.local'),
                                 ('Computer', 'com.pdparchitect.noodle.computer.local'),
@@ -103,6 +105,7 @@ print(os.environ['FIXTURE_INSTALLED_APP'])
                 self.run_fixture(app_name, local, local.removesuffix('.local'))
                 self.run_fixture(app_name, local, local, ['--production-data'])
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires PlistBuddy')
     def test_a_rehearsal_opens_noodle_dev_afresh_and_only_noodle_dev(self):
         local = 'com.pdparchitect.noodle.local'
         self.run_fixture('Noodle', local, local, ['--rehearse'], refused=False)

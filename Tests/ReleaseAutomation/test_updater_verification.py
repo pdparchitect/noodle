@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'requires PlistBuddy')
 class UpdaterVerificationTests(unittest.TestCase):
     def verify(self, bundle, channel, actual_channel=None, services=()):
         with tempfile.TemporaryDirectory() as temporary:

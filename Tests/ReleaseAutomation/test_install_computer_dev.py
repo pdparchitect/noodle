@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import plistlib
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,7 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'requires ditto')
 class LocalComputerInstallationTests(unittest.TestCase):
     def setUp(self):
         stop_patch = patch.object(installer, 'stop_running')
