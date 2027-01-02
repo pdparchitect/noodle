@@ -266,7 +266,8 @@ to use, defaults to localhost, and writes an explicit binding with router forwar
 
 On Linux, a Codex bot can ring its owner's connected devices over their paired connection.
 Calls require a working sandbox, the packaged `webrtc-helper` beside `noodled`, and
-`libopus0`. Voice starts when the owner answers. Server and the voice provider process
+`libopus0`. If one is missing, `noodlectl check` and the server's log say which and what to do.
+Voice starts when the owner answers. Server and the voice provider process
 the audio. The provider receives the call reason and conversation context.
 
 To wake a sleeping iPhone, opt in when setting up Server or add this to `noodled.yaml`:

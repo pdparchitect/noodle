@@ -5,6 +5,7 @@ import Foundation
 import NoodleCore
 @testable import NoodleHarnessExecution
 @testable import ServerCore
+import TrustedFiles
 import XCTest
 
 /// What bubblewrap is told: a bot's harness sees the system, its own workspace to write in, its package to read,
@@ -44,6 +45,24 @@ final class HarnessSandboxTests: XCTestCase {
         let check = ServerAdminCommands.sandboxCheck(failure)
         XCTAssertNil(check.problem)
         XCTAssertTrue(check.notice?.contains("noodlectl cannot verify") == true)
+    }
+
+    /// An update that leaves out the call helper says so, but only where a bot could call at all.
+    func testAServerWhoseBotsCannotCallSaysWhy() throws {
+        func notice(_ harnesses: [HarnessProvider], helper: Bool, opus: Bool) -> String? {
+            LinuxCallMedia.notice(for: harnesses, helper: helper ? .success(data) : .failure(CocoaError(.fileNoSuchFile)), opus: opus)
+        }
+        XCTAssertNil(notice([.codex], helper: true, opus: true))
+        XCTAssertNil(notice([.claudeCode], helper: false, opus: false), "It has no voice")
+        XCTAssertTrue(notice([.claudeCode, .codex], helper: false, opus: true)?.contains("webrtc-helper is missing") == true)
+        XCTAssertTrue(notice([.codex], helper: false, opus: false)?.contains("webrtc-helper is missing") == true)
+        XCTAssertTrue(notice([.codex], helper: true, opus: false)?.contains("libopus0") == true)
+        let open = FileManager.default.temporaryDirectory.appendingPathComponent("webrtc-helper-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: open) }
+        try Data().write(to: open)
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: open.path)
+        let others = LinuxCallMedia.notice(for: [.codex], helper: Result { try TrustedFile.check(open, service: "noodled"); return open }, opus: true)
+        XCTAssertTrue(others?.contains("other accounts can change it") == true, others ?? "nothing said")
     }
 
     func testBlockedContainerAndUnrelatedFailuresRemainErrorsEvenWithTheHostSetting() {

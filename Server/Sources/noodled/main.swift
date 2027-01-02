@@ -140,6 +140,9 @@ case "run":
             control = asked
             let people = hub.access.users.count
             print("noodled serves \(configuration.name) on port \(port), for \(people) \(people == 1 ? "person" : "people").")
+            #if os(Linux)
+            if let notice = ServerAdminCommands.callNotice(configuration) { print(notice) }
+            #endif
             #if os(Windows)
             // Ctrl+C, Ctrl+Break and the console closing.
             stopping = {

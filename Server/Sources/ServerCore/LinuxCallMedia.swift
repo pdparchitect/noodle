@@ -11,8 +11,27 @@ import NoodleHarnessExecution
 import TrustedFiles
 
 enum LinuxCallMedia {
-    static var available: Bool {
-        (try? helper()) != nil && (try? LinkCallEncoder()) != nil && (try? LinkCallDecoder()) != nil
+    static var available: Bool { (try? helper()) != nil && hasOpus }
+    private static var hasOpus: Bool { (try? LinkCallEncoder()) != nil && (try? LinkCallDecoder()) != nil }
+
+    /// Why bots on these harnesses cannot call, such as after an update that left the helper out, or when others could
+    /// change it; nil when they can, or none of the harnesses has a voice.
+    static func notice(for harnesses: some Sequence<HarnessProvider>) -> String? {
+        notice(for: harnesses, helper: Result { try helper() }, opus: hasOpus)
+    }
+
+    static func notice(for harnesses: some Sequence<HarnessProvider>, helper: Result<URL, any Error>, opus: Bool) -> String? {
+        guard harnesses.contains(where: { !$0.voices.isEmpty }) else { return nil }
+        let reason: String
+        switch helper {
+        case .success where opus: return nil
+        case .success: reason = "the Opus library is missing. On Ubuntu, run sudo apt install libopus0. Elsewhere the package may be called opus. "
+            + "Then restart noodled."
+        case .failure(let untrusted as TrustedFileError): reason = untrusted.message
+        case .failure: reason = "webrtc-helper is missing beside noodled. Unpack the download noodled came from and run sudo noodled/noodled setup there. "
+            + "It keeps your configuration."
+        }
+        return "Bots can't call: " + reason
     }
 
     private static func helper() throws -> URL {
